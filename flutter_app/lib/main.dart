@@ -4,9 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'core/api_client.dart';
+import 'academy/progress.dart';
 import 'core/http_factory.dart';
 import 'core/local_store.dart';
 import 'core/session.dart';
@@ -38,13 +40,10 @@ Future<void> main() async {
     InAppWebViewPlatform.instance = WindowsInAppWebViewPlatform();
   }
 
-  // Настройки прокси читаются до создания клиента: иначе первые запросы
-  // уйдут напрямую, а там может стоять блокировка.
-  await initNetwork();
-
   // Локальное хранилище поднимается до первого кадра — дальше все чтения
   // синхронные, и первый экран рисуется без единого сетевого запроса.
   await LocalStore.init();
+  await initNetwork();
   AppTheme.restore();
   // Карточки фильмов и серии копятся в кэше бесконечно, а он целиком
   // переписывается на каждое сохранение. Держим только свежие.
@@ -59,27 +58,60 @@ Future<void> main() async {
     SyncQueue.flush(api);
   }
 
-  runApp(
-    MultiProvider(
-      providers: [
-        ChangeNotifierProvider<Session>.value(value: session),
-        Provider<ApiClient>.value(value: api),
-        ChangeNotifierProvider(create: (_) => DiscoverRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => MovieRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => BookRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => TaskRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => NotebookRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => GoalRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => WeekGoalRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => BudgetRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => WishlistRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => ActorRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => ProfileRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => TripRepository(api: api, session: session)),
-        ChangeNotifierProvider(create: (_) => SeriesRepository(api: api, session: session)),
-      ],
-      child: const MonkeyApp(),
-    ),
+  runApp(withRepositories(api));
+}
+
+Widget withRepositories(ApiClient api) {
+  final session = api.session;
+  return MultiProvider(
+    providers: [
+      ChangeNotifierProvider<Session>.value(value: session),
+      ChangeNotifierProxyProvider<Session, Academy>(
+        create: (_) => Academy(session.userId)..watchDay(),
+        update: (_, account, current) => current!..open(account.userId),
+      ),
+      Provider<ApiClient>.value(value: api),
+      ChangeNotifierProvider(
+        create: (_) => DiscoverRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => MovieRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => BookRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => TaskRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => NotebookRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => GoalRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => WeekGoalRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => BudgetRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => WishlistRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => ActorRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => ProfileRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => TripRepository(api: api, session: session),
+      ),
+      ChangeNotifierProvider(
+        create: (_) => SeriesRepository(api: api, session: session),
+      ),
+    ],
+    child: const MonkeyApp(),
   );
 }
 
@@ -124,8 +156,12 @@ class _MonkeyAppState extends State<MonkeyApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
-    if (!context.read<Session>().isLoggedIn) return;
+    unawaited(_onResume());
+  }
 
+  Future<void> _onResume() async {
+    await refreshNetwork();
+    if (!mounted || !context.read<Session>().isLoggedIn) return;
     warmUp(context);
     // ActorRepository здесь намеренно нет: топ актёров пересчитывается по
     // всему просмотренному и стоит дорого. Он обновляется при открытии
@@ -136,6 +172,8 @@ class _MonkeyAppState extends State<MonkeyApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Monkey App',
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('ru')],
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       // Тема меняется мгновенно: плавный переход цвета смотрелся бы

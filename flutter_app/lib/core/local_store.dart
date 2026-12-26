@@ -46,11 +46,7 @@ class LocalStore {
   /// момент последней синхронизации. Локальные правки отметку не двигают:
   /// иначе своя же оценка «продлевала» бы свежесть кэша и откладывала
   /// следующий поход за чужими изменениями.
-  static Future<void> writeList(
-    String key,
-    List<dynamic> value, {
-    bool fromServer = false,
-  }) async {
+  static Future<void> writeList(String key, List<dynamic> value, {bool fromServer = false}) async {
     await _p.setString(key, jsonEncode(value));
     if (fromServer) await _touch(key);
   }
@@ -73,8 +69,29 @@ class LocalStore {
     String key,
     Map<String, dynamic> value, {
     bool fromServer = false,
+    bool requireSuccess = false,
   }) async {
-    await _p.setString(key, jsonEncode(value));
+    final before = requireSuccess ? _p.getString(key) : null;
+    final encoded = jsonEncode(value);
+    try {
+      final ok = await _p.setString(key, encoded);
+      if (!ok && requireSuccess) throw StateError('Не удалось записать данные на устройство');
+    } catch (_) {
+      // SharedPreferences changes the in-memory value before flushing it.
+      // Restore it only if a later write has not already replaced this one.
+      if (requireSuccess && _p.getString(key) == encoded) {
+        try {
+          if (before == null) {
+            await _p.remove(key);
+          } else {
+            await _p.setString(key, before);
+          }
+        } catch (_) {
+          // Report the original failure even if the disk remains unavailable.
+        }
+      }
+      rethrow;
+    }
     if (fromServer) await _touch(key);
   }
 
@@ -89,10 +106,7 @@ class LocalStore {
   /// растут с каждым открытым фильмом, а хранилище на Windows и в вебе
   /// при каждой записи сохраняется целиком.
   static Future<void> prune(String marker, {required int keep}) async {
-    final keys = _p
-        .getKeys()
-        .where((k) => k.contains(marker) && !k.endsWith('::synced_at'))
-        .toList();
+    final keys = _p.getKeys().where((k) => k.contains(marker) && !k.endsWith('::synced_at')).toList();
     if (keys.length <= keep) return;
     int age(String k) => _p.getInt(_syncKey(k)) ?? 0;
     keys.sort((a, b) => age(b).compareTo(age(a)));
@@ -101,15 +115,23 @@ class LocalStore {
     }
   }
 
-  /// Стереть всё локальное состояние (выход из аккаунта).
+  /// Стереть все настройки и кэш.
   static Future<void> clear() => _p.clear();
+
+  /// Курсы и словарь принадлежат профилю, их нет на сервере. Выход
+  /// сбрасывает сессию и кэш, но оставляет эти данные для следующего входа.
+  static Future<void> clearSession() async {
+    final personal = RegExp(r'^(?:academy|study::(?:en|es))::u[0-9]+$');
+    final keys = _p.getKeys();
+    if (!keys.any(personal.hasMatch)) return clear();
+    await Future.wait(keys.where((k) => !personal.hasMatch(k)).map(_p.remove));
+  }
 
   // ─── Время последнего ответа сервера ────────────────────────────────
 
   static String _syncKey(String key) => '$key::synced_at';
 
-  static Future<void> _touch(String key) =>
-      _p.setInt(_syncKey(key), DateTime.now().millisecondsSinceEpoch);
+  static Future<void> _touch(String key) => _p.setInt(_syncKey(key), DateTime.now().millisecondsSinceEpoch);
 
   static DateTime? syncedAt(String key) {
     final ms = _p.getInt(_syncKey(key));

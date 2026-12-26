@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../games/games_screen.dart';
+import '../academy/academy_screen.dart';
 import '../theme.dart';
 import '../widgets/sub_tabs.dart';
 import 'budget_screen.dart';
@@ -35,8 +36,8 @@ class MoneyScreen extends StatelessWidget {
 /// Сами экраны рисуют свой заголовок (SectionHeader), поэтому у шапки
 /// только кнопка «назад» — без дублирования названия.
 Route<void> sectionRoute(Widget screen) => MaterialPageRoute(
-      builder: (_) => Scaffold(appBar: AppBar(), body: screen),
-    );
+  builder: (_) => Scaffold(appBar: AppBar(), body: screen),
+);
 
 class _MoreItem {
   final IconData icon;
@@ -52,16 +53,37 @@ class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
 
   static final _items = [
-    _MoreItem(Icons.auto_awesome_outlined, 'Обзор кино', 'Популярное, подборки, «для тебя»',
-        () => sectionRoute(const OverviewScreen())),
-    _MoreItem(Icons.check_circle_outline, 'Задачи', 'На день и цели недели, личное и работа',
-        () => sectionRoute(const TasksScreen())),
-    _MoreItem(Icons.menu_book_outlined, 'Тетрадь', 'Заметки и списки',
-        () => sectionRoute(const NotebookScreen())),
-    _MoreItem(Icons.flag_outlined, 'Цели', 'На неделю, месяц и год',
-        () => sectionRoute(const GoalsScreen())),
-    _MoreItem(Icons.card_giftcard_outlined, 'Желания', 'Виш-лист, друзья, складчина',
-        () => sectionRoute(const WishlistScreen())),
+    _MoreItem(
+      Icons.translate_rounded,
+      'Языки',
+      'Английский и испанский',
+      () => sectionRoute(const AcademyScreen()),
+    ),
+    _MoreItem(
+      Icons.auto_awesome_outlined,
+      'Обзор кино',
+      'Популярное, подборки, «для тебя»',
+      () => sectionRoute(const OverviewScreen()),
+    ),
+    _MoreItem(
+      Icons.check_circle_outline,
+      'Задачи',
+      'На день и цели недели, личное и работа',
+      () => sectionRoute(const TasksScreen()),
+    ),
+    _MoreItem(
+      Icons.menu_book_outlined,
+      'Тетрадь',
+      'Заметки и списки',
+      () => sectionRoute(const NotebookScreen()),
+    ),
+    _MoreItem(Icons.flag_outlined, 'Цели', 'На неделю, месяц и год', () => sectionRoute(const GoalsScreen())),
+    _MoreItem(
+      Icons.card_giftcard_outlined,
+      'Желания',
+      'Виш-лист, друзья, складчина',
+      () => sectionRoute(const WishlistScreen()),
+    ),
   ];
 
   @override
@@ -78,9 +100,8 @@ class MoreScreen extends StatelessWidget {
                 emoji: '🍿',
                 title: 'На вечер',
                 colors: featureColors(FeatureTone.tonight),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const TonightScreen()),
-                ),
+                onTap: () =>
+                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TonightScreen())),
               ),
             ),
             const SizedBox(width: 12),
@@ -89,9 +110,8 @@ class MoreScreen extends StatelessWidget {
                 emoji: '✨',
                 title: 'Итоги $year',
                 colors: featureColors(FeatureTone.wrapped),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => WrappedScreen(year: year)),
-                ),
+                onTap: () =>
+                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => WrappedScreen(year: year))),
               ),
             ),
           ],
@@ -106,7 +126,7 @@ class MoreScreen extends StatelessWidget {
           onTap: () => Navigator.of(context).push(sectionRoute(const GamesScreen())),
         ),
         const SizedBox(height: 16),
-        Container(
+        Ink(
           decoration: cardDecoration(),
           child: Column(
             children: [
@@ -256,24 +276,24 @@ class _Feature extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadius.medium),
       onTap: onTap,
-      child: Ink(
-        height: 96,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
-          borderRadius: BorderRadius.circular(AppRadius.medium),
-          border: AppTheme.spec.isDark ? Border.all(color: AppColors.border) : null,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(emoji, style: const TextStyle(fontSize: 26)),
-            Text(
-              title,
-              style: AppText.display(16, color: featureForeground(colors)),
-            ),
-          ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 96),
+        child: Ink(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
+            borderRadius: BorderRadius.circular(AppRadius.medium),
+            border: AppTheme.spec.isDark ? Border.all(color: AppColors.border) : null,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(emoji, style: const TextStyle(fontSize: 26)),
+              const SizedBox(height: 6),
+              Text(title, style: AppText.display(16, color: featureForeground(colors))),
+            ],
+          ),
         ),
       ),
     );

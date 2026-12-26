@@ -1,0 +1,146 @@
+hola|привет
+buen bueno buena buenos buenas|хороший, добрый
+día días|день, дни
+noche noches|вечер, ночь
+tarde tardes|вторая половина дня, поздно
+gracias|спасибо
+adiós|до свидания
+por|за, через, по
+favor|услуга, одолжение
+perdón perdona|прости, извинение
+yo|я
+me|мне, меня
+te|тебя, тебе
+él|он
+ella|она
+ellos ellas|они
+tú|ты
+usted ustedes|вы
+nosotros nosotras|мы
+vosotros vosotras|вы
+nos|нас, нам
+mi mis|мой, мои
+tu tus|твой, твои
+sus su|его, её, их, ваш
+sí|да
+si|если
+no|нет, не
+un una unos unas|один, одна, неопределённый артикль
+el la los las|определённый артикль
+le les|ему, ей, им
+lo|это, его
+se|себя, себе
+de|из, о, принадлежность
+del|из, от
+en|в, на
+al|к, в
+a|к, в
+con|с
+como|как
+y|и
+o|или
+pero|но
+para|для, чтобы
+sin|без
+qué|что, какой
+que|что, который
+porqué|причина
+porque|потому что
+quién quiénes|кто
+cómo|как
+cuándo cuando|когда
+dónde donde|где
+cuánto cuántos cuánta cuántas|сколько
+aquí acá|здесь, сюда
+allí allá ahí|там
+este esta esto estos estas|этот, эта, это
+ese esa eso esos esas|тот, та, то
+todo toda todos todas|всё, все
+nada|ничего
+algo|что-то
+nadie|никто
+otro otra otros otras|другой, другая
+más|больше, ещё
+muy|очень
+también|тоже, также
+bien|хорошо
+mal|плохо
+mejor|лучше, лучший
+tan|так, настолько
+así|так, таким образом
+entonces|тогда, значит
+ya|уже
+ahora|сейчас
+luego|потом
+antes|до, раньше
+después|после
+siempre|всегда
+nunca|никогда
+todavía aún|всё ещё
+solo sola sólo|один, только
+juntos juntas|вместе
+mañana|завтра, утро
+hoy|сегодня
+ayer|вчера
+tiempo|время, погода
+ser soy eres es somos sois son|быть, являться
+era eras eran éramos fui fuiste fue fuimos fueron sido|был, была, были
+estar estoy estás está estamos estáis están|быть, находиться
+estaba estabas estaban estuve estuvo estado|был, находился
+hay|есть, имеется
+he has ha hemos han haber|вспомогательный глагол прошедшего времени
+tener tengo tienes tiene tenemos tenéis tienen tenía tenido tuvieron tuve|иметь, у кого-то есть
+quiero|хочу, люблю
+quieres|хочешь, любишь
+querer quiere queremos quieren quería quisiera querido|хотеть, любить
+puedo|могу
+puedes|можешь
+poder puede podemos pueden podía podría puedes pude pudo|мочь, уметь
+voy|иду, собираюсь
+vas|идёшь, собираешься
+vamos|идём, давай
+ir va vais van iba ido yendo|идти, ехать
+hacer hago haces hace hacemos hacen haciendo hecho hice hizo|делать
+decir digo dices dice dicen dijo dije dicho diciendo|сказать, говорить
+dime|скажи мне
+saber sé sabes sabe sabemos saben sabía supe|знать, уметь
+pienso pensar piensas piensa pensamos piensan|думать
+creo crees cree creen creer|думать, верить
+ver veo ves ve vemos ven viendo vi vio visto|видеть, смотреть
+mira mirar miro miras mirando|смотреть
+venir vengo vienes viene vienen vino venido|приходить
+dar doy das da damos dan dio dado|давать
+dame|дай мне
+hablar hablo habla hablando hablas hablamos hablan|говорить, разговаривать
+entender entiendo entiendes entiende|понимать
+necesito necesitas necesita necesitar necesitan|нуждаться, нужно
+salir salgo sales sale salió|выходить
+volver vuelvo vuelves vuelve volvemos volvió|возвращаться
+espera esperar espero esperando|ждать, надеяться
+gusta gustan gustar|нравиться
+siento sentir sientes siente|чувствовать, сожалеть
+llevar llevo llevas lleva|нести, носить
+encuentro encuentras encuentra encontrar|находить
+pasar pasa pasó|проходить, случаться
+ayudar ayuda ayúdame|помогать, помощь
+recuerdo recordar recuerdas|помнить, вспоминать
+amigo amiga amigos amigas|друг, подруга, друзья
+casa casas|дом
+vida|жизнь
+película películas|фильм, кино
+amor|любовь
+amar amo amas ama|любить
+mundo|мир
+verdad|правда
+grande grandes gran|большой, великий
+pequeño pequeña|маленький
+feliz felices|счастливый
+hermosa hermoso bonita bonito|красивый
+familia|семья
+dinero|деньги
+trabajo|работа
+comida|еда
+miedo|страх
+aprender aprendiendo|учить, изучать
+español|испанский язык
+inglés|английский язык

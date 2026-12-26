@@ -21,10 +21,13 @@ int regularPlanOf(List<BudgetCategory> categories) => categories
 
 /// Сколько потрачено по каждой категории. Траты поездок сюда не входят:
 /// у них свой блок и свой план.
-Map<int?, int> spentByCategoryOf(List<Expense> expenses) {
+Map<int?, int> spentByCategoryOf(List<Expense> expenses) =>
+    centsByCategoryOf(expenses).map((k, v) => MapEntry(k, (v / 100).round()));
+
+Map<int?, int> centsByCategoryOf(List<Expense> expenses) {
   final map = <int?, int>{};
   for (final e in expenses) {
-    map[e.categoryId] = (map[e.categoryId] ?? 0) + e.amount;
+    map[e.categoryId] = (map[e.categoryId] ?? 0) + e.cents;
   }
   return map;
 }
@@ -68,7 +71,7 @@ List<TripBudgetLine> buildTripLines({
     final byCategory = <String, int>{};
     for (final t in own) {
       final key = t.expense.category.trim().isEmpty ? 'Прочее' : t.expense.category.trim();
-      byCategory[key] = (byCategory[key] ?? 0) + t.expense.amount;
+      byCategory[key] = (byCategory[key] ?? 0) + t.expense.cents;
     }
 
     final line = TripBudgetLine(
@@ -76,7 +79,7 @@ List<TripBudgetLine> buildTripLines({
       plan: startsHere ? fullPlan : 0,
       fullPlan: fullPlan,
       planCarried: !startsHere,
-      spent: own.fold(0, (sum, t) => sum + t.expense.amount),
+      spentCents: own.fold(0, (sum, t) => sum + t.expense.cents),
       cities: [
         for (final c in cities)
           TripCityLine(
@@ -87,12 +90,12 @@ List<TripBudgetLine> buildTripLines({
                 .fold(0, (sum, t) => sum + t.expense.amount),
           ),
       ],
-      byCategory: Map.fromEntries(
+      categoryCents: Map.fromEntries(
         byCategory.entries.toList()..sort((a, b) => b.value.compareTo(a.value)),
       ),
     );
     // Поездка задела месяц краем, но ни плана, ни трат в нём нет — шум.
-    if (line.plan == 0 && line.spent == 0) continue;
+    if (line.plan == 0 && line.spentCents == 0) continue;
     lines.add(line);
   }
   return lines;
@@ -155,24 +158,27 @@ class TripBudgetLine {
   final bool planCarried;
 
   /// Потрачено в этом месяце.
-  final int spent;
+  final int spentCents;
+  int get spent => (spentCents / 100).round();
 
   final List<TripCityLine> cities;
 
   /// На что ушли деньги: статья → сумма, по убыванию.
-  final Map<String, int> byCategory;
+  final Map<String, int> categoryCents;
+  Map<String, int> get byCategory =>
+      categoryCents.map((k, v) => MapEntry(k, (v / 100).round()));
 
   const TripBudgetLine({
     required this.trip,
     required this.plan,
     required this.fullPlan,
     required this.planCarried,
-    required this.spent,
+    required this.spentCents,
     required this.cities,
-    required this.byCategory,
+    required this.categoryCents,
   });
 
-  bool get overspent => plan > 0 && spent > plan;
+  bool get overspent => plan > 0 && spentCents > plan * 100;
 }
 
 /// Город многогородней поездки в бюджете месяца.
@@ -196,4 +202,5 @@ class BudgetEntry {
 
   String get date => own?.date ?? trip!.expense.date;
   int get amount => own?.amount ?? trip!.expense.amount;
+  int get cents => own?.cents ?? trip!.expense.cents;
 }

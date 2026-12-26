@@ -49,6 +49,10 @@ class Expense {
   final int id;
   final String date;
   final int amount;
+
+  /// Бэкенд хранит рубли. Для местной выписки сохраняем исходную точность.
+  final int? amountCents;
+  int get cents => amountCents ?? amount * 100;
   final int? categoryId;
   final String? note;
   final String? merchant;
@@ -57,6 +61,7 @@ class Expense {
     required this.id,
     required this.date,
     required this.amount,
+    this.amountCents,
     this.categoryId,
     this.note,
     this.merchant,
@@ -75,6 +80,7 @@ class Expense {
         id: asInt(j['id']),
         date: asString(j['date']).split('T').first,
         amount: asInt(j['amount']),
+        amountCents: asIntOrNull(j['amount_cents']),
         categoryId: asIntOrNull(j['category_id']),
         note: asStringOrNull(j['note']),
         merchant: asStringOrNull(j['merchant']),
@@ -84,6 +90,7 @@ class Expense {
         'id': id,
         'date': date,
         'amount': amount,
+        if (amountCents != null) 'amount_cents': amountCents,
         'category_id': categoryId,
         'note': note,
         'merchant': merchant,
@@ -91,6 +98,7 @@ class Expense {
 
   Expense copyWith({
     int? amount,
+    int? amountCents,
     String? note,
     int? categoryId,
     String? merchant,
@@ -100,6 +108,7 @@ class Expense {
         id: id,
         date: date ?? this.date,
         amount: amount ?? this.amount,
+        amountCents: amountCents ?? (amount == null || amount == this.amount ? this.amountCents : null),
         categoryId: categoryId ?? this.categoryId,
         note: note ?? this.note,
         merchant: merchant ?? this.merchant,

@@ -1,4 +1,5 @@
 import '../core/api_client.dart';
+import '../core/local_ledger.dart';
 import '../models/budget.dart';
 import '../models/json.dart';
 import '../models/trip.dart';
@@ -9,7 +10,15 @@ export 'budget_math.dart';
 
 /// Бюджет: категории и траты выбранного месяца.
 class BudgetRepository extends LocalFirstRepository {
-  BudgetRepository({required super.api, required super.session});
+  BudgetRepository({required super.api, required super.session}) {
+    session.ledger.addListener(notifyListeners);
+  }
+
+  @override
+  void dispose() {
+    session.ledger.removeListener(notifyListeners);
+    super.dispose();
+  }
 
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   DateTime get month => _month;
@@ -18,21 +27,40 @@ class BudgetRepository extends LocalFirstRepository {
   List<Expense> _expenses = [];
 
   List<BudgetCategory> get categories => List.unmodifiable(_categories);
-  List<Expense> get expenses => List.unmodifiable(_expenses);
+  String get _period => ymd(_month).substring(0, 7);
+  List<Expense> get expenses {
+    final period = _period;
+    return List.unmodifiable([
+      ..._expenses, ...session.ledger.regular.where((e) => e.date.startsWith(period)),
+    ]);
+  }
 
   /// Траты поездок, попавшие в этот месяц (по дате самой траты).
   List<TripSpending> _tripSpending = [];
-  List<TripSpending> get tripSpending => List.unmodifiable(_tripSpending);
+  List<TripSpending> get tripSpending {
+    final local = {for (final t in session.ledger.trips) t.id: t};
+    final period = _period;
+    return List.unmodifiable([
+      ..._tripSpending,
+      for (final e in session.ledger.travel)
+        if (e.isPaid && e.date.startsWith(period))
+          TripSpending(tripId: e.tripId, tripName: local[e.tripId]!.name,
+              tripEmoji: local[e.tripId]!.emoji, expense: e),
+    ]);
+  }
 
   /// Поездки, пересекающиеся с месяцем, — вместе с городами групп.
   List<Trip> _events = [];
 
-  int get tripTotal => _tripSpending.fold(0, (sum, t) => sum + t.expense.amount);
+  int get tripCents => tripSpending.fold(0, (sum, t) => sum + t.expense.cents);
+  int get ownCents => expenses.fold(0, (sum, e) => sum + e.cents);
+  int get totalCents => ownCents + tripCents;
+  int get tripTotal => (tripCents / 100).round();
 
-  int get ownTotal => _expenses.fold(0, (sum, e) => sum + e.amount);
+  int get ownTotal => (ownCents / 100).round();
 
   /// Итог месяца вместе с поездками — деньги-то одни.
-  int get total => ownTotal + tripTotal;
+  int get total => (totalCents / 100).round();
 
   /// Категория «Путешествия» дублирует план поездок: на одни и те же деньги
   /// получалось два плана. Главный — план самих поездок, а категорию
@@ -53,12 +81,19 @@ class BudgetRepository extends LocalFirstRepository {
   /// Траты попадают в месяц по своей дате, план — целиком в месяц начала
   /// поездки. Поэтому поездка на стыке месяцев в следующем месяце видна
   /// с тратами, но без плана.
-  List<TripBudgetLine> get tripLines =>
-      buildTripLines(events: _events, spending: _tripSpending, month: _month);
+  List<TripBudgetLine> get tripLines {
+    final spending = tripSpending;
+    final ids = spending.map((e) => e.tripId).toSet();
+    return buildTripLines(events: [
+      ..._events,
+      for (final t in session.ledger.trips)
+        if (ids.contains(t.id) || (t.startDate ?? '').startsWith(_period)) t,
+    ], spending: spending, month: _month);
+  }
 
   /// Сколько потрачено по каждой категории — для полосок выполнения плана.
   /// Траты поездок сюда не входят: у них свой блок и свой план.
-  Map<int?, int> get spentByCategory => spentByCategoryOf(_expenses);
+  Map<int?, int> get spentByCategory => spentByCategoryOf(expenses);
 
   /// Категории, которые есть смысл показывать: с планом или с тратами.
   /// Пустые строки с нулями только зашумляют экран. «Путешествия» видны,
@@ -112,7 +147,7 @@ class BudgetRepository extends LocalFirstRepository {
 
   /// Траты выбранного месяца, свежие сверху.
   List<Expense> get expensesByDate {
-    final list = [..._expenses];
+    final list = [...expenses];
     list.sort((a, b) => b.date.compareTo(a.date));
     return list;
   }
@@ -131,7 +166,7 @@ class BudgetRepository extends LocalFirstRepository {
   /// свежие сверху. Иначе трата в поездке видна только в итоге, а найти
   /// и поправить её из бюджета нельзя.
   Map<String, List<BudgetEntry>> get entriesGrouped =>
-      groupBudgetEntries(_expenses, _tripSpending);
+      groupBudgetEntries(expenses, tripSpending);
 
   String get _catKey => cacheKey('budget::categories');
   String get _expKey => cacheKey('budget::expenses::${_month.year}-${_month.month}');
@@ -149,7 +184,7 @@ class BudgetRepository extends LocalFirstRepository {
     if (forceRefresh || isStale(_expKey)) await refresh();
   }
 
-  Future<void> refresh() => runSync(() async {
+  Future<void> refresh() => syncPeriod(() => _expKey, (key) async {
         final results = await Future.wait([
           api.get('/budget/categories'),
           api.get('/budget/expenses', query: {
@@ -158,18 +193,17 @@ class BudgetRepository extends LocalFirstRepository {
           }),
           api.get('/budget/merchants'),
         ]);
-        await writeCache(_catKey, (results[0] as List?) ?? const [], fromServer: true);
-        await writeCache(_expKey, (results[1] as List?) ?? const [], fromServer: true);
-
+        if (_expKey != key) return;
         // Мерчанты приходят простым списком строк, а кэш умеет только
         // список объектов — оборачиваем, чтобы не заводить второе хранилище.
         final rawMerchants = (results[2] as List?) ?? const [];
-        await writeCache(
-          _merchKey,
-          rawMerchants.map((m) => {'name': '$m'}).toList(),
-          fromServer: true,
-        );
+        await Future.wait([
+          writeCache(_catKey, (results[0] as List?) ?? const [], fromServer: true),
+          writeCache(key, (results[1] as List?) ?? const [], fromServer: true),
+          writeCache(_merchKey, rawMerchants.map((m) => {'name': '$m'}).toList(), fromServer: true),
+        ]);
 
+        if (_expKey != key) return;
         _categories = readCache(_catKey).map(BudgetCategory.fromJson).toList();
         _expenses = readCache(_expKey).map(Expense.fromJson).toList();
         _merchants = readCache(_merchKey).map((m) => asString(m['name'])).toList();
@@ -184,13 +218,16 @@ class BudgetRepository extends LocalFirstRepository {
   /// Сервер отдаёт поездки месяца одним запросом (с городами групп), а
   /// траты — по одной поездке. Запросы трат идут параллельно.
   Future<void> _refreshTripSpending() async {
+    final key = _tripKey;
     try {
       final events = await api.get('/budget/events', query: {
         'year': '${_month.year}',
         'month': '${_month.month}',
       });
+      if (_tripKey != key) return;
       final rawEvents = ((events as List?) ?? const []).whereType<Map>().toList();
       await writeCache(_eventsKey, rawEvents, fromServer: true);
+      if (_tripKey != key) return;
       final trips = readCache(_eventsKey).map(Trip.fromJson).toList();
 
       // У группы своих трат обычно нет — они в городах, — но сайт позволяет
@@ -199,6 +236,7 @@ class BudgetRepository extends LocalFirstRepository {
         trips.map((t) => api.get('/trips/${t.id}/expenses')),
       );
 
+      if (_tripKey != key) return;
       final collected = <TripSpending>[];
       for (var i = 0; i < trips.length; i++) {
         final trip = trips[i];
@@ -220,10 +258,11 @@ class BudgetRepository extends LocalFirstRepository {
       }
 
       await writeCache(
-        _tripKey,
+        key,
         collected.map((t) => t.toJson()).toList(),
         fromServer: true,
       );
+      if (_tripKey != key) return;
       _tripSpending = collected;
       _events = trips;
     } on ApiException {
@@ -285,12 +324,18 @@ class BudgetRepository extends LocalFirstRepository {
   Future<void> updateExpense(
     Expense expense, {
     int? amount,
+    int? amountCents,
     String? note,
     int? categoryId,
     String? merchant,
     DateTime? date,
   }) async {
     final dateStr = date == null ? null : ymd(date);
+    if (LocalLedger.owns(expense.id)) {
+      session.ledger.updateExpense(expense.copyWith(amount: amount, amountCents: amountCents, note: note,
+          categoryId: categoryId, merchant: merchant, date: dateStr));
+      return;
+    }
     _expenses = _expenses
         .map((e) => e.id == expense.id
             ? e.copyWith(
@@ -331,7 +376,7 @@ class BudgetRepository extends LocalFirstRepository {
   /// Подпись поездки для трат: «Вкусная еда · Тбилиси» у города.
   String tripLabelOf(int tripId, {String fallback = ''}) {
     Trip? find(int? id) {
-      for (final t in _events) {
+      for (final t in [..._events, ...session.ledger.trips]) {
         if (t.id == id) return t;
       }
       return null;
@@ -363,12 +408,17 @@ class BudgetRepository extends LocalFirstRepository {
     required Trip trip,
     Trip? parent,
     required int amount,
+    int? amountCents,
     required DateTime date,
     String category = '',
     String note = '',
   }) async {
-    if (amount <= 0) return;
+    if ((amountCents ?? amount * 100) <= 0) return;
     final dateStr = ymd(date);
+    if (LocalLedger.owns(trip.id)) {
+      session.ledger.addTravel(trip.id, amount: amount, amountCents: amountCents, date: dateStr, category: category, note: note);
+      return;
+    }
     final temp = TripExpense(
       id: LocalFirstRepository.nextTempId(),
       tripId: trip.id,
@@ -409,6 +459,7 @@ class BudgetRepository extends LocalFirstRepository {
   Future<void> updateTripExpense(
     TripSpending spending, {
     int? amount,
+    int? amountCents,
     String? category,
     String? note,
     DateTime? date,
@@ -416,10 +467,15 @@ class BudgetRepository extends LocalFirstRepository {
     final dateStr = date == null ? null : ymd(date);
     final updated = spending.expense.copyWith(
       amount: amount,
+      amountCents: amountCents,
       category: category,
       note: note,
       date: dateStr,
     );
+    if (LocalLedger.owns(spending.tripId)) {
+      session.ledger.updateTravel(updated);
+      return;
+    }
     _tripSpending = _tripSpending
         .map((t) => t.expense.id == spending.expense.id
             ? TripSpending(
@@ -440,6 +496,10 @@ class BudgetRepository extends LocalFirstRepository {
   }
 
   Future<void> removeTripExpense(TripSpending spending) async {
+    if (LocalLedger.owns(spending.tripId)) {
+      session.ledger.removeTravel(spending.expense.id);
+      return;
+    }
     final backup = _tripSpending;
     _tripSpending =
         _tripSpending.where((t) => t.expense.id != spending.expense.id).toList();
@@ -454,6 +514,10 @@ class BudgetRepository extends LocalFirstRepository {
   }
 
   Future<void> removeExpense(Expense expense) async {
+    if (LocalLedger.owns(expense.id)) {
+      session.ledger.removeExpense(expense.id);
+      return;
+    }
     final backup = _expenses;
     _expenses = _expenses.where((e) => e.id != expense.id).toList();
     notifyListeners();
@@ -519,6 +583,7 @@ class BudgetRepository extends LocalFirstRepository {
 
   /// Стереть все траты открытого месяца. Категории и планы остаются.
   Future<void> clearMonth() async {
+    session.ledger.clearMonth(_period);
     final backup = _expenses;
     _expenses = [];
     notifyListeners();

@@ -3,51 +3,46 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
-/// Адрес прокси вида «хост:порт» или null, если ходим напрямую.
-/// Определяется один раз при старте — см. [initNetwork].
-String? _proxy;
+import 'local_store.dart';
 
-/// Прокси можно задать при сборке, минуя автоопределение:
-///   flutter run --dart-define=HTTP_PROXY=127.0.0.1:10809
-/// Пустая строка означает «ходить напрямую, ничего не искать».
+String? _proxy;
+bool _direct = false;
+const _setting = 'network::direct';
 const _proxyOverride = String.fromEnvironment('HTTP_PROXY', defaultValue: '__auto__');
 
-/// Найденный прокси — для показа в интерфейсе и в отладке.
-String? get activeProxy => _proxy;
+bool get canChooseDirect => Platform.isWindows && _proxyOverride == '__auto__';
+bool get useDirect => _direct;
+String? get activeProxy => _direct ? null : _proxy;
 
-/// Подготовка сети. Вызывается из main() до запуска приложения.
-///
-/// Зачем это вообще нужно. Windows хранит настройки прокси в реестре,
-/// и браузеры с PowerShell берут их оттуда сами. Dart так не умеет: он
-/// всегда идёт напрямую. Если между тобой и сервером стоит блокировка,
-/// а обходится она локальным прокси, получается странная картина —
-/// сайт в браузере открывается, а приложение говорит «нет соединения».
-/// Именно это мы и ловили: системная ошибка 121, «превышен таймаут
-/// семафора», то есть соединение открылось и умерло молча.
+/// При смене сети существующие клиенты тоже читают текущий маршрут.
+/// Переключатель не влияет на настройки ОС или отдельный WebView плеера.
+String _route(Uri uri) => activeProxy == null ? 'DIRECT' : 'PROXY $activeProxy; DIRECT';
+
+Future<void> setDirect(bool enabled) async {
+  if (!canChooseDirect) return;
+  await LocalStore.writeMap(_setting, {'enabled': enabled});
+  _direct = enabled;
+}
+
 Future<void> initNetwork() async {
+  _direct = canChooseDirect && LocalStore.readMap(_setting)?['enabled'] == true;
+  await refreshNetwork();
+  // Единая настройка для API и загрузчика постеров, включая явный HTTP_PROXY.
+  HttpOverrides.global = _AppHttpOverrides();
+}
+
+Future<void> refreshNetwork() async {
   if (_proxyOverride != '__auto__') {
     _proxy = _proxyOverride.trim().isEmpty ? null : _clean(_proxyOverride);
     return;
   }
-
-  // Переменные окружения — их выставляют многие клиенты VPN и прокси.
   final env = Platform.environment;
-  final fromEnv = env['HTTPS_PROXY'] ??
-      env['https_proxy'] ??
-      env['HTTP_PROXY'] ??
-      env['http_proxy'];
+  final fromEnv = env['HTTPS_PROXY'] ?? env['https_proxy'] ?? env['HTTP_PROXY'] ?? env['http_proxy'];
   if (fromEnv != null && fromEnv.trim().isNotEmpty) {
     _proxy = _clean(fromEnv);
-    return;
+  } else if (Platform.isWindows) {
+    _proxy = await _readWindowsProxy();
   }
-
-  if (Platform.isWindows) _proxy = await _readWindowsProxy();
-
-  // Картинки Flutter качает не нашим клиентом, а своим собственным —
-  // отсюда и картина «текст пришёл, постеры пустые». HttpOverrides
-  // подменяет фабрику клиентов для всего приложения разом, включая
-  // загрузчик изображений и кэш обложек.
-  HttpOverrides.global = _AppHttpOverrides();
 }
 
 class _AppHttpOverrides extends HttpOverrides {
@@ -57,7 +52,7 @@ class _AppHttpOverrides extends HttpOverrides {
       ..connectionTimeout = const Duration(seconds: 20)
       ..idleTimeout = const Duration(seconds: 20)
       ..userAgent = 'MonkeyApp';
-    client.findProxy = (uri) => _proxy == null ? 'DIRECT' : 'PROXY $_proxy; DIRECT';
+    client.findProxy = _route;
     return client;
   }
 }
@@ -129,7 +124,7 @@ http.Client createHttpClient() {
 
   // DIRECT в конце списка — запасной путь: если прокси вдруг не отвечает,
   // клиент попробует пойти напрямую, а не сдастся сразу.
-  inner.findProxy = (uri) => _proxy == null ? 'DIRECT' : 'PROXY $_proxy; DIRECT';
+  inner.findProxy = _route;
 
   return IOClient(inner);
 }

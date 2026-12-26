@@ -46,33 +46,37 @@ Future<void> _resume(BuildContext context, TvProgress p) async {
     return;
   }
   final repo = context.read<SeriesRepository>();
+  repo.loadSeen(p.showId);
   final source = p.source != null && Config.watchSources.containsKey(p.source)
       ? p.source!
       : Config.defaultWatchSource;
-  repo.recordOpen(
-    showId: p.showId,
-    title: p.title,
-    season: p.season,
-    episode: p.episode,
-    source: source,
-  );
-  await nav.push(MaterialPageRoute(
-    builder: (_) => PlayerScreen(
-      tmdbId: p.showId,
-      mediaType: 'tv',
+  void remember(int season, int episode, String source) {
+    repo.recordOpen(
+      showId: p.showId,
       title: p.title,
-      season: p.season,
-      episode: p.episode,
+      posterPath: p.posterPath,
+      backdropPath: p.backdropPath,
+      season: season,
+      episode: episode,
       source: source,
-      onSourceChanged: (s) => repo.recordOpen(
-        showId: p.showId,
+    );
+  }
+
+  remember(p.season, p.episode, source);
+  await nav.push(
+    MaterialPageRoute(
+      builder: (_) => PlayerScreen(
+        movie: p.asMovie,
+        tmdbId: p.showId,
+        mediaType: 'tv',
         title: p.title,
         season: p.season,
         episode: p.episode,
-        source: s,
+        source: source,
+        onPlaybackChanged: remember,
       ),
     ),
-  ));
+  );
 }
 
 class _ContinueRail extends StatelessWidget {
@@ -154,7 +158,11 @@ class _ContinueTile extends StatelessWidget {
                       item.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -173,11 +181,7 @@ class _ContinueTile extends StatelessWidget {
                   child: Icon(Icons.play_arrow, size: 20, color: AppColors.bg),
                 ),
               ),
-              Positioned(
-                right: 2,
-                top: 2,
-                child: _TileMenu(item: item),
-              ),
+              Positioned(right: 2, top: 2, child: _TileMenu(item: item)),
             ],
           ),
         ),
@@ -200,9 +204,9 @@ class _TileMenu extends StatelessWidget {
       icon: const Icon(Icons.more_vert, size: 18, color: Colors.white),
       onSelected: (value) {
         if (value == 'open') {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: item.asMovie)),
-          );
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: item.asMovie)));
         } else if (value == 'hide') {
           context.read<SeriesRepository>().dismiss(item.showId);
         }
@@ -264,9 +268,9 @@ class _UpcomingRow extends StatelessWidget {
 
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: item.asMovie)),
-      ),
+      onTap: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: item.asMovie))),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(

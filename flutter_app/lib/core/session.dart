@@ -1,12 +1,16 @@
 import 'package:flutter/foundation.dart';
 
 import 'local_store.dart';
+import 'local_ledger.dart';
 
 /// Текущий пользователь. Хранится локально, переживает перезапуск приложения.
 ///
 /// Бэкенд принимает user_id как обычный параметр (как и веб-версия),
 /// поэтому сессия — это просто запомненный id.
 class Session extends ChangeNotifier {
+  final LocalLedger ledger;
+  Session({LocalLedger? ledger}) : ledger = ledger ?? LocalLedger();
+
   static const _key = 'session::user';
 
   int? _userId;
@@ -25,6 +29,7 @@ class Session extends ChangeNotifier {
     _userId = saved['id'] as int?;
     _username = saved['username'] as String?;
     _displayName = saved['display_name'] as String?;
+    ledger.open(_userId);
     notifyListeners();
   }
 
@@ -32,6 +37,7 @@ class Session extends ChangeNotifier {
     _userId = user['id'] as int?;
     _username = user['username'] as String?;
     _displayName = user['display_name'] as String?;
+    ledger.open(_userId);
     await LocalStore.writeMap(_key, {
       'id': _userId,
       'username': _username,
@@ -46,7 +52,8 @@ class Session extends ChangeNotifier {
     _userId = null;
     _username = null;
     _displayName = null;
-    await LocalStore.clear();
+    ledger.open(null);
+    await LocalStore.clearSession();
     notifyListeners();
   }
 }

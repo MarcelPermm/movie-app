@@ -1,0 +1,170 @@
+i|я
+a an|неопределённый артикль
+the|определённый артикль
+me|меня, мне
+my|мой, моя
+you|ты, вы
+your|твой, ваш
+we|мы
+us|нас, нам
+he|он
+she|она
+it|это, оно
+his|его
+her|её, ей
+their|их
+they|они
+and|и
+or|или
+but|но
+no|нет
+not|не
+of|из, о, принадлежность
+in|в
+on|на
+at|у, в
+for|для, за
+to|к, чтобы
+with|с
+from|из, от
+as|как
+this|это, этот
+that|то, тот, что
+if|если
+all|все, всё
+who|кто
+what|что, какой
+when|когда
+why|почему
+how|как
+where|где, куда
+so|так, поэтому
+be am is are|быть, являться
+was were been|был, была, были
+i'm|я, я являюсь
+you're|ты, вы
+we're|мы
+they're|они
+it's|это
+he's|он
+she's|она
+that's|это, то
+there's|есть, имеется
+what's|что такое
+where's|где
+how's|как
+i'll|я буду
+we'll|мы будем
+you'll|ты будешь, вы будете
+they'll|они будут
+he'll|он будет
+she'll|она будет
+it'll|это будет
+let's|давай, давайте
+i've|у меня есть, я уже
+we've|у нас есть, мы уже
+you've|у тебя есть, ты уже
+they've|у них есть, они уже
+i'd|я бы, я уже
+you'd|ты бы, вы бы
+we'd|мы бы
+they'd|они бы
+don't doesn't|не, не делать
+didn't|не сделал, не делал
+can't cannot|не могу, невозможно
+won't|не буду, не будет
+isn't aren't ain't|не является, нет
+wasn't weren't|не был, не были
+wouldn't|не стал бы
+couldn't|не мог
+shouldn't|не следует
+haven't hasn't|ещё не, нет
+hadn't|ещё не было
+could|мог бы, мог
+would|бы, хотел бы
+should|следует, стоит
+can|мочь, уметь
+must|должен, необходимо
+will|буду, будет
+do does did done doing|делать
+have has had having|иметь, у кого-то есть
+go goes going|идти, ехать
+gone went|ушёл, уехал
+wanna want wants wanted|хотеть
+gonna|собираться сделать
+gotta|нужно, надо
+get gets got getting gotten|получать, становиться
+make makes made making|делать, создавать
+leave left leaves leaving|уходить, оставлять
+take takes took taken taking|брать, взять
+give gives gave given giving|давать
+put puts putting|класть, ставить
+find found finds|находить
+talk talking talked|говорить, разговаривать
+see saw seen seeing|видеть
+say said says saying|говорить, сказать
+tell told telling|рассказывать, сказать
+think thought thinking|думать
+come comes came coming|приходить
+hear heard|слышать
+know knew known knows|знать
+call called calling|звать, звонить
+need needs needed|нуждаться, нужно
+feel feels felt feeling|чувствовать
+like likes liked|нравиться, как
+love loves loved loving|любить, любовь
+watch watching watched watches|смотреть, наблюдать
+wait waits waiting waited|ждать
+look looking looked|смотреть, выглядеть
+run ran runs running|бежать, бегать
+help helps helped|помогать, помощь
+remember remembered|помнить, вспоминать
+promise promised|обещать, обещание
+forget forgot forgotten|забывать
+miss missed|скучать, пропускать
+stop stopped|останавливаться
+trust|доверять, доверие
+understand understood|понимать
+right|правый, правильный
+back|назад, обратно, спина
+just|просто, только что
+really|действительно, правда
+still|всё ещё, по-прежнему
+even|даже
+only|только
+well|хорошо, ну
+yes yeah yep|да
+hello hi hey|привет
+please|пожалуйста
+thank thanks|спасибо, благодарить
+sorry|прости, сожалею
+people|люди
+friend friends|друг, друзья
+world|мир
+time|время, раз
+home|дом, домой
+car cars|автомобиль
+movie movies|фильм, кино
+night nights|ночь
+tomorrow|завтра
+today|сегодня
+yesterday|вчера
+before|до, раньше
+after|после
+again|снова
+never|никогда
+always|всегда
+ever|когда-либо
+already|уже
+together|вместе
+maybe|может быть
+beautiful|красивый, прекрасный
+afraid|испуганный, бояться
+ready|готовый
+secret secrets|секрет, тайна
+enough|достаточно
+through|через, сквозь
+believe|верить
+learn learning learned|учить, изучать
+english|английский язык
+spanish|испанский язык

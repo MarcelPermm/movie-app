@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/session.dart';
+import '../academy/academy_screen.dart';
 import '../data/book_repository.dart';
 import '../data/budget_repository.dart';
 import '../data/discover_repository.dart';
@@ -17,6 +18,8 @@ import '../data/warm_up.dart';
 import '../games/games_screen.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/connection_dialog.dart';
+import '../widgets/monkey_mark.dart';
 import 'books_screen.dart';
 import 'budget_screen.dart';
 import 'goals_screen.dart';
@@ -38,12 +41,7 @@ class _Section {
   /// Репозиторий раздела — из него берётся состояние синхронизации в шапке.
   final LocalFirstRepository Function(BuildContext) repo;
 
-  const _Section({
-    required this.label,
-    required this.icon,
-    required this.screen,
-    required this.repo,
-  });
+  const _Section({required this.label, required this.icon, required this.screen, required this.repo});
 }
 
 /// Каркас приложения.
@@ -70,6 +68,8 @@ class _AppShellState extends State<AppShell> {
 
   /// Выбранный раздел боковой панели (широкий экран).
   int _index = 0;
+  final _visitedSections = {0};
+  bool _collapsed = false;
 
   /// Выбранный пункт нижней панели (телефон).
   int _tab = 0;
@@ -118,7 +118,7 @@ class _AppShellState extends State<AppShell> {
     _Section(
       label: 'Сегодня',
       icon: Icons.wb_sunny_outlined,
-      screen: TodayScreen(onOpenMoney: () => setState(() => _index = _budgetIndex)),
+      screen: TodayScreen(onOpenMoney: () => _select(_budgetIndex)),
       repo: (c) => c.watch<TaskRepository>(),
     ),
     _Section(
@@ -126,18 +126,6 @@ class _AppShellState extends State<AppShell> {
       icon: Icons.auto_awesome_outlined,
       screen: const OverviewScreen(),
       repo: (c) => c.watch<DiscoverRepository>(),
-    ),
-    _Section(
-      label: 'Кино',
-      icon: Icons.movie_outlined,
-      screen: const MoviesScreen(),
-      repo: (c) => c.watch<MovieRepository>(),
-    ),
-    _Section(
-      label: 'Книги',
-      icon: Icons.menu_book_outlined,
-      screen: const BooksScreen(),
-      repo: (c) => c.watch<BookRepository>(),
     ),
     _Section(
       label: 'Задачи',
@@ -165,7 +153,7 @@ class _AppShellState extends State<AppShell> {
     ),
     _Section(
       label: 'Поездки',
-      icon: Icons.luggage_outlined,
+      icon: Icons.flight_takeoff_rounded,
       screen: const TripsScreen(),
       repo: (c) => c.watch<TripRepository>(),
     ),
@@ -174,6 +162,24 @@ class _AppShellState extends State<AppShell> {
       icon: Icons.card_giftcard_outlined,
       screen: const WishlistScreen(),
       repo: (c) => c.watch<WishlistRepository>(),
+    ),
+    _Section(
+      label: 'Кино',
+      icon: Icons.movie_outlined,
+      screen: const MoviesScreen(),
+      repo: (c) => c.watch<MovieRepository>(),
+    ),
+    _Section(
+      label: 'Книги',
+      icon: Icons.menu_book_outlined,
+      screen: const BooksScreen(),
+      repo: (c) => c.watch<BookRepository>(),
+    ),
+    _Section(
+      label: 'Языки',
+      icon: Icons.translate_rounded,
+      screen: const AcademyScreen(),
+      repo: (c) => c.watch<ProfileRepository>(),
     ),
     _Section(
       label: 'Игры',
@@ -187,7 +193,10 @@ class _AppShellState extends State<AppShell> {
   int get _budgetIndex => _sections.indexWhere((s) => s.label == 'Бюджет');
 
   void _select(int index) {
-    setState(() => _index = index);
+    setState(() {
+      _index = index;
+      _visitedSections.add(index);
+    });
   }
 
   void _selectTab(int index) {
@@ -205,10 +214,16 @@ class _AppShellState extends State<AppShell> {
 
     // IndexedStack сохраняет состояние разделов: вернувшись, ты видишь
     // ту же прокрутку и тот же выбранный день.
-    final content = wide
+    final stack = wide
         ? IndexedStack(
             index: _index,
-            children: _sections.map((s) => s.screen).toList(),
+            children: [
+              for (var i = 0; i < _sections.length; i++)
+                if (_visitedSections.contains(i))
+                  TickerMode(enabled: i == _index, child: _sections[i].screen)
+                else
+                  const SizedBox.shrink(),
+            ],
           )
         : IndexedStack(
             index: _tab,
@@ -218,6 +233,7 @@ class _AppShellState extends State<AppShell> {
             ],
           );
 
+    final content = _SectionTransition(index: wide ? _index : _tab, child: stack);
     if (!wide) {
       return Scaffold(
         appBar: _buildAppBar(current, wide: false),
@@ -229,35 +245,19 @@ class _AppShellState extends State<AppShell> {
     // На широком экране навигация — главная примета темы.
     switch (AppTheme.spec.navStyle) {
       case NavStyle.rail:
-        return Scaffold(
-          appBar: _buildAppBar(current, wide: true),
-          body: Row(
-            children: [
-              _buildRail(extended),
-              VerticalDivider(width: 1, color: AppColors.border),
-              Expanded(child: content),
-            ],
-          ),
-        );
       case NavStyle.floating:
         return Scaffold(
-          body: Stack(
-            fit: StackFit.expand,
+          body: Row(
             children: [
-              Padding(padding: const EdgeInsets.only(left: 104), child: content),
-              Positioned(
-                left: 22,
-                top: 0,
-                bottom: 0,
-                child: Center(
-                  child: _FloatingNav(
-                    sections: _sections,
-                    index: _index,
-                    onSelect: _select,
-                    sync: SyncBadge(current.repo(context)),
-                  ),
-                ),
+              _FloatingNav(
+                sections: _sections,
+                index: _index,
+                onSelect: _select,
+                extended: extended && !_collapsed,
+                toggle: extended ? () => setState(() => _collapsed = !_collapsed) : null,
+                sync: SyncBadge(current.repo(context)),
               ),
+              Expanded(child: content),
             ],
           ),
         );
@@ -304,53 +304,8 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
       // Тонкая линия вместо тени: тень на тёмном фоне читается как грязь.
-      bottom: const PreferredSize(
-        preferredSize: Size.fromHeight(1),
-        child: Divider(height: 1),
-      ),
-      actions: [
-        _ProfileMenu(),
-        const SizedBox(width: 10),
-      ],
-    );
-  }
-
-  /// Классическая боковая панель: «таблетка» с засечкой у активного пункта.
-  Widget _buildRail(bool extended) {
-    return Container(
-      width: extended ? 214 : 76,
-      color: AppColors.surface,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(extended ? 20 : 0, 24, 0, 22),
-            child: Row(
-              mainAxisAlignment:
-                  extended ? MainAxisAlignment.start : MainAxisAlignment.center,
-              children: [
-                const Text('🐒', style: TextStyle(fontSize: 24)),
-                if (extended) ...[
-                  const SizedBox(width: 10),
-                  Text('Monkey', style: AppText.display(18)),
-                ],
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              itemCount: _sections.length,
-              itemBuilder: (context, i) => _RailItem(
-                section: _sections[i],
-                active: i == _index,
-                extended: extended,
-                onTap: () => _select(i),
-              ),
-            ),
-          ),
-        ],
-      ),
+      bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1)),
+      actions: [_ProfileMenu(), const SizedBox(width: 10)],
     );
   }
 
@@ -373,11 +328,7 @@ class _AppShellState extends State<AppShell> {
             children: [
               for (var i = 0; i < _tabs.length; i++)
                 Expanded(
-                  child: _BottomItem(
-                    section: _tabs[i],
-                    active: i == _tab,
-                    onTap: () => _selectTab(i),
-                  ),
+                  child: _BottomItem(section: _tabs[i], active: i == _tab, onTap: () => _selectTab(i)),
                 ),
             ],
           ),
@@ -385,6 +336,58 @@ class _AppShellState extends State<AppShell> {
       ),
     );
   }
+}
+
+/// Only the incoming page moves. The stack (including focused controls and
+/// scroll positions) stays mounted across navigation and rapid reversals.
+class _SectionTransition extends StatefulWidget {
+  final int index;
+  final Widget child;
+  const _SectionTransition({required this.index, required this.child});
+
+  @override
+  State<_SectionTransition> createState() => _SectionTransitionState();
+}
+
+class _SectionTransitionState extends State<_SectionTransition> with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    value: 1,
+    duration: const Duration(milliseconds: 190),
+  );
+  double _direction = 1;
+
+  @override
+  void didUpdateWidget(_SectionTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) {
+      _direction = widget.index > oldWidget.index ? 1 : -1;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _controller.value = 1;
+      } else {
+        _controller.forward(from: 0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _controller,
+    child: widget.child,
+    builder: (context, child) {
+      final t = Curves.easeOutCubic.transform(_controller.value);
+      return Transform.translate(
+        offset: Offset(0, (1 - t) * 9 * _direction),
+        child: Opacity(opacity: .7 + .3 * t, child: child),
+      );
+    },
+  );
 }
 
 class _BottomItem extends StatelessWidget {
@@ -415,12 +418,18 @@ class _BottomItem extends StatelessWidget {
             child: Icon(section.icon, size: 21, color: color),
           ),
           const SizedBox(height: 3),
-          Text(
-            section.label,
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                section.label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
             ),
           ),
         ],
@@ -429,96 +438,11 @@ class _BottomItem extends StatelessWidget {
   }
 }
 
-/// Пункт боковой панели: подсветка-таблетка и золотая засечка слева.
-class _RailItem extends StatefulWidget {
-  final _Section section;
-  final bool active;
-  final bool extended;
-  final VoidCallback onTap;
-
-  const _RailItem({
-    required this.section,
-    required this.active,
-    required this.extended,
-    required this.onTap,
-  });
-
-  @override
-  State<_RailItem> createState() => _RailItemState();
-}
-
-class _RailItemState extends State<_RailItem> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = widget.active;
-    final color = active
-        ? AppColors.gold
-        : _hover
-            ? AppColors.text
-            : AppColors.textDim;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-          height: 46,
-          margin: const EdgeInsets.only(bottom: 4),
-          decoration: BoxDecoration(
-            color: active
-                ? AppColors.goldWash(0.13)
-                : _hover
-                    ? AppColors.surfaceHigh
-                    : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppRadius.small),
-          ),
-          child: Row(
-            children: [
-              // Засечка занимает место всегда, иначе при выборе пункта
-              // текст дёргался бы вбок.
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 3,
-                height: active ? 22 : 0,
-                margin: const EdgeInsets.only(right: 9),
-                decoration: BoxDecoration(
-                  gradient: AppColors.goldGradient,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              SizedBox(
-                width: widget.extended ? 34 : 60,
-                child: Icon(widget.section.icon, color: color, size: 21),
-              ),
-              if (widget.extended)
-                Expanded(
-                  child: Text(
-                    widget.section.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 13.5,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Имя пользователя, выбор темы и выход.
 class _ProfileMenu extends StatelessWidget {
+  final bool extended;
+  const _ProfileMenu({this.extended = false});
+
   @override
   Widget build(BuildContext context) {
     final session = context.watch<Session>();
@@ -530,6 +454,7 @@ class _ProfileMenu extends StatelessWidget {
       tooltip: name,
       offset: const Offset(0, 44),
       onSelected: (value) {
+        if (value == 'network') showConnectionDialog(context);
         if (value == 'logout') _confirmLogout(context);
         if (value.startsWith('theme:')) {
           final id = AppThemeId.values.byName(value.substring(6));
@@ -542,11 +467,7 @@ class _ProfileMenu extends StatelessWidget {
           child: Text(name, style: TextStyle(color: AppColors.textDim, fontSize: 13)),
         ),
         const PopupMenuDivider(),
-        PopupMenuItem(
-          enabled: false,
-          height: 30,
-          child: Text('ТЕМА', style: kEyebrowStyle),
-        ),
+        PopupMenuItem(enabled: false, height: 30, child: Text('ТЕМА', style: kEyebrowStyle)),
         for (final spec in AppTheme.specs.values)
           PopupMenuItem(
             value: 'theme:${spec.id.name}',
@@ -554,9 +475,7 @@ class _ProfileMenu extends StatelessWidget {
               children: [
                 SizedBox(
                   width: 22,
-                  child: spec.id == current
-                      ? Icon(Icons.check, size: 18, color: AppColors.gold)
-                      : null,
+                  child: spec.id == current ? Icon(Icons.check, size: 18, color: AppColors.gold) : null,
                 ),
                 const SizedBox(width: 8),
                 Text(spec.name, style: TextStyle(color: AppColors.text)),
@@ -564,6 +483,7 @@ class _ProfileMenu extends StatelessWidget {
             ),
           ),
         const PopupMenuDivider(),
+        const PopupMenuItem(value: 'network', child: Text('Подключение')),
         PopupMenuItem(
           value: 'logout',
           child: Text('Выйти', style: TextStyle(color: AppColors.red)),
@@ -571,7 +491,23 @@ class _ProfileMenu extends StatelessWidget {
       ],
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: _Avatar(name: name),
+        child: extended
+            ? Row(
+                children: [
+                  _Avatar(name: name),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                  Icon(Icons.unfold_more_rounded, size: 18, color: AppColors.textDim),
+                ],
+              )
+            : _Avatar(name: name),
       ),
     );
   }
@@ -584,7 +520,7 @@ class _ProfileMenu extends StatelessWidget {
         backgroundColor: AppColors.sheet,
         title: Text('Выйти?', style: TextStyle(color: AppColors.text, fontSize: 17)),
         content: Text(
-          'Локальные копии данных сотрутся. После входа они загрузятся заново.',
+          'Кэш очистится. После входа данные загрузятся заново. Личные записи с этого ПК сохранятся для этого аккаунта.',
           style: TextStyle(color: AppColors.textDim),
         ),
         actions: [
@@ -593,10 +529,7 @@ class _ProfileMenu extends StatelessWidget {
             child: Text('Отмена', style: TextStyle(color: AppColors.textDim)),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.red,
-              foregroundColor: Colors.white,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.red, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('Выйти'),
           ),
@@ -635,85 +568,159 @@ class _Avatar extends StatelessWidget {
 
 // ─── Навигация широкого экрана по темам ─────────────────────────────
 
-/// «Стекло»: плавающая капсула из одних значков слева.
+/// При сужении окна подписи уступают место содержимому.
 class _FloatingNav extends StatelessWidget {
   final List<_Section> sections;
   final int index;
   final ValueChanged<int> onSelect;
   final Widget sync;
+  final bool extended;
+  final VoidCallback? toggle;
 
   const _FloatingNav({
     required this.sections,
     required this.index,
     required this.onSelect,
     required this.sync,
+    required this.extended,
+    required this.toggle,
   });
 
   @override
   Widget build(BuildContext context) {
+    final classic = AppTheme.spec.navStyle == NavStyle.rail;
+    final short = MediaQuery.sizeOf(context).height < 780;
     return Container(
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(AppRadius.large),
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < sections.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Tooltip(
-                  message: sections[i].label,
-                  preferBelow: false,
-                  waitDuration: const Duration(milliseconds: 300),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: () => onSelect(i),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      width: 50,
-                      height: 50,
-                      decoration: BoxDecoration(
-                        color: i == index ? AppColors.surfaceTop : Colors.transparent,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Icon(
-                        sections[i].icon,
-                        size: 22,
-                        color: i == index ? AppColors.text : AppColors.textDim,
-                      ),
+      width: extended ? (classic ? 226 : 208) : (classic ? 80 : 72),
+      margin: classic ? EdgeInsets.zero : const EdgeInsets.fromLTRB(18, 18, 0, 18),
+      padding: EdgeInsets.symmetric(horizontal: extended ? 14 : 8, vertical: classic ? 22 : 12),
+      decoration: classic
+          ? BoxDecoration(
+              color: const Color(0xff141518),
+              border: Border(right: BorderSide(color: AppColors.border)),
+            )
+          : BoxDecoration(
+              color: const Color(0x80221B32),
+              border: Border.all(color: const Color(0x26FFFFFF)),
+              borderRadius: BorderRadius.circular(AppRadius.large),
+            ),
+      child: Column(
+        children: [
+          if (MediaQuery.sizeOf(context).height > 250) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (extended || toggle == null) const MonkeyMark(),
+                if (extended) ...[
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      'Monkey',
+                      style: AppText.display(21),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                ],
+                if (toggle != null)
+                  IconButton(
+                    tooltip: extended ? 'Свернуть меню' : 'Развернуть меню',
+                    onPressed: toggle,
+                    color: AppColors.textDim,
+                    icon: Icon(extended ? Icons.menu_open_rounded : Icons.menu_rounded, size: 21),
+                  ),
+              ],
+            ),
+            SizedBox(height: short ? 6 : 22),
+          ],
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  for (var i = 0; i < sections.length; i++) ...[
+                    if (sections[i].screen is TasksScreen || sections[i].screen is MoviesScreen)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Divider(height: short ? 14 : 30, color: AppColors.border),
+                      ),
+                    _entry(context, i, short),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          sync,
+          Divider(height: short ? 16 : 26, color: AppColors.border),
+          SizedBox(height: 42, child: _ProfileMenu(extended: extended)),
+        ],
+      ),
+    );
+  }
+
+  Widget _entry(BuildContext context, int i, bool short) {
+    final active = i == index;
+    final section = sections[i];
+    final color = active ? AppColors.gold : const Color(0xD9FFFFFF);
+    final radius = BorderRadius.circular(14);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Tooltip(
+        message: extended ? '' : section.label,
+        waitDuration: const Duration(milliseconds: 300),
+        child: Semantics(
+          selected: active,
+          button: true,
+          child: Material(
+            borderRadius: radius,
+            color: active ? AppColors.goldWash(.13) : Colors.transparent,
+            animationDuration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 155),
+            child: InkWell(
+              borderRadius: radius,
+              onTap: () => onSelect(i),
+              child: SizedBox(
+                height: short ? 40 : 46,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (extended) const SizedBox(width: 13),
+                    Icon(section.icon, color: color, size: 21),
+                    if (extended) ...[
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Text(
+                          section.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: color,
+                            fontSize: 15,
+                            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      if (active) Icon(Icons.circle, size: 6, color: color),
+                      const SizedBox(width: 14),
+                    ],
+                  ],
                 ),
               ),
-            const SizedBox(height: 6),
-            sync,
-            const SizedBox(height: 8),
-            _ProfileMenu(),
-            const SizedBox(height: 4),
-          ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// «Бенто»: логотип и ряд «пилюль» сверху.
 class _PillsBar extends StatelessWidget {
   final List<_Section> sections;
   final int index;
   final ValueChanged<int> onSelect;
   final Widget sync;
 
-  const _PillsBar({
-    required this.sections,
-    required this.index,
-    required this.onSelect,
-    required this.sync,
-  });
+  const _PillsBar({required this.sections, required this.index, required this.onSelect, required this.sync});
 
   @override
   Widget build(BuildContext context) {
@@ -735,7 +742,9 @@ class _PillsBar extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: AppColors.surface,
                       borderRadius: BorderRadius.circular(AppRadius.pill),
-                      boxShadow: const [BoxShadow(color: Color(0x0F111318), blurRadius: 3, offset: Offset(0, 1))],
+                      boxShadow: const [
+                        BoxShadow(color: Color(0x0F111318), blurRadius: 3, offset: Offset(0, 1)),
+                      ],
                     ),
                     child: Row(
                       children: [
@@ -784,17 +793,30 @@ class _Masthead extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final Widget sync;
 
-  const _Masthead({
-    required this.sections,
-    required this.index,
-    required this.onSelect,
-    required this.sync,
-  });
+  const _Masthead({required this.sections, required this.index, required this.onSelect, required this.sync});
 
-  static const _weekdays = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+  static const _weekdays = [
+    'понедельник',
+    'вторник',
+    'среда',
+    'четверг',
+    'пятница',
+    'суббота',
+    'воскресенье',
+  ];
   static const _months = [
-    'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
+    'января',
+    'февраля',
+    'марта',
+    'апреля',
+    'мая',
+    'июня',
+    'июля',
+    'августа',
+    'сентября',
+    'октября',
+    'ноября',
+    'декабря',
   ];
 
   @override
@@ -815,20 +837,25 @@ class _Masthead extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text('Monkey', style: AppText.display(44, height: 1)),
-                const Spacer(),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      now.hour >= 17 ? 'Вечерний выпуск № $issue' : 'Выпуск № $issue',
-                      style: TextStyle(color: AppColors.text, fontSize: 13),
-                    ),
-                    Text(
-                      '${_weekdays[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]} ${now.year}'
-                      '${name.isEmpty ? '' : ' · для $name'}',
-                      style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-                    ),
-                  ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        now.hour >= 17 ? 'Вечерний выпуск № $issue' : 'Выпуск № $issue',
+                        style: TextStyle(color: AppColors.text, fontSize: 13),
+                      ),
+                      Text(
+                        '${_weekdays[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]} ${now.year}'
+                        '${name.isEmpty ? '' : ' · для $name'}',
+                        style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
+                        textAlign: TextAlign.end,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(width: 12),
                 sync,
@@ -853,9 +880,7 @@ class _Masthead extends StatelessWidget {
                           padding: const EdgeInsets.only(bottom: 3),
                           decoration: BoxDecoration(
                             border: Border(
-                              bottom: BorderSide(
-                                color: i == index ? AppColors.gold : Colors.transparent,
-                              ),
+                              bottom: BorderSide(color: i == index ? AppColors.gold : Colors.transparent),
                             ),
                           ),
                           child: Text(

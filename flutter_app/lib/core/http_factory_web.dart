@@ -8,6 +8,10 @@ import 'package:http/http.dart' as http;
 
 /// Заглушка ради общего интерфейса: в вебе готовить нечего.
 Future<void> initNetwork() async {}
+Future<void> refreshNetwork() async {}
+bool get canChooseDirect => false;
+bool get useDirect => false;
+Future<void> setDirect(bool enabled) async {}
 
 /// В вебе прокси не виден и не нужен.
 String? get activeProxy => null;

@@ -221,41 +221,41 @@ const _paper = ThemeSpec(
   eyebrowSpacing: 1.8,
 );
 
-/// Прежнее оформление — для тех, кто к нему привык.
+/// Тёплый янтарный акцент, нейтральный графит и контрастная типографика.
 const _classic = ThemeSpec(
   id: AppThemeId.classic,
   name: 'Классика',
-  hint: 'Прежняя чёрно-золотая',
+  hint: 'Графитовые панели, крупные цифры и тёплый янтарь',
   brightness: Brightness.dark,
-  bg: Color(0xFF08080C),
-  surface: Color(0xFF12121A),
-  surfaceHigh: Color(0xFF1B1B26),
-  surfaceTop: Color(0xFF232331),
-  border: Color(0xFF24242F),
-  text: Color(0xFFF2EFE8),
-  textDim: Color(0xFF8E8880),
-  accent: Color(0xFFD9B65C),
-  accentDim: Color(0xFF8A6C2A),
-  onAccent: Color(0xFF08080C),
-  red: Color(0xFFD65C5C),
-  green: Color(0xFF5CBC80),
-  blue: Color(0xFF5C8AD9),
-  sheet: Color(0xFF12121A),
-  buttonBg: Color(0xFFD9B65C),
-  buttonFg: Color(0xFF08080C),
-  accentGradient: [Color(0xFFE8C973), Color(0xFFC0983C)],
-  bodyFont: null,
-  displayFont: null,
-  displayWeight: FontWeight.w800,
-  displayTracking: -0.025,
+  bg: Color(0xFF0F1012),
+  surface: Color(0xFF1A1C20),
+  surfaceHigh: Color(0xFF272A30),
+  surfaceTop: Color(0xFF33353A),
+  border: Color(0xFF303237),
+  text: Color(0xFFF8F6F1),
+  textDim: Color(0xFFACB0BA),
+  accent: Color(0xFFF6C477),
+  accentDim: Color(0xFFC89759),
+  onAccent: Color(0xFF21190E),
+  red: Color(0xFFFF9282),
+  green: Color(0xFF7CDFB0),
+  blue: Color(0xFF94BBFF),
+  sheet: Color(0xFF1D1F24),
+  buttonBg: Color(0xFFF6C477),
+  buttonFg: Color(0xFF21190E),
+  accentGradient: [Color(0xFFFFD599), Color(0xFFF3B964)],
+  bodyFont: 'Plex Sans',
+  displayFont: 'Manrope',
+  displayWeight: FontWeight.w700,
+  displayTracking: -0.035,
   radiusSmall: 12,
-  radiusMedium: 18,
-  radiusLarge: 24,
-  radiusPill: 999,
+  radiusMedium: 20,
+  radiusLarge: 26,
+  radiusPill: 15,
   cardStyle: CardStyle.filled,
   navStyle: NavStyle.rail,
-  eyebrowColor: Color(0xFF8E8880),
-  eyebrowSpacing: 1.4,
+  eyebrowColor: Color(0xFFB4B7BF),
+  eyebrowSpacing: 1.25,
 );
 
 /// Текущая тема и её переключение.
@@ -581,6 +581,7 @@ ThemeData buildAppTheme() {
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
         shape: shape,
         textStyle: TextStyle(
+          fontFamily: t.bodyFont,
           fontSize: 14,
           fontWeight: FontWeight.w700,
           letterSpacing: t.id == AppThemeId.paper ? 0.8 : -0.1,
@@ -595,14 +596,14 @@ ThemeData buildAppTheme() {
         side: BorderSide(color: t.id == AppThemeId.paper ? t.accent : t.border),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
         shape: shape,
-        textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        textStyle: TextStyle(fontFamily: t.bodyFont, fontSize: 13.5, fontWeight: FontWeight.w600),
       ),
     ),
 
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: dark ? t.accent : t.blue,
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        textStyle: TextStyle(fontFamily: t.bodyFont, fontSize: 13, fontWeight: FontWeight.w600),
       ),
     ),
 
@@ -616,7 +617,7 @@ ThemeData buildAppTheme() {
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.radiusLarge)),
       titleTextStyle: AppText.display(18, height: 1.2),
-      contentTextStyle: TextStyle(color: t.textDim, fontSize: 14, height: 1.5),
+      contentTextStyle: TextStyle(fontFamily: t.bodyFont, color: t.textDim, fontSize: 14, height: 1.5),
     ),
 
     popupMenuTheme: PopupMenuThemeData(
@@ -627,7 +628,7 @@ ThemeData buildAppTheme() {
         borderRadius: BorderRadius.circular(t.radiusMedium),
         side: BorderSide(color: t.border),
       ),
-      textStyle: TextStyle(color: t.text, fontSize: 14),
+      textStyle: TextStyle(fontFamily: t.bodyFont, color: t.text, fontSize: 14),
     ),
 
     bottomSheetTheme: BottomSheetThemeData(

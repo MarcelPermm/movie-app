@@ -81,11 +81,15 @@ class ApiClient {
     final headers = {if (isWrite && body != null) 'Content-Type': 'application/json'};
 
     try {
-      final request = http.Request(method, uri)..headers.addAll(headers);
-      if (isWrite && body != null) request.body = jsonEncode(payload);
-
-      final streamed = await _http.send(request).timeout(Config.requestTimeout);
-      final response = await http.Response.fromStream(streamed);
+      final http.Response response;
+      if (isWrite) {
+        final request = http.Request(method, uri)..headers.addAll(headers);
+        if (body != null) request.body = jsonEncode(payload);
+        final streamed = await _http.send(request).timeout(Config.requestTimeout);
+        response = await http.Response.fromStream(streamed);
+      } else {
+        response = await readResponse(_http, uri);
+      }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         if (response.body.isEmpty) return null;

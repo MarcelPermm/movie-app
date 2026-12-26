@@ -1,0 +1,576 @@
+part of 'budget_screen.dart';
+
+// Все суммы диаграмм и баланса в копейках, включая план.
+
+/// Одна колонка на календарный день. Нажатие сужает историю, не меняя
+/// месячный итог. Масштаб фиксируется, пока пользователь выбирает дату.
+class _SpendCalendar extends StatelessWidget {
+  final DateTime month;
+  final Map<String, int> totals;
+  final String? active;
+  final Color accent;
+  final ValueChanged<String?> onChanged;
+  const _SpendCalendar({
+    required this.month,
+    required this.totals,
+    required this.active,
+    required this.accent,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final last = DateTime(month.year, month.month + 1, 0).day;
+    final peak = totals.values.fold<int>(1, math.max);
+    final motion = !MediaQuery.disableAnimationsOf(context);
+    final prefix = ymd(month).substring(0, 8);
+    Widget day(int d) {
+      final key = '$prefix${d.toString().padLeft(2, '0')}';
+      final amount = totals[key] ?? 0;
+      final selected = active == key;
+      final ink = selected || active == null ? accent : AppColors.textDim;
+      final label = '$d ${_BudgetScreenState._months[month.month - 1]} · ${formatCents(amount)}';
+      return Expanded(
+        child: Tooltip(
+          message: label,
+          waitDuration: const Duration(milliseconds: 110),
+          child: Semantics(
+            button: amount > 0,
+            selected: selected,
+            child: InkWell(
+              key: ValueKey('spend-$key'),
+              borderRadius: BorderRadius.circular(4),
+              onTap: amount == 0 ? null : () => onChanged(selected ? null : key),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: AnimatedContainer(
+                  duration: motion ? const Duration(milliseconds: 210) : Duration.zero,
+                  curve: Curves.easeOutCubic,
+                  margin: const EdgeInsets.symmetric(horizontal: 1.6),
+                  height: amount == 0 ? 2 : 4 + 56 * amount / peak,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(3),
+                    color: amount == 0
+                        ? AppColors.border
+                        : ink.withValues(
+                            alpha: selected
+                                ? 1.0
+                                : active != null
+                                ? .32
+                                : .55 + .45 * amount / peak,
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 4),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 60,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (var i = 1; i <= last; i++) day(i)],
+            ),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 18,
+            child: Stack(
+              children: [
+                for (final d in [1, 8, 15, 22, last])
+                  Align(
+                    alignment: Alignment(-1 + 2 * (d - 1) / (last - 1), 0),
+                    child: Text(
+                      d.toString().padLeft(2, '0'),
+                      style: TextStyle(fontSize: 11, color: AppColors.textDim),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (active != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => onChanged(null),
+                icon: const Icon(Icons.close_rounded, size: 16),
+                label: const Text('Все дни'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Balance extends StatelessWidget {
+  const _Balance({
+    required this.regular,
+    required this.trips,
+    required this.regularPlan,
+    required this.tripPlan,
+    required this.onPlan,
+  });
+
+  final int regular;
+  final int trips;
+  final int regularPlan;
+  final int tripPlan;
+  final VoidCallback onPlan;
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = regularPlan + tripPlan;
+    final spent = regular + trips;
+    final left = plan - spent;
+    final over = plan > 0 && left < 0;
+    final accent = over ? AppColors.red : AppColors.gold;
+    final hasTrips = trips > 0 || tripPlan > 0;
+    return PlannerPanel(
+      accent: accent,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              Icon(
+                over ? Icons.warning_amber_rounded : Icons.account_balance_wallet_outlined,
+                size: 19,
+                color: accent,
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  plan <= 0
+                      ? 'Потрачено за месяц'
+                      : over
+                      ? 'Перерасход'
+                      : 'Остаток бюджета',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: accent),
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 16),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                formatCents(plan > 0 ? left.abs() : spent),
+                style: AppText.number(46, color: over ? accent : AppColors.text),
+              ),
+            ),
+          ),
+          if (plan > 0) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Потрачено ${formatCents(spent)} из ${formatCents(plan)}',
+                    style: TextStyle(fontSize: 13, color: AppColors.text),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${(100 * spent / plan).round()}%',
+                  style: TextStyle(fontSize: 13, color: accent, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 9, bottom: 13),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                child: Container(
+                  height: 9,
+                  color: AppColors.border,
+                  child: Row(
+                    children: [
+                      if (regular > 0)
+                        Expanded(
+                          flex: regular,
+                          child: ColoredBox(color: accent, child: const SizedBox.expand()),
+                        ),
+                      if (regular > 0 && trips > 0) const SizedBox(width: 3),
+                      if (trips > 0)
+                        Expanded(
+                          flex: trips,
+                          child: ColoredBox(color: AppColors.blue, child: const SizedBox.expand()),
+                        ),
+                      if (left > 0) Spacer(flex: left),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ] else ...[
+            Text(
+              'Задайте план для категорий, чтобы видеть остаток на месяц.',
+              style: TextStyle(color: AppColors.textDim),
+            ),
+            TextButton.icon(
+              onPressed: onPlan,
+              icon: const Icon(Icons.add, size: 17),
+              label: const Text('Создать категорию'),
+            ),
+          ],
+          if (hasTrips) ...[
+            _line('Повседневные', regular, regularPlan, accent),
+            const SizedBox(height: 5),
+            _line('Поездки', trips, tripPlan, AppColors.blue),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _line(String title, int spent, int plan, Color color) => Row(
+    children: [
+      _Dot(color),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(title, style: TextStyle(fontSize: 13, color: AppColors.textDim)),
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(
+          plan > 0 ? '${formatCents(spent)} / ${formatCents(plan)}' : formatCents(spent),
+          textAlign: TextAlign.end,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: plan > 0 && spent > plan ? AppColors.red : AppColors.text,
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class _Dot extends StatelessWidget {
+  const _Dot(this.color);
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+    height: 9,
+    width: 9,
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+  );
+}
+
+// Поездки и траты без категории — отдельные сегменты. Обычная категория с
+// названием «Поездки» остаётся отдельной, даже если названия совпадают.
+typedef _Bucket = ({int? categoryId, bool trip});
+typedef _Slice = ({_Bucket bucket, String label, int amount, Color color});
+
+Color _categoryColor(int id) => switch ((id - 1) % 6) {
+  0 => AppColors.gold,
+  1 => AppColors.green,
+  2 => HSLColor.fromColor(AppColors.blue).withHue(268).withSaturation(.7).toColor(),
+  3 => AppColors.red,
+  4 => HSLColor.fromColor(AppColors.green).withHue(177).toColor(),
+  _ => HSLColor.fromColor(AppColors.red).withHue(327).toColor(),
+};
+
+List<_Slice> _distribution(BudgetRepository repo, Map<int?, int> spent, Map<int, BudgetCategory> categories) {
+  final slices = <_Slice>[];
+  int other = 0;
+  for (final entry in spent.entries) {
+    final category = categories[entry.key];
+    if (category == null) {
+      other += entry.value;
+    } else if (entry.value > 0) {
+      slices.add((
+        bucket: (categoryId: category.id, trip: false),
+        label: category.name,
+        amount: entry.value,
+        color: _categoryColor(category.id),
+      ));
+    }
+  }
+  final trips = repo.tripCents;
+  if (trips > 0) {
+    slices.add((
+      bucket: (categoryId: null, trip: true),
+      label: 'Поездки',
+      amount: trips,
+      color: AppColors.blue,
+    ));
+  }
+  if (other > 0) {
+    slices.add((
+      bucket: (categoryId: null, trip: false),
+      label: 'Без категории',
+      amount: other,
+      color: AppColors.textDim,
+    ));
+  }
+  return slices..sort((a, b) => b.amount.compareTo(a.amount));
+}
+
+class _DistributionPanel extends StatefulWidget {
+  final List<_Slice> slices;
+  final int total;
+  final int count;
+  final _Slice? selected;
+  final ValueChanged<_Slice?> onSelect;
+  final bool wide;
+  const _DistributionPanel({
+    required this.slices,
+    required this.total,
+    required this.count,
+    required this.selected,
+    required this.onSelect,
+    required this.wide,
+  });
+  @override
+  State<_DistributionPanel> createState() => _DistributionPanelState();
+}
+
+class _DistributionPanelState extends State<_DistributionPanel> {
+  bool _expanded = false;
+
+  String _percent(_Slice slice) {
+    final percent = slice.amount * 100 / widget.total;
+    return percent < 1 ? '<1%' : '${percent.round()}%';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final count = widget.count;
+    final noun = count % 100 >= 11 && count % 100 <= 14
+        ? 'трат'
+        : switch (count % 10) {
+            1 => 'трата',
+            2 || 3 || 4 => 'траты',
+            _ => 'трат',
+          };
+    final displayed = widget.slices.take(4).toList();
+    if (selected != null && !displayed.contains(selected) && !_expanded) displayed.last = selected;
+    final chart = _Donut(
+      slices: widget.slices,
+      total: widget.total,
+      selected: selected,
+      onSelect: widget.onSelect,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            selected == null ? '$count' : _percent(selected),
+            style: AppText.number(widget.wide ? 30 : 24),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            selected == null ? noun : formatCents(selected.amount),
+            style: TextStyle(color: AppColors.textDim, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+    return PlannerPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text('Структура трат', style: AppText.display(21)),
+          const SizedBox(height: 12),
+          if (widget.slices.isEmpty)
+            Row(
+              children: [
+                SizedBox.square(dimension: 130, child: chart),
+                const SizedBox(width: 20),
+                Expanded(
+                  child: Text(
+                    'Здесь появится разбивка по категориям после первой траты.',
+                    style: TextStyle(color: AppColors.textDim),
+                  ),
+                ),
+              ],
+            )
+          else ...[
+            Row(
+              children: [
+                Flexible(
+                  flex: 4,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: widget.wide ? 162 : 136),
+                      child: AspectRatio(aspectRatio: 1, child: chart),
+                    ),
+                  ),
+                ),
+                SizedBox(width: widget.wide ? 26 : 12),
+                Expanded(flex: 6, child: Column(children: [for (final slice in displayed) _legend(slice)])),
+              ],
+            ),
+            if (widget.slices.length > displayed.length) ...[
+              if (_expanded)
+                for (final s in widget.slices.skip(displayed.length)) _legend(s),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _expanded = !_expanded),
+                  icon: Icon(_expanded ? Icons.expand_less : Icons.expand_more, size: 18),
+                  label: Text(_expanded ? 'Свернуть' : 'Ещё ${widget.slices.length - displayed.length}'),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _legend(_Slice slice) {
+    final active = slice == widget.selected;
+    return Semantics(
+      button: true,
+      selected: active,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.small),
+        onTap: () => widget.onSelect(active ? null : slice),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? slice.color.withValues(alpha: .15) : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppRadius.small),
+          ),
+          child: Row(
+            children: [
+              _Dot(slice.color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  slice.label,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                  style: TextStyle(fontSize: 13, color: AppColors.text),
+                ),
+              ),
+              if (widget.wide && MediaQuery.sizeOf(context).width >= 1080) ...[
+                Expanded(
+                  child: Text(
+                    formatCents(slice.amount),
+                    textAlign: TextAlign.end,
+                    style: TextStyle(color: AppColors.textDim, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(width: 14),
+              ],
+              const SizedBox(width: 4),
+              Text(
+                _percent(slice),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                  color: active ? slice.color : AppColors.text,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Donut extends StatelessWidget {
+  const _Donut({
+    required this.slices,
+    required this.total,
+    required this.selected,
+    required this.onSelect,
+    required this.child,
+  });
+
+  final List<_Slice> slices;
+  final int total;
+  final _Slice? selected;
+  final ValueChanged<_Slice?> onSelect;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final painter = _RingPainter(slices, total, selected, AppColors.border);
+    return MouseRegion(
+      cursor: slices.isEmpty ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        excludeFromSemantics: true,
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (event) {
+          final center = context.size!.center(Offset.zero);
+          final delta = event.localPosition - center;
+          if (delta.distance < center.dx * .68) {
+            onSelect(null);
+          } else if (delta.distance <= center.dx) {
+            final angle = (delta.direction + math.pi / 2) % (2 * math.pi);
+            double end = 0;
+            for (final slice in slices) {
+              end += painter.sweep(slice);
+              if (angle <= end) {
+                onSelect(slice == selected ? null : slice);
+                break;
+              }
+            }
+          }
+        },
+        child: CustomPaint(
+          painter: painter,
+          child: Center(
+            child: FractionallySizedBox(
+              widthFactor: .62,
+              child: FittedBox(fit: BoxFit.scaleDown, child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  const _RingPainter(this.slices, this.total, this.selected, this.track);
+  final List<_Slice> slices;
+  final int total;
+  final _Slice? selected;
+  final Color track;
+  double sweep(_Slice slice) => 2 * math.pi * slice.amount / total;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final radius = size.shortestSide / 2;
+    final bounds = Rect.fromCircle(center: size.center(Offset.zero), radius: radius * .83);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = radius * .24;
+    if (slices.isEmpty) {
+      canvas.drawOval(bounds, paint..color = track);
+      return;
+    }
+    var start = -math.pi / 2;
+    for (final slice in slices) {
+      final arc = sweep(slice);
+      final gap = slices.length == 1 ? 0.0 : math.min(.06, arc * .2);
+      final active = slice == selected;
+      paint
+        ..color = selected == null || active ? slice.color : slice.color.withValues(alpha: .28)
+        ..strokeWidth = radius * (active ? .33 : .24);
+      canvas.drawArc(bounds, start + gap / 2, arc - gap, false, paint);
+      start += arc;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) =>
+      old.slices != slices || old.selected != selected || old.track != track;
+}

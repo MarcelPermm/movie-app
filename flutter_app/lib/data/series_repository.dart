@@ -41,7 +41,9 @@ class SeriesRepository extends LocalFirstRepository {
     _seen.clear(); // после смены пользователя — его собственные отметки
     _readCache();
     notifyListeners();
-    if (forceRefresh || isStale(_progressKey) || isStale(_upcomingKey)) await refresh();
+    if (forceRefresh || isStale(_progressKey) || isStale(_upcomingKey) || isStale(_followsKey)) {
+      await refresh();
+    }
   }
 
   void _readCache() {
@@ -50,21 +52,70 @@ class SeriesRepository extends LocalFirstRepository {
     _follows = readCache(_followsKey).map((j) => asInt(j['show_id'])).toSet();
   }
 
+  int _progressRevision = 0, _followsRevision = 0, _upcomingRevision = 0;
+
   Future<void> refresh() => runSync(() async {
-        final progress = await api.get('/tv/progress');
-        await writeCache(_progressKey, (progress as List?) ?? const [], fromServer: true);
-        final follows = await api.get('/tv/follows');
-        await writeCache(_followsKey, (follows as List?) ?? const [], fromServer: true);
-        // Новые серии — отдельным запросом: он ходит в TMDB и бывает
-        // медленным, но «Продолжить» не должно его ждать.
-        _progress = readCache(_progressKey).map(TvProgress.fromJson).toList();
-        notifyListeners();
-        final upcoming = await api.get('/tv/upcoming');
-        await writeCache(_upcomingKey, (upcoming as List?) ?? const [], fromServer: true);
-        _readCache();
+        // Запросы независимы. Быстрые ответы видны сразу, даже если TMDB недоступен.
+        final user = session.userId;
+        final progress = _progressRevision, follows = _followsRevision, upcoming = _upcomingRevision;
+        Future<void> fetch(String path, String key, bool Function() current,
+            void Function(List<Map<String, dynamic>>) publish) async {
+          final data = await api.get(path);
+          if (user != session.userId || !current()) return;
+          final rows = (data as List? ?? const []).whereType<Map<String, dynamic>>().toList();
+          await writeCache(key, rows, fromServer: true);
+          if (user != session.userId || !current()) return;
+          publish(rows);
+          notifyListeners();
+        }
+
+        await Future.wait([
+          fetch('/tv/progress', _progressKey, () => progress == _progressRevision,
+              (rows) => _progress = rows.map(TvProgress.fromJson).toList()),
+          fetch('/tv/follows', _followsKey, () => follows == _followsRevision,
+              (rows) => _follows = rows.map((j) => asInt(j['show_id'])).toSet()),
+          fetch('/tv/upcoming', _upcomingKey, () => upcoming == _upcomingRevision,
+              (rows) => _upcoming = rows.map(UpcomingEpisode.tryParse).whereType<UpcomingEpisode>().toList()),
+        ]);
       });
 
   Future<void> _saveProgress() => writeCache(_progressKey, _progress.map((p) => p.toJson()).toList());
+
+  // Смена источника и серии может произойти быстрее ответа сервера.
+  // Для одного сериала отправляем изменения по порядку, не задерживая UI.
+  final _writes = <String, Future<void>>{};
+
+  Future<void> _storeProgress(int showId, {void Function()? rollback}) {
+    _progressRevision++;
+    final user = session.userId;
+    final key = cacheKey('progress::$showId');
+    final latest = progressOf(showId);
+    final saved = _saveProgress();
+    final pending = _writes[key] ?? Future<void>.value();
+    late final Future<void> write;
+    write = pending.then((_) async {
+      await saved;
+      if (user != session.userId || _writes[key] != write) return;
+      final path = '/tv/progress/$showId';
+      if (latest == null) {
+        await push(() => api.delete(path), rollback: () {
+          if (user == session.userId && _writes[key] == write) rollback?.call();
+        });
+      } else {
+        await push(() => api.put(path, body: {
+          'title': latest.title,
+          'poster_path': ?latest.posterPath,
+          'backdrop_path': ?latest.backdropPath,
+          'season': latest.season,
+          'episode': latest.episode,
+          'source': ?latest.source,
+        }));
+      }
+    }).whenComplete(() {
+      if (_writes[key] == write) _writes.remove(key);
+    });
+    return _writes[key] = write;
+  }
 
   /// Плеер открыт на серии — запоминаем, чтобы продолжить с неё.
   Future<void> recordOpen({
@@ -77,29 +128,19 @@ class SeriesRepository extends LocalFirstRepository {
     String? source,
   }) async {
     final old = progressOf(showId);
-    final next = old?.copyWith(season: season, episode: episode, source: source) ??
-        TvProgress(
-          showId: showId,
-          title: title,
-          posterPath: posterPath,
-          backdropPath: backdropPath,
-          season: season,
-          episode: episode,
-          source: source,
-          updatedAt: DateTime.now(),
-        );
+    final next = TvProgress(
+      showId: showId,
+      title: title,
+      posterPath: posterPath ?? old?.posterPath,
+      backdropPath: backdropPath ?? old?.backdropPath,
+      season: season,
+      episode: episode,
+      source: source ?? old?.source,
+      updatedAt: DateTime.now(),
+    );
     _progress = [next, ..._progress.where((p) => p.showId != showId)];
     notifyListeners();
-    await _saveProgress();
-
-    await push(() => api.put('/tv/progress/$showId', body: {
-          'title': title,
-          'poster_path': ?posterPath,
-          'backdrop_path': ?backdropPath,
-          'season': season,
-          'episode': episode,
-          'source': ?source,
-        }));
+    await _storeProgress(showId);
   }
 
   /// Сдвинуть «Продолжить» на следующую серию — после того как текущую
@@ -111,24 +152,20 @@ class SeriesRepository extends LocalFirstRepository {
     final next = old.copyWith(season: season, episode: episode);
     _progress = _progress.map((p) => p.showId == showId ? next : p).toList();
     notifyListeners();
-    await _saveProgress();
-    await push(() => api.put('/tv/progress/$showId', body: {
-          'title': old.title,
-          'season': season,
-          'episode': episode,
-        }));
+    await _storeProgress(showId);
   }
 
   /// Убрать сериал из «Продолжить просмотр».
   Future<void> dismiss(int showId) async {
-    final backup = _progress;
+    final backup = progressOf(showId);
     _progress = _progress.where((p) => p.showId != showId).toList();
     notifyListeners();
-    await _saveProgress();
-    await push(
-      () => api.delete('/tv/progress/$showId'),
-      rollback: () => _progress = backup,
-    );
+    await _storeProgress(showId, rollback: () {
+      if (backup != null) {
+        _progress = [backup, ..._progress.where((p) => p.showId != showId)];
+        _saveProgress();
+      }
+    });
   }
 
   // ─── Избранное ──────────────────────────────────────────────────────
@@ -138,6 +175,9 @@ class SeriesRepository extends LocalFirstRepository {
   /// После добавления сразу освежаем ленту новых серий: человек ждёт, что
   /// ближайшая серия появится на «Сегодня», а не через полчаса.
   Future<void> toggleFollow({required int showId, required String title, String? posterPath}) async {
+    _followsRevision++;
+    final revision = ++_upcomingRevision;
+    final user = session.userId;
     final follow = !isFollowed(showId);
     final backup = {..._follows};
     follow ? _follows.add(showId) : _follows.remove(showId);
@@ -158,7 +198,9 @@ class SeriesRepository extends LocalFirstRepository {
     if (ok == null && lastError != null) return;
     try {
       final upcoming = await api.get('/tv/upcoming');
+      if (revision != _upcomingRevision || user != session.userId) return;
       await writeCache(_upcomingKey, (upcoming as List?) ?? const [], fromServer: true);
+      if (revision != _upcomingRevision || user != session.userId) return;
       _upcoming = readCache(_upcomingKey).map(UpcomingEpisode.tryParse).whereType<UpcomingEpisode>().toList();
       notifyListeners();
     } on ApiException {
@@ -204,6 +246,7 @@ class SeriesRepository extends LocalFirstRepository {
   /// Отметить или снять серии одного сезона (одну или весь сезон разом).
   Future<void> setWatched(int showId, int season, List<int> episodes, bool watched) async {
     if (episodes.isEmpty) return;
+    _upcomingRevision++;
     final seen = seenOf(showId);
     final backup = {...seen};
     for (final e in episodes) {

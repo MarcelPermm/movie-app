@@ -1,4 +1,5 @@
 import '../core/api_client.dart';
+import '../core/local_ledger.dart';
 import '../models/json.dart';
 import '../models/trip.dart';
 import 'budget_math.dart';
@@ -10,14 +11,22 @@ import 'local_first_repository.dart';
 /// Так открытие поездки не тянет за собой чужие траты, а список остаётся
 /// лёгким: в нём достаточно итоговых сумм, которые считает сервер.
 class TripRepository extends LocalFirstRepository {
-  TripRepository({required super.api, required super.session});
+  TripRepository({required super.api, required super.session}) {
+    session.ledger.addListener(notifyListeners);
+  }
+
+  @override
+  void dispose() {
+    session.ledger.removeListener(notifyListeners);
+    super.dispose();
+  }
 
   List<Trip> _trips = [];
-  List<Trip> get trips => List.unmodifiable(_trips);
+  List<Trip> get trips => List.unmodifiable([...session.ledger.trips, ..._trips]);
 
   /// Поездки верхнего уровня: то, что лежит внутри групп, показывается
   /// уже внутри самой группы.
-  List<Trip> get rootTrips => _trips.where((t) => t.parentId == null).toList();
+  List<Trip> get rootTrips => trips.where((t) => t.parentId == null).toList();
 
   List<Trip> childrenOf(int groupId) =>
       _trips.where((t) => t.parentId == groupId).toList();
@@ -32,10 +41,12 @@ class TripRepository extends LocalFirstRepository {
   final Map<int, List<TripExpense>> _expenses = {};
 
   List<TripExpense> expensesOf(int tripId) =>
-      List.unmodifiable(_expenses[tripId] ?? const []);
+      LocalLedger.owns(tripId)
+          ? session.ledger.travel.where((e) => e.tripId == tripId).toList()
+          : List.unmodifiable(_expenses[tripId] ?? const []);
 
   Trip? tripById(int id) {
-    for (final t in _trips) {
+    for (final t in trips) {
       if (t.id == id) return t;
     }
     return null;
@@ -53,6 +64,10 @@ class TripRepository extends LocalFirstRepository {
   int actualOf(Trip trip) =>
       trip.isGroup ? groupActualOf(trip, childrenOf(trip.id)) : trip.actualTotal;
 
+  int actualCentsOf(Trip trip) => LocalLedger.owns(trip.id)
+      ? expensesOf(trip.id).fold<int>(0, (sum, e) => sum + e.cents)
+      : actualOf(trip) * 100;
+
   /// План поездки. У группы — сумма планов городов, как на сайте:
   /// план самой группы фиксируется в момент объединения и потом устаревает.
   int plannedOf(Trip trip) =>
@@ -69,6 +84,7 @@ class TripRepository extends LocalFirstRepository {
   /// Отдельные loadExpenses тут не годятся: runSync не пускает второе
   /// обновление, пока идёт первое, и города загрузились бы через один.
   Future<void> loadTree(int tripId, {bool forceRefresh = false}) async {
+    if (LocalLedger.owns(tripId)) return;
     final trip = tripById(tripId);
     final ids = [
       tripId,
@@ -114,6 +130,7 @@ class TripRepository extends LocalFirstRepository {
     String? endDate,
     int plannedTotal = 0,
   }) async {
+    if (LocalLedger.owns(parent.id)) return null;
     try {
       final created = await api.post('/trips', queueOnFailure: false, body: {
         'name': name.trim(),
@@ -141,6 +158,7 @@ class TripRepository extends LocalFirstRepository {
 
   /// Объединить две поездки в одну многогороднюю.
   Future<int?> groupWith(Trip a, Trip b) async {
+    if (LocalLedger.owns(a.id) || LocalLedger.owns(b.id)) return null;
     try {
       final group = await api.post('/trips/group', queueOnFailure: false, body: {
         'trip_a': a.id,
@@ -158,6 +176,7 @@ class TripRepository extends LocalFirstRepository {
 
   /// Вынести город из поездки — он снова станет отдельной поездкой.
   Future<bool> ungroup(Trip city) async {
+    if (LocalLedger.owns(city.id)) return false;
     try {
       await api.post('/trips/${city.id}/ungroup', queueOnFailure: false);
       await _reloadTrips();
@@ -260,6 +279,11 @@ class TripRepository extends LocalFirstRepository {
     String? startDate,
     String? endDate,
   }) async {
+    if (LocalLedger.owns(trip.id)) {
+      session.ledger.updateTrip(trip.copyWith(name: name, emoji: emoji, subtitle: subtitle,
+          plannedTotal: plannedTotal, startDate: startDate, endDate: endDate));
+      return;
+    }
     _trips = _trips
         .map((t) => t.id == trip.id
             ? t.copyWith(
@@ -307,6 +331,10 @@ class TripRepository extends LocalFirstRepository {
   }
 
   Future<void> removeTrip(Trip trip) async {
+    if (LocalLedger.owns(trip.id)) {
+      session.ledger.removeTrip(trip.id);
+      return;
+    }
     final backup = _trips;
     _trips = _trips.where((t) => t.id != trip.id && t.parentId != trip.id).toList();
     _expenses.remove(trip.id);
@@ -324,6 +352,7 @@ class TripRepository extends LocalFirstRepository {
 
   /// Читает траты из кэша сразу, за свежими идёт в сеть только при нужде.
   Future<void> loadExpenses(int tripId, {bool forceRefresh = false}) async {
+    if (LocalLedger.owns(tripId)) return;
     final key = _expensesKey(tripId);
     _expenses[tripId] = readCache(key).map(TripExpense.fromJson).toList();
     notifyListeners();
@@ -357,6 +386,7 @@ class TripRepository extends LocalFirstRepository {
   Future<void> addExpense(
     int tripId, {
     required int amount,
+    int? amountCents,
     DateTime? date,
     int? plannedAmount,
     String category = '',
@@ -365,6 +395,11 @@ class TripRepository extends LocalFirstRepository {
     String day = '',
   }) async {
     final dateStr = ymd(date ?? DateTime.now());
+    if (LocalLedger.owns(tripId)) {
+      session.ledger.addTravel(tripId, amount: amount, amountCents: amountCents, date: dateStr, plannedAmount: plannedAmount,
+          category: category, note: note, city: city, day: day);
+      return;
+    }
 
     final temp = TripExpense(
       id: LocalFirstRepository.nextTempId(),
@@ -404,11 +439,17 @@ class TripRepository extends LocalFirstRepository {
   Future<void> updateExpense(
     TripExpense expense, {
     int? amount,
+    int? amountCents,
     int? plannedAmount,
     String? category,
     String? note,
     String? city,
   }) async {
+    if (LocalLedger.owns(expense.tripId)) {
+      session.ledger.updateTravel(expense.copyWith(amount: amount, amountCents: amountCents, plannedAmount: plannedAmount,
+          category: category, note: note, city: city));
+      return;
+    }
     _expenses[expense.tripId] = (_expenses[expense.tripId] ?? const [])
         .map((e) => e.id == expense.id
             ? e.copyWith(
@@ -436,6 +477,10 @@ class TripRepository extends LocalFirstRepository {
   }
 
   Future<void> removeExpense(TripExpense expense) async {
+    if (LocalLedger.owns(expense.tripId)) {
+      session.ledger.removeTravel(expense.id);
+      return;
+    }
     final backup = _expenses[expense.tripId] ?? const <TripExpense>[];
     _expenses[expense.tripId] =
         backup.where((e) => e.id != expense.id).toList();

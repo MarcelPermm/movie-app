@@ -27,10 +27,11 @@ class TaskRepository extends LocalFirstRepository {
     if (forceRefresh || isStale(_key)) await refresh();
   }
 
-  Future<void> refresh() => runSync(() async {
+  Future<void> refresh() => syncPeriod(() => _key, (key) async {
         final data = await api.get('/tasks', query: {'date': _dateStr});
-        await writeCache(_key, (data as List?) ?? const [], fromServer: true);
-        _tasks = readCache(_key).map(TaskItem.fromJson).toList();
+        if (_key != key) return;
+        await writeCache(key, (data as List?) ?? const [], fromServer: true);
+        if (_key == key) _tasks = readCache(key).map(TaskItem.fromJson).toList();
       });
 
   Future<void> setDay(DateTime value) async {
@@ -63,7 +64,7 @@ class TaskRepository extends LocalFirstRepository {
 
     final created = await push(() => api.post('/tasks', body: {
           'title': title0,
-          'date': _dateStr,
+          'date': temp.date,
           'time_str': ?timeStr,
           'tag': ?tag,
           'priority': priority,
@@ -80,6 +81,7 @@ class TaskRepository extends LocalFirstRepository {
 
   Future<void> toggleDone(TaskItem task) async {
     final nowDone = !task.isDone;
+    final date = _dateStr;
 
     _tasks = _tasks
         .map((t) => t.id != task.id
@@ -98,8 +100,8 @@ class TaskRepository extends LocalFirstRepository {
     if (task.isRecurring) {
       // У повторяющейся задачи отметка привязана к конкретному дню.
       await push(() => nowDone
-          ? api.post('/tasks/${task.id}/complete', query: {'date': _dateStr})
-          : api.delete('/tasks/${task.id}/complete', query: {'date': _dateStr}));
+          ? api.post('/tasks/${task.id}/complete', query: {'date': date})
+          : api.delete('/tasks/${task.id}/complete', query: {'date': date}));
     } else {
       await push(() => api.patch('/tasks/${task.id}', body: {'status': nowDone ? 'done' : 'todo'}));
     }
@@ -130,6 +132,7 @@ class TaskRepository extends LocalFirstRepository {
   }
 
   Future<void> remove(TaskItem task) async {
+    final key = _key;
     final backup = _tasks;
     _tasks = _tasks.where((t) => t.id != task.id).toList();
     notifyListeners();
@@ -138,7 +141,9 @@ class TaskRepository extends LocalFirstRepository {
     if (LocalFirstRepository.isTemp(task.id)) return;
     await push(
       () => api.delete('/tasks/${task.id}'),
-      rollback: () => _tasks = backup,
+      rollback: () {
+        if (_key == key) _tasks = backup;
+      },
     );
   }
 }

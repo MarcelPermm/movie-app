@@ -38,6 +38,21 @@ abstract class LocalFirstRepository extends ChangeNotifier {
 
   DateTime? syncedAt(String key) => LocalStore.syncedAt(key);
 
+  /// При быстрой смене дня, недели или месяца синхронизируем последний
+  /// выбранный период. Смена пользователя останавливает цепочку запросов.
+  @protected
+  Future<void> syncPeriod(String Function() currentKey, Future<void> Function(String key) fetch) async {
+    if (syncing) return;
+    final user = session.userId;
+    String key;
+    do {
+      key = currentKey();
+      await runSync(() async {
+        if (currentKey() == key) await fetch(key);
+      });
+    } while (session.userId == user && currentKey() != key && isStale(currentKey()) && !syncing);
+  }
+
   /// Обёртка вокруг похода в сеть: не даёт запускать два обновления разом,
   /// сперва досылает очередь, а обрыв связи не роняет экран — на нём
   /// остаются данные из кэша.

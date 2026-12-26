@@ -1,16 +1,22 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../data/budget_repository.dart';
+import '../core/local_ledger.dart';
 import '../data/trip_repository.dart';
 import '../models/budget.dart';
 import '../models/json.dart';
 import '../models/trip.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
-import '../widgets/stats.dart';
+import '../widgets/planner.dart';
 import 'budget_category_screen.dart';
+import 'statement_review.dart';
 import 'trip_detail_screen.dart';
+
+part 'budget_overview.dart';
 
 /// Бюджет месяца: сколько ушло, по каким категориям и на что конкретно.
 class BudgetScreen extends StatefulWidget {
@@ -21,195 +27,160 @@ class BudgetScreen extends StatefulWidget {
 }
 
 class _BudgetScreenState extends State<BudgetScreen> {
-  /// Какие поездки раскрыты до городов.
   final Set<int> _expandedTrips = {};
+  _Bucket? _filter;
+  bool _allCategories = false;
+  bool _allDays = false;
+  String? _day;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<BudgetRepository>().load();
+      if (mounted) context.read<BudgetRepository>().load();
     });
+  }
+
+  void _shiftMonth(int delta) {
+    _expandedTrips.clear();
+    _allDays = false;
+    _filter = null;
+    _day = null;
+    context.read<BudgetRepository>().shiftMonth(delta);
   }
 
   @override
   Widget build(BuildContext context) {
     final repo = context.watch<BudgetRepository>();
+    final month = repo.month;
+    final lines = repo.tripLines;
+    final spent = centsByCategoryOf(repo.expenses);
+    final categories = {for (final c in repo.categories) c.id: c};
+    final slices = _distribution(repo, spent, categories);
+    final selected = slices.where((s) => s.bucket == _filter).firstOrNull;
+    void select(_Slice? slice) => setState(() {
+      _filter = slice?.bucket;
+      _day = null;
+      _allDays = false;
+    });
 
-    return Column(
-      children: [
-        SectionHeader(
-          title: 'Бюджет',
-          subtitle: _subtitle(repo),
-          actions: [
-            PeriodStepper(
-              label: '${monthNames[repo.month.month - 1]} ${repo.month.year}',
-              onPrev: () => context.read<BudgetRepository>().shiftMonth(-1),
-              onNext: () => context.read<BudgetRepository>().shiftMonth(1),
+    return PlannerPage(
+      title: 'Бюджет',
+      subtitle: repo.session.ledger.readError ? 'Не удалось прочитать локальные расходы' : null,
+      actionLabel: 'Новая трата',
+      onAdd: () => _addExpense(categoryId: selected?.bucket.categoryId),
+      tools: [
+        if (repo.session.ledger.review.isNotEmpty)
+          IconButton(
+            tooltip: 'На сверке · ${repo.session.ledger.review.length}',
+            onPressed: () => showStatementReview(context, repo.session.ledger.review),
+            icon: Badge(
+              label: Text('${repo.session.ledger.review.length}'),
+              backgroundColor: AppColors.gold,
+              textColor: AppColors.onGold,
+              child: const Icon(Icons.receipt_long_outlined, size: 21),
             ),
-            const SizedBox(width: 6),
-            PopupMenuButton<String>(
-              tooltip: 'Ещё',
-              icon: Icon(Icons.more_horiz, color: AppColors.textDim),
-              onSelected: (value) {
-                if (value == 'category') _addCategory();
-                if (value == 'clear') _clearMonth();
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'category', child: Text('Новая категория')),
-                PopupMenuItem(value: 'clear', child: Text('Очистить месяц')),
-              ],
-            ),
-            const SizedBox(width: 4),
-            AddButton(onPressed: () => _addExpense(), tooltip: 'Новая трата'),
+          ),
+        PeriodStepper(
+          label: '${monthNames[month.month - 1]} ${month.year}',
+          onPrev: () => _shiftMonth(-1),
+          onNext: () => _shiftMonth(1),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'Ещё',
+          icon: const Icon(Icons.more_horiz),
+          onSelected: (value) {
+            if (value == 'category') _addCategory();
+            if (value == 'review') showStatementReview(context, repo.session.ledger.review);
+            if (value == 'clear') _clearMonth();
+          },
+          itemBuilder: (_) => [
+            if (repo.session.ledger.review.isNotEmpty)
+              const PopupMenuItem(value: 'review', child: Text('На сверке')),
+            const PopupMenuItem(value: 'category', child: Text('Новая категория')),
+            const PopupMenuItem(value: 'clear', child: Text('Очистить месяц')),
           ],
         ),
-        Expanded(
-          child: RefreshIndicator(
+      ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 810;
+          final gap = wide ? 20.0 : 14.0;
+          final balance = _Balance(
+            regular: repo.ownCents,
+            trips: repo.tripCents,
+            regularPlan: repo.regularPlan * 100,
+            tripPlan: lines.fold<int>(0, (sum, l) => sum + l.plan) * 100,
+            onPlan: _addCategory,
+          );
+          final chart = _DistributionPanel(
+            slices: slices,
+            count: repo.expenses.length + repo.tripSpending.length,
+            total: repo.totalCents,
+            selected: selected,
+            onSelect: select,
+            wide: wide,
+          );
+          final expenses = _buildExpenses(repo, categories, slices, selected, select);
+          final plans = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildCategories(repo, spent),
+              if (lines.isNotEmpty) ...[SizedBox(height: gap), _buildTrips(lines)],
+            ],
+          );
+          return RefreshIndicator(
             color: AppColors.gold,
             backgroundColor: AppColors.sheet,
-            onRefresh: () => context.read<BudgetRepository>().refresh(),
+            onRefresh: repo.refresh,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 90),
+              key: ValueKey(month),
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(bottom: 96),
               children: [
-                _buildTotal(repo),
-                if (repo.tripLines.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  _buildTrips(repo),
+                if (wide) ...[
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: balance),
+                        SizedBox(width: gap),
+                        Expanded(child: chart),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: gap),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: expenses),
+                      SizedBox(width: gap),
+                      Expanded(child: plans),
+                    ],
+                  ),
+                ] else ...[
+                  balance,
+                  if (slices.isNotEmpty) ...[SizedBox(height: gap), chart],
+                  SizedBox(height: gap),
+                  expenses,
+                  SizedBox(height: gap),
+                  plans,
                 ],
-                if (repo.categories.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  _buildCategories(repo),
-                ],
-                const SizedBox(height: 8),
-                _buildExpenses(repo),
               ],
             ),
-          ),
-        ),
-      ],
+          );
+        },
+      ),
     );
   }
 
-  String _subtitle(BudgetRepository repo) {
-    final parts = ['${repo.expenses.length} трат'];
-    final trips = repo.tripLines.length;
-    if (trips > 0) parts.add('$trips ${trips == 1 ? 'поездка' : 'поездки'}');
-    return '${parts.join(' + ')} за месяц';
-  }
-
-  // ─── Итог месяца ────────────────────────────────────────────────────
-
-  Widget _buildTotal(BudgetRepository repo) {
-    final planned = repo.plannedTotal;
-    final overspent = planned > 0 && repo.total > planned;
-    final left = planned - repo.total;
-
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                value: formatMoney(repo.total),
-                label: 'потрачено',
-                color: overspent ? AppColors.red : AppColors.gold,
-              ),
-            ),
-            if (planned > 0) ...[
-              const SizedBox(width: 10),
-              Expanded(
-                child: StatTile(
-                  value: formatMoney(left.abs()),
-                  label: overspent ? 'перерасход' : 'остаток',
-                  color: overspent ? AppColors.red : AppColors.green,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: StatTile(
-                  value: formatMoney(planned),
-                  label: 'план',
-                  color: AppColors.blue,
-                ),
-              ),
-            ],
-          ],
-        ),
-        if (planned > 0 || repo.tripTotal > 0) ...[
-          const SizedBox(height: 12),
-          _SplitBar(
-            regular: repo.ownTotal,
-            trips: repo.tripTotal,
-            capacity: planned > repo.total ? planned : repo.total,
-            overspent: overspent,
-          ),
-          const SizedBox(height: 9),
-          // Две части месяца живут по своим планам — показываем обе,
-          // чтобы было видно, какая из них съела остаток.
-          Wrap(
-            spacing: 16,
-            runSpacing: 6,
-            children: [
-              _LegendItem(
-                color: AppColors.gold,
-                label: 'повседневное',
-                spent: repo.ownTotal,
-                plan: repo.regularPlan,
-              ),
-              if (repo.tripTotal > 0 || repo.tripPlan > 0)
-                _LegendItem(
-                  color: AppColors.blue,
-                  label: 'поездки',
-                  spent: repo.tripTotal,
-                  plan: repo.tripPlan,
-                ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
-  // ─── Поездки ────────────────────────────────────────────────────────
-
-  Widget _buildTrips(BudgetRepository repo) {
-    final lines = repo.tripLines;
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-      decoration: cardDecoration(),
+  Widget _buildTrips(List<TripBudgetLine> lines) {
+    return PlannerPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.flight_takeoff, size: 17, color: AppColors.blue),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  'Поездки',
-                  style: TextStyle(
-                    color: AppColors.text,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              Text(
-                repo.tripPlan > 0
-                    ? '${formatMoney(repo.tripTotal)} / ${formatMoney(repo.tripPlan)}'
-                    : formatMoney(repo.tripTotal),
-                style: TextStyle(
-                  color: repo.tripPlan > 0 && repo.tripTotal > repo.tripPlan
-                      ? AppColors.red
-                      : AppColors.textDim,
-                  fontSize: 12.5,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
+          Text('Поездки', style: AppText.display(21)),
+          const SizedBox(height: 8),
           for (var i = 0; i < lines.length; i++) ...[
             if (i > 0) const Divider(height: 14),
             _buildTripLine(lines[i]),
@@ -224,12 +195,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final hasCities = line.cities.isNotEmpty;
     final expanded = _expandedTrips.contains(trip.id);
     final planText = line.plan > 0
-        ? '${formatMoney(line.spent)} / ${formatMoney(line.plan)}'
-        : formatMoney(line.spent);
+        ? '${formatCents(line.spentCents)} / ${formatMoney(line.plan)}'
+        : formatCents(line.spentCents);
 
-    void openTrip() => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: trip.id)),
-        );
+    void openTrip() =>
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: trip.id)));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -238,9 +208,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
           borderRadius: BorderRadius.circular(AppRadius.small),
           // Нажатие раскрывает города, если они есть; иначе сразу в поездку.
           onTap: hasCities
-              ? () => setState(() => expanded
-                  ? _expandedTrips.remove(trip.id)
-                  : _expandedTrips.add(trip.id))
+              ? () => setState(() => expanded ? _expandedTrips.remove(trip.id) : _expandedTrips.add(trip.id))
               : openTrip,
           onLongPress: openTrip,
           child: Padding(
@@ -250,7 +218,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
               children: [
                 Row(
                   children: [
-                    Text(trip.emoji, style: const TextStyle(fontSize: 16)),
+                    const _CategoryBadge(trip: true),
                     const SizedBox(width: 9),
                     Expanded(
                       child: Column(
@@ -264,27 +232,25 @@ class _BudgetScreenState extends State<BudgetScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            [
-                              trip.dateLabel,
-                              if (hasCities) _citiesLabel(line.cities.length),
-                            ].join('  ·  '),
+                            [trip.dateLabel, if (hasCities) _citiesLabel(line.cities.length)].join('  ·  '),
                             style: TextStyle(color: AppColors.textDim, fontSize: 11.5),
                           ),
                         ],
                       ),
                     ),
-                    Text(
-                      planText,
-                      style: TextStyle(
-                        color: line.overspent ? AppColors.red : AppColors.textDim,
-                        fontSize: 12.5,
+                    Expanded(
+                      child: Text(
+                        planText,
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          color: line.overspent ? AppColors.red : AppColors.textDim,
+                          fontSize: 12.5,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 4),
                     Icon(
-                      hasCities
-                          ? (expanded ? Icons.expand_less : Icons.expand_more)
-                          : Icons.chevron_right,
+                      hasCities ? (expanded ? Icons.expand_less : Icons.expand_more) : Icons.chevron_right,
                       size: 17,
                       color: AppColors.textDim,
                     ),
@@ -295,12 +261,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(3),
                     child: LinearProgressIndicator(
-                      value: (line.spent / line.plan).clamp(0.0, 1.0),
+                      value: (line.spentCents / (line.plan * 100)).clamp(0.0, 1.0),
                       minHeight: 4,
                       backgroundColor: AppColors.bg,
-                      valueColor: AlwaysStoppedAnimation(
-                        line.overspent ? AppColors.red : AppColors.blue,
-                      ),
+                      valueColor: AlwaysStoppedAnimation(line.overspent ? AppColors.red : AppColors.blue),
                     ),
                   ),
                 ],
@@ -317,9 +281,9 @@ class _BudgetScreenState extends State<BudgetScreen> {
         ),
         if (expanded) ...[
           ...line.cities.map((c) => _buildCityRow(c, showPlan: !line.planCarried)),
-          if (line.byCategory.isNotEmpty) ...[
+          if (line.categoryCents.isNotEmpty) ...[
             const SizedBox(height: 8),
-            _buildCategoryChips(line.byCategory),
+            _buildCategoryChips(line.categoryCents),
           ],
           Align(
             alignment: Alignment.centerRight,
@@ -329,8 +293,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
               label: const Text('Открыть поездку'),
             ),
           ),
-        ] else if (!hasCities && line.byCategory.length > 1) ...[
-          _buildCategoryChips(line.byCategory),
+        ] else if (!hasCities && line.categoryCents.length > 1) ...[
+          _buildCategoryChips(line.categoryCents),
           const SizedBox(height: 6),
         ],
       ],
@@ -341,34 +305,38 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final plan = showPlan && c.plan > 0;
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadius.small),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: c.city.parentId ?? c.city.id)),
-      ),
+      onTap: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: c.city.parentId ?? c.city.id))),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(25, 6, 21, 6),
         child: Row(
           children: [
             Icon(Icons.place_outlined, size: 14, color: AppColors.textDim),
             const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                c.city.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: AppColors.text, fontSize: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.city.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: AppColors.text, fontSize: 13),
+                  ),
+                  Text(c.city.dateLabel, style: TextStyle(color: AppColors.textDim, fontSize: 11.5)),
+                ],
               ),
             ),
-            const SizedBox(width: 7),
-            Text(
-              c.city.dateLabel,
-              style: TextStyle(color: AppColors.textDim, fontSize: 11.5),
-            ),
-            const Spacer(),
-            Text(
-              plan ? '${formatMoney(c.spent)} / ${formatMoney(c.plan)}' : formatMoney(c.spent),
-              style: TextStyle(
-                color: plan && c.overspent ? AppColors.red : AppColors.textDim,
-                fontSize: 12,
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                plan ? '${formatMoney(c.spent)} / ${formatMoney(c.plan)}' : formatMoney(c.spent),
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  color: plan && c.overspent ? AppColors.red : AppColors.textDim,
+                  fontSize: 12,
+                ),
               ),
             ),
           ],
@@ -392,7 +360,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
               borderRadius: BorderRadius.circular(AppRadius.pill),
             ),
             child: Text(
-              '${e.key} ${formatMoney(e.value)}',
+              '${e.key} ${formatCents(e.value)}',
               style: TextStyle(color: AppColors.blue, fontSize: 11.5),
             ),
           );
@@ -416,197 +384,337 @@ class _BudgetScreenState extends State<BudgetScreen> {
     }
   }
 
-  // ─── Категории ──────────────────────────────────────────────────────
-
-  Widget _buildCategories(BudgetRepository repo) {
+  Widget _buildCategories(BudgetRepository repo, Map<int?, int> spent) {
     final planned = repo.plannedCategories;
     final unplanned = repo.unplannedCategories;
+    final hidden = repo.categories.where((c) => !planned.contains(c) && !unplanned.contains(c)).toList();
 
-    // Категории без плана и без трат не показываем вовсе: пустые строки
-    // с нулями только зашумляют экран.
-    if (planned.isEmpty && unplanned.isEmpty) return const SizedBox.shrink();
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-      decoration: cardDecoration(),
+    return PlannerPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  'По категориям',
-                  style: TextStyle(
-                    color: AppColors.text,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+              Expanded(child: Text('Категории', style: AppText.display(21))),
+              IconButton(
+                tooltip: 'Новая категория',
+                onPressed: _addCategory,
+                icon: const Icon(Icons.add_rounded),
               ),
-              TextButton(onPressed: _addCategory, child: const Text('Добавить')),
             ],
           ),
-          const SizedBox(height: 4),
-          ...planned.map((c) => _buildCategoryRow(repo, c)),
-
-          // Траты есть, а плана нет — деньги не должны пропадать из виду,
-          // но и мешаться среди плановых им незачем.
-          if (unplanned.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text('БЕЗ ПЛАНА', style: kEyebrowStyle),
-            const SizedBox(height: 4),
-            ...unplanned.map((c) => _buildCategoryRow(repo, c)),
-          ],
-
-          if (repo.uncategorized > 0) ...[
-            const Divider(height: 22),
-            Row(
-              children: [
-                const Text('💸', style: TextStyle(fontSize: 15)),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    'Без категории',
-                    style: TextStyle(color: AppColors.textDim, fontSize: 13.5),
-                  ),
-                ),
-                Text(
-                  formatMoney(repo.uncategorized),
-                  style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-                ),
-              ],
+          if (repo.categories.isEmpty)
+            Text(
+              'Добавьте категории, чтобы планировать траты на месяц.',
+              style: TextStyle(color: AppColors.textDim),
             ),
+          for (final c in planned) _buildCategoryRow(c, spent[c.id] ?? 0),
+          if (unplanned.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text('БЕЗ ПЛАНА', style: kEyebrowStyle),
+            for (final c in unplanned) _buildCategoryRow(c, spent[c.id] ?? 0),
+          ],
+          if (hidden.isNotEmpty) ...[
+            TextButton.icon(
+              onPressed: () => setState(() => _allCategories = !_allCategories),
+              icon: Icon(_allCategories ? Icons.expand_less : Icons.expand_more, size: 18),
+              label: Text(_allCategories ? 'Скрыть пустые' : 'Без трат и плана · ${hidden.length}'),
+            ),
+            if (_allCategories)
+              for (final c in hidden) _buildCategoryRow(c, 0),
           ],
         ],
       ),
     );
   }
 
-  Widget _buildCategoryRow(BudgetRepository repo, BudgetCategory c) {
-    final value = repo.spentByCategory[c.id] ?? 0;
-    // План «Путешествий» заменён планом поездок — здесь его не показываем.
-    final plan = BudgetRepository.isTravelCategory(c) ? 0 : c.planMonthly;
+  Widget _buildCategoryRow(BudgetCategory c, int value) {
+    final plan = BudgetRepository.isTravelCategory(c) ? 0 : c.planMonthly * 100;
     final over = plan > 0 && value > plan;
-
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadius.small),
-      // Нажатие открывает категорию со всеми её тратами. Раньше оно сразу
-      // заводило новую — оказалось, что заглянуть внутрь нужнее.
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => BudgetCategoryScreen(categoryId: c.id)),
+        MaterialPageRoute(
+          builder: (_) => BudgetCategoryScreen(
+            categoryId: c.id,
+            onAdd: () => _addExpense(categoryId: c.id),
+            onEdit: _editExpense,
+          ),
+        ),
       ),
       onLongPress: () => _categoryMenu(c),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
           children: [
-            Row(
-              children: [
-                Text(c.emoji, style: const TextStyle(fontSize: 16)),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    c.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppColors.text, fontSize: 14),
+            _CategoryBadge(emoji: c.emoji, categoryId: c.id),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 8,
+                    children: [
+                      Text(
+                        c.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        plan > 0 ? '${formatCents(value)} / ${formatCents(plan)}' : formatCents(value),
+                        style: TextStyle(color: over ? AppColors.red : AppColors.textDim, fontSize: 13),
+                      ),
+                    ],
                   ),
-                ),
-                Text(
-                  plan > 0
-                      ? '${formatMoney(value)} / ${formatMoney(plan)}'
-                      : formatMoney(value),
-                  style: TextStyle(
-                    color: over ? AppColors.red : AppColors.textDim,
-                    fontSize: 12.5,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(Icons.chevron_right, size: 17, color: AppColors.textDim),
-              ],
-            ),
-            if (plan > 0) ...[
-              const SizedBox(height: 6),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: LinearProgressIndicator(
-                  value: (value / plan).clamp(0.0, 1.0),
-                  minHeight: 4,
-                  backgroundColor: AppColors.bg,
-                  valueColor: AlwaysStoppedAnimation(over ? AppColors.red : AppColors.goldDim),
-                ),
+                  if (plan > 0) ...[
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      value: (value / plan).clamp(0.0, 1.0),
+                      minHeight: 5,
+                      color: over ? AppColors.red : _categoryColor(c.id),
+                      backgroundColor: AppColors.border,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                  ],
+                ],
               ),
-            ],
+            ),
+            IconButton(
+              tooltip: 'Настроить категорию',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _categoryMenu(c),
+              icon: const Icon(Icons.more_horiz, size: 18),
+            ),
           ],
         ),
       ),
     );
   }
 
-  // ─── Траты ──────────────────────────────────────────────────────────
-
-  Widget _buildExpenses(BudgetRepository repo) {
+  Widget _buildExpenses(
+    BudgetRepository repo,
+    Map<int, BudgetCategory> categories,
+    List<_Slice> slices,
+    _Slice? selected,
+    ValueChanged<_Slice?> select,
+  ) {
     final grouped = repo.entriesGrouped;
-    if (grouped.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 44),
-        child: Column(
-          children: [
-            const Text('💸', style: TextStyle(fontSize: 34)),
-            const SizedBox(height: 12),
-            Text(
-              'Трат за этот месяц пока нет',
-              style: TextStyle(color: AppColors.textDim, fontSize: 14),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: () => _addExpense(),
-              icon: const Icon(Icons.add, size: 19),
-              label: const Text('Добавить первую'),
-            ),
-          ],
-        ),
-      );
+    if (selected != null) {
+      for (final day in grouped.values) {
+        day.removeWhere((entry) {
+          final categoryId = categories[entry.own?.categoryId]?.id;
+          return (trip: entry.trip != null, categoryId: categoryId) != selected.bucket;
+        });
+      }
+      grouped.removeWhere((date, entries) => entries.isEmpty);
     }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: grouped.entries.map((entry) {
-        final dayTotal = entry.value.fold<int>(0, (sum, e) => sum + e.amount);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+    final totals = {
+      for (final day in grouped.entries) day.key: day.value.fold<int>(0, (v, e) => v + e.cents),
+    };
+    final active = totals.containsKey(_day) ? _day : null;
+    if (active != null) grouped.removeWhere((key, _) => key != active);
+    return PlannerPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('История трат', style: AppText.display(21))),
+              if (slices.isNotEmpty)
+                PopupMenuButton<_Slice>(
+                  tooltip: 'Фильтр по категории',
+                  icon: Icon(
+                    Icons.tune_rounded,
+                    size: 21,
+                    color: selected == null ? AppColors.textDim : AppColors.gold,
+                  ),
+                  onSelected: (slice) => select(slice == selected ? null : slice),
+                  itemBuilder: (_) => [
+                    for (final s in slices)
+                      PopupMenuItem(
+                        value: s,
+                        child: Row(
+                          children: [
+                            _Dot(s.color),
+                            const SizedBox(width: 10),
+                            Expanded(child: Text(s.label, maxLines: 2, overflow: TextOverflow.ellipsis)),
+                            if (s == selected) const Icon(Icons.check, size: 18),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          if (selected != null)
+            Row(
+              children: [
+                _Dot(selected.color),
+                const SizedBox(width: 8),
+                Expanded(child: Text(selected.label, maxLines: 2, overflow: TextOverflow.ellipsis)),
+                Flexible(
+                  child: Text(
+                    formatCents(selected.amount),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Сбросить фильтр',
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () => select(null),
+                ),
+              ],
+            ),
+          if (totals.length > 1)
+            _SpendCalendar(
+              month: repo.month,
+              totals: totals,
+              active: active,
+              accent: selected?.color ?? AppColors.gold,
+              onChanged: (date) => setState(() => _day = date),
+            ),
+          if (grouped.isEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(2, 20, 2, 8),
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Column(
+                children: [
+                  Icon(Icons.receipt_long_outlined, size: 30, color: AppColors.textDim),
+                  const SizedBox(height: 10),
+                  const Text('Трат за этот месяц пока нет'),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: () => _addExpense(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Добавить первую'),
+                  ),
+                ],
+              ),
+            ),
+          for (final day in grouped.entries.take(_allDays ? grouped.length : 3)) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 16, bottom: 6),
               child: Row(
                 children: [
-                  Text(_dayLabel(entry.key), style: kEyebrowStyle),
-                  const Spacer(),
-                  Text(
-                    formatMoney(dayTotal),
-                    style: TextStyle(
-                      color: AppColors.textDim,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
+                  Expanded(child: Text(_dayLabel(day.key), style: kEyebrowStyle)),
+                  Expanded(
+                    child: Text(
+                      formatCents(day.value.fold<int>(0, (sum, e) => sum + e.cents)),
+                      textAlign: TextAlign.end,
+                      style: TextStyle(color: AppColors.textDim, fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
               ),
             ),
-            ...entry.value.map((e) => e.own != null
-                ? _buildExpenseTile(repo, e.own!)
-                : _buildTripExpenseTile(repo, e.trip!)),
+            for (final entry in day.value) _buildExpenseTile(repo, entry),
           ],
-        );
-      }).toList(),
+          if (grouped.length > 3)
+            TextButton.icon(
+              onPressed: () => setState(() => _allDays = !_allDays),
+              icon: Icon(_allDays ? Icons.expand_less : Icons.expand_more, size: 18),
+              label: Text(_allDays ? 'Свернуть' : 'Все траты за месяц'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExpenseTile(BudgetRepository repo, BudgetEntry entry) {
+    final own = entry.own;
+    final trip = entry.trip;
+    final category = repo.categoryById(own?.categoryId);
+    final detail = [
+      if (trip != null)
+        repo.tripLabelOf(trip.tripId, fallback: trip.tripName)
+      else
+        category?.name ?? 'Без категории',
+      if (own != null && (own.merchant?.isNotEmpty ?? false) && (own.note?.isNotEmpty ?? false)) own.note!,
+      if (trip != null && trip.expense.category.isNotEmpty && trip.expense.note.isNotEmpty) trip.expense.note,
+    ].join('  ·  ');
+
+    return Dismissible(
+      key: ValueKey(own == null ? 'trip-expense-${trip!.expense.id}' : 'expense-${own.id}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 20),
+        decoration: BoxDecoration(
+          color: AppColors.red.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(AppRadius.small),
+        ),
+        child: Icon(Icons.delete_outline, color: AppColors.red),
+      ),
+      onDismissed: (_) async {
+        if (own != null) {
+          await repo.removeExpense(own);
+        } else {
+          await repo.removeTripExpense(trip!);
+          _syncTrips(trip.tripId);
+        }
+      },
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.small),
+        onTap: () => own != null ? _editExpense(own) : _editTripSpending(trip!),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              _CategoryBadge(emoji: category?.emoji, categoryId: category?.id, trip: trip != null),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      own?.label ?? trip!.expense.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: trip != null ? AppColors.blue : AppColors.textDim,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .35),
+                child: Text(
+                  formatCents(entry.cents),
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
   static const _months = [
-    'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
+    'января',
+    'февраля',
+    'марта',
+    'апреля',
+    'мая',
+    'июня',
+    'июля',
+    'августа',
+    'сентября',
+    'октября',
+    'ноября',
+    'декабря',
   ];
 
   String _dayLabel(String date) {
@@ -616,154 +724,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final today = DateTime.now();
     final isToday = d.year == today.year && d.month == today.month && d.day == today.day;
     final yesterday = today.subtract(const Duration(days: 1));
-    final isYesterday =
-        d.year == yesterday.year && d.month == yesterday.month && d.day == yesterday.day;
+    final isYesterday = d.year == yesterday.year && d.month == yesterday.month && d.day == yesterday.day;
 
-    if (isToday) return 'сегодня';
-    if (isYesterday) return 'вчера';
+    if (isToday) return 'Сегодня';
+    if (isYesterday) return 'Вчера';
     return '${d.day} ${_months[d.month - 1]}';
-  }
-
-  Widget _buildExpenseTile(BudgetRepository repo, Expense expense) {
-    final category = repo.categoryById(expense.categoryId);
-
-    return Dismissible(
-      key: ValueKey('expense-${expense.id}'),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        decoration: BoxDecoration(
-          color: AppColors.red.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(AppRadius.small),
-        ),
-        child: Icon(Icons.delete_outline, color: AppColors.red),
-      ),
-      onDismissed: (_) => context.read<BudgetRepository>().removeExpense(expense),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.small),
-        onTap: () => _editExpense(expense),
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: cardDecoration(),
-          child: Row(
-            children: [
-              Text(category?.emoji ?? '💸', style: const TextStyle(fontSize: 18)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      expense.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: AppColors.text, fontSize: 14.5),
-                    ),
-                    if (category != null || (expense.note?.isNotEmpty ?? false)) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        [
-                          if (category != null) category.name,
-                          if (expense.merchant != null && (expense.note?.isNotEmpty ?? false))
-                            expense.note!,
-                        ].join('  ·  '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: AppColors.textDim, fontSize: 12),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                formatMoney(expense.amount),
-                style: TextStyle(
-                  color: AppColors.text,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Трата поездки в общей ленте: синяя подпись с поездкой и городом.
-  Widget _buildTripExpenseTile(BudgetRepository repo, TripSpending spending) {
-    final expense = spending.expense;
-    final where = repo.tripLabelOf(spending.tripId, fallback: spending.tripName);
-
-    return Dismissible(
-      key: ValueKey('trip-expense-${expense.id}'),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        decoration: BoxDecoration(
-          color: AppColors.red.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(AppRadius.small),
-        ),
-        child: Icon(Icons.delete_outline, color: AppColors.red),
-      ),
-      onDismissed: (_) async {
-        await context.read<BudgetRepository>().removeTripExpense(spending);
-        _syncTrips(spending.tripId);
-      },
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.small),
-        onTap: () => _editTripSpending(spending),
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: cardDecoration(),
-          child: Row(
-            children: [
-              Text(spending.tripEmoji, style: const TextStyle(fontSize: 18)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      expense.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: AppColors.text, fontSize: 14.5),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      [
-                        '✈ $where',
-                        if (expense.category.isNotEmpty && expense.note.isNotEmpty) expense.note,
-                      ].join('  ·  '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: AppColors.blue, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                formatMoney(expense.amount),
-                style: TextStyle(
-                  color: AppColors.text,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   // ─── Действия ───────────────────────────────────────────────────────
@@ -794,7 +759,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final targets = <_TripTarget>[];
     for (final t in trips) {
       // Ещё не сохранённую на сервере поездку пропускаем: тратам некуда лечь.
-      if (t.isGroup || t.id < 0) continue;
+      if (t.isGroup || (t.id < 0 && !LocalLedger.owns(t.id))) continue;
       final parent = t.parentId == null ? null : byId[t.parentId];
       if (!relevant(t) && !(parent != null && relevant(parent))) continue;
       targets.add(_TripTarget(trip: t, parent: parent));
@@ -815,20 +780,21 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final target = _targetById(targets, result.tripId!);
     if (target == null) return;
     await context.read<BudgetRepository>().addTripExpense(
-          trip: target.trip,
-          parent: target.parent,
-          amount: result.amount,
-          date: result.date,
-          category: result.tripCategory,
-          note: result.combinedNote,
-        );
+      trip: target.trip,
+      parent: target.parent,
+      amountCents: result.amountCents,
+      amount: result.amount,
+      date: result.date,
+      category: result.tripCategory,
+      note: result.combinedNote,
+    );
     _syncTrips(target.trip.id);
   }
 
   /// Экран поездок держит свой кэш трат — после правки из бюджета
   /// обновляем его, чтобы суммы там не отставали.
   void _syncTrips(int tripId) {
-    if (!mounted) return;
+    if (!mounted || LocalLedger.owns(tripId)) return;
     final trips = context.read<TripRepository>();
     final rootId = trips.tripById(tripId)?.parentId ?? tripId;
     trips.refresh().then((_) => trips.loadTree(rootId, forceRefresh: true));
@@ -837,19 +803,20 @@ class _BudgetScreenState extends State<BudgetScreen> {
   Future<void> _editTripSpending(TripSpending spending) async {
     final repo = context.read<BudgetRepository>();
     final targets = _tripTargets(repo, includeId: spending.tripId);
+    if (LocalLedger.owns(spending.tripId)) targets.removeWhere((t) => !LocalLedger.owns(t.trip.id));
 
     final result = await showModalBottomSheet<_ExpenseForm>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.sheet,
-      builder: (_) => _ExpenseSheet(
-        repo: repo,
-        initialTrip: spending,
-        tripTargets: targets,
-      ),
+      builder: (_) => _ExpenseSheet(repo: repo, initialTrip: spending, tripTargets: targets),
     );
     if (result == null || !mounted) return;
 
+    if (LocalLedger.owns(spending.tripId) && result.tripId != spending.tripId) {
+      _moveLocal(repo, spending.expense.id, result);
+      return;
+    }
     if (result.tripId == null) {
       // Трату вынесли из поездки в обычный бюджет месяца.
       await repo.removeTripExpense(spending);
@@ -874,13 +841,13 @@ class _BudgetScreenState extends State<BudgetScreen> {
     await repo.updateTripExpense(
       spending,
       amount: result.amount,
+      amountCents: result.amountCents,
       category: result.tripCategory,
       note: result.combinedNote,
       date: result.date,
     );
     _syncTrips(spending.tripId);
   }
-
 
   Future<void> _addExpense({int? categoryId}) async {
     final repo = context.read<BudgetRepository>();
@@ -924,6 +891,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
   Future<void> _editExpense(Expense expense) async {
     final repo = context.read<BudgetRepository>();
     final targets = _tripTargets(repo);
+    if (LocalLedger.owns(expense.id)) targets.removeWhere((t) => !LocalLedger.owns(t.trip.id));
 
     final result = await showModalBottomSheet<_ExpenseForm>(
       context: context,
@@ -935,6 +903,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
     if (result.tripId != null) {
       // Обычную трату отнесли к поездке — переносим её туда.
+      if (LocalLedger.owns(expense.id)) {
+        _moveLocal(repo, expense.id, result);
+        return;
+      }
       await repo.removeExpense(expense);
       if (!mounted) return;
       await _saveToTrip(result, targets);
@@ -943,6 +915,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
     await repo.updateExpense(
       expense,
       amount: result.amount,
+      amountCents: result.amountCents,
       categoryId: result.categoryId,
       merchant: result.merchant,
       note: result.note,
@@ -950,18 +923,29 @@ class _BudgetScreenState extends State<BudgetScreen> {
     );
   }
 
-  Future<void> _addCategory() async {
-    final result = await showDialog<_CategoryForm>(
-      context: context,
-      builder: (_) => const _CategoryDialog(),
+  void _moveLocal(BudgetRepository repo, int id, _ExpenseForm form) {
+    repo.session.ledger.move(
+      id,
+      tripId: form.tripId,
+      date: ymd(form.date),
+      amount: form.amount,
+      amountCents: form.amountCents,
+      categoryId: form.categoryId,
+      category: form.tripCategory,
+      merchant: form.merchant,
+      note: form.tripId == null ? form.note : form.combinedNote,
     );
+  }
+
+  Future<void> _addCategory() async {
+    final result = await showDialog<_CategoryForm>(context: context, builder: (_) => const _CategoryDialog());
     if (result == null || !mounted) return;
 
     await context.read<BudgetRepository>().addCategory(
-          result.name,
-          emoji: result.emoji,
-          planMonthly: result.plan,
-        );
+      result.name,
+      emoji: result.emoji,
+      planMonthly: result.plan,
+    );
   }
 
   void _categoryMenu(BudgetCategory category) {
@@ -983,11 +967,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 );
                 if (result == null || !mounted) return;
                 await context.read<BudgetRepository>().updateCategory(
-                      category,
-                      name: result.name,
-                      emoji: result.emoji,
-                      planMonthly: result.plan,
-                    );
+                  category,
+                  name: result.name,
+                  emoji: result.emoji,
+                  planMonthly: result.plan,
+                );
               },
             ),
             ListTile(
@@ -1022,6 +1006,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
 class _ExpenseForm {
   final int amount;
+  final int? amountCents;
   final DateTime date;
   final int? categoryId;
   final String merchant;
@@ -1035,6 +1020,7 @@ class _ExpenseForm {
 
   const _ExpenseForm({
     required this.amount,
+    this.amountCents,
     required this.date,
     this.categoryId,
     this.merchant = '',
@@ -1044,8 +1030,7 @@ class _ExpenseForm {
   });
 
   /// У трат поездки нет поля «где» — оно уходит в комментарий, как на сайте.
-  String get combinedNote =>
-      [merchant, note].where((s) => s.trim().isNotEmpty).join(' · ');
+  String get combinedNote => [merchant, note].where((s) => s.trim().isNotEmpty).join(' · ');
 }
 
 /// Куда можно отнести трату: поездка или город многогородней поездки.
@@ -1092,10 +1077,10 @@ class _ExpenseSheet extends StatefulWidget {
 class _ExpenseSheetState extends State<_ExpenseSheet> {
   late final _amount = TextEditingController(
     text: widget.initial != null
-        ? '${widget.initial!.amount}'
+        ? editableMoney(widget.initial!.cents)
         : widget.initialTrip != null
-            ? '${widget.initialTrip!.expense.amount}'
-            : '',
+        ? editableMoney(widget.initialTrip!.expense.cents)
+        : '',
   );
   late final _merchant = TextEditingController(text: widget.initial?.merchant ?? '');
   late final _note = TextEditingController(
@@ -1103,12 +1088,14 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
   );
 
   late int? _categoryId = widget.initial?.categoryId ?? widget.presetCategoryId;
-  late DateTime _date = parseDate(widget.initial?.date) ??
+  late DateTime _date =
+      parseDate(widget.initial?.date) ??
       parseDate(widget.initialTrip?.expense.date) ??
       widget.initialDate ??
       DateTime.now();
 
   late int? _tripId = widget.initialTrip?.tripId;
+  bool get _local => LocalLedger.owns(_tripId ?? widget.initial?.id ?? widget.initialTrip?.tripId ?? 0);
   late String _tripCategory = widget.initialTrip?.expense.category ?? '';
 
   static const _tripPresets = [
@@ -1139,20 +1126,27 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
     final picked = await showDatePicker(
       context: context,
       initialDate: _date,
-      firstDate: DateTime(now.year - 3),
-      lastDate: DateTime(now.year + 1),
+      firstDate: DateTime(math.min(now.year - 3, _date.year)),
+      lastDate: DateTime(math.max(now.year + 1, _date.year), 12, 31),
     );
     if (picked != null) setState(() => _date = picked);
   }
 
   void _submit() {
-    final amount = int.tryParse(_amount.text.trim().replaceAll(' ', ''));
-    if (amount == null || amount <= 0) return;
+    final cents = parseMoneyCents(_amount.text);
+    if (cents == null || cents <= 0) return;
+    if (!_local && cents % 100 != 0) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Для синхронизации укажите целые рубли')));
+      return;
+    }
 
     Navigator.pop(
       context,
       _ExpenseForm(
-        amount: amount,
+        amount: (cents / 100).round(),
+        amountCents: _local ? cents : null,
         date: _date,
         categoryId: _categoryId,
         merchant: _merchant.text.trim(),
@@ -1175,13 +1169,9 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           gradient: selected && !accent ? AppColors.goldGradient : null,
-          color: selected
-              ? (accent ? AppColors.blue.withValues(alpha: 0.22) : null)
-              : AppColors.bg,
+          color: selected ? (accent ? AppColors.blue.withValues(alpha: 0.22) : null) : AppColors.bg,
           border: Border.all(
-            color: selected
-                ? (accent ? AppColors.blue : Colors.transparent)
-                : AppColors.border,
+            color: selected ? (accent ? AppColors.blue : Colors.transparent) : AppColors.border,
           ),
           borderRadius: BorderRadius.circular(AppRadius.pill),
         ),
@@ -1214,12 +1204,14 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
               selected: _tripId == null,
               onTap: () => setState(() => _tripId = null),
             ),
-            ...widget.tripTargets.map((t) => _chip(
-                  text: '${t.emoji} ${t.label}',
-                  selected: _tripId == t.trip.id,
-                  accent: true,
-                  onTap: () => setState(() => _tripId = t.trip.id),
-                )),
+            ...widget.tripTargets.map(
+              (t) => _chip(
+                text: '${t.emoji} ${t.label}',
+                selected: _tripId == t.trip.id,
+                accent: true,
+                onTap: () => setState(() => _tripId = t.trip.id),
+              ),
+            ),
           ],
         ),
       ],
@@ -1234,11 +1226,13 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
       spacing: 8,
       runSpacing: 8,
       children: [
-        ..._tripPresets.map((p) => _chip(
-              text: '${p.$1} ${p.$2}',
-              selected: _tripCategory == p.$2,
-              onTap: () => setState(() => _tripCategory = _tripCategory == p.$2 ? '' : p.$2),
-            )),
+        ..._tripPresets.map(
+          (p) => _chip(
+            text: '${p.$1} ${p.$2}',
+            selected: _tripCategory == p.$2,
+            onTap: () => setState(() => _tripCategory = _tripCategory == p.$2 ? '' : p.$2),
+          ),
+        ),
         if (custom.isNotEmpty && !presets.contains(custom))
           _chip(text: custom, selected: true, onTap: () => setState(() => _tripCategory = '')),
       ],
@@ -1262,14 +1256,8 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.initial == null && widget.initialTrip == null
-                  ? 'Новая трата'
-                  : 'Изменить трату',
-              style: TextStyle(
-                color: AppColors.text,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-              ),
+              widget.initial == null && widget.initialTrip == null ? 'Новая трата' : 'Изменить трату',
+              style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 18),
 
@@ -1277,21 +1265,19 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
             TextField(
               controller: _amount,
               autofocus: true,
-              keyboardType: TextInputType.number,
+              keyboardType: TextInputType.numberWithOptions(decimal: _local),
               decoration: InputDecoration(
                 hintText: '0',
                 suffixText: '₽',
                 suffixStyle: TextStyle(color: AppColors.textDim, fontSize: 20),
               ),
-              style: TextStyle(
-                color: AppColors.gold,
-                fontSize: 30,
-                fontWeight: FontWeight.w800,
-              ),
+              style: TextStyle(color: AppColors.gold, fontSize: 30, fontWeight: FontWeight.w800),
               onSubmitted: (_) => _submit(),
             ),
 
             if (widget.tripTargets.isNotEmpty) _buildTripPicker(),
+            if (_local)
+              Text('Хранится только на этом ПК', style: TextStyle(color: AppColors.textDim, fontSize: 12)),
 
             const SizedBox(height: 16),
             Text(_tripId == null ? 'КАТЕГОРИЯ' : 'НА ЧТО', style: kEyebrowStyle),
@@ -1316,9 +1302,7 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
                       decoration: BoxDecoration(
                         gradient: selected ? AppColors.goldGradient : null,
                         color: selected ? null : AppColors.bg,
-                        border: Border.all(
-                          color: selected ? Colors.transparent : AppColors.border,
-                        ),
+                        border: Border.all(color: selected ? Colors.transparent : AppColors.border),
                         borderRadius: BorderRadius.circular(AppRadius.pill),
                       ),
                       child: Text(
@@ -1351,24 +1335,23 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
                 spacing: 7,
                 runSpacing: 7,
                 children: _hints
-                    .map((h) => GestureDetector(
-                          onTap: () => setState(() {
-                            _merchant.text = h;
-                            _hints = const [];
-                          }),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: AppColors.bg,
-                              border: Border.all(color: AppColors.border),
-                              borderRadius: BorderRadius.circular(AppRadius.pill),
-                            ),
-                            child: Text(
-                              h,
-                              style: TextStyle(color: AppColors.textDim, fontSize: 12),
-                            ),
+                    .map(
+                      (h) => GestureDetector(
+                        onTap: () => setState(() {
+                          _merchant.text = h;
+                          _hints = const [];
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppColors.bg,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
                           ),
-                        ))
+                          child: Text(h, style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+                        ),
+                      ),
+                    )
                     .toList(),
               ),
             ],
@@ -1397,9 +1380,7 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
               child: FilledButton(
                 onPressed: _submit,
                 child: Text(
-                  widget.initial == null && widget.initialTrip == null
-                      ? 'Добавить трату'
-                      : 'Сохранить',
+                  widget.initial == null && widget.initialTrip == null ? 'Добавить трату' : 'Сохранить',
                 ),
               ),
             ),
@@ -1444,10 +1425,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
   );
   late String _emoji = widget.initial?.emoji ?? '💰';
 
-  static const _emojis = [
-    '🛒', '🍽️', '🚕', '🏠', '💊', '👕',
-    '🎬', '📚', '🎁', '💇', '🐾', '💰',
-  ];
+  static const _emojis = ['🛒', '🍽️', '🚕', '🏠', '💊', '👕', '🎬', '📚', '🎁', '💇', '🐾', '💰'];
 
   @override
   void dispose() {
@@ -1461,17 +1439,14 @@ class _CategoryDialogState extends State<_CategoryDialog> {
     if (name.isEmpty) return;
     Navigator.pop(
       context,
-      _CategoryForm(
-        name: name,
-        emoji: _emoji,
-        plan: int.tryParse(_plan.text.trim()) ?? 0,
-      ),
+      _CategoryForm(name: name, emoji: _emoji, plan: int.tryParse(_plan.text.trim()) ?? 0),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       backgroundColor: AppColors.sheet,
       title: Text(
         widget.initial == null ? 'Новая категория' : 'Изменить категорию',
@@ -1530,95 +1505,54 @@ class _CategoryDialogState extends State<_CategoryDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text('Отмена', style: TextStyle(color: AppColors.textDim)),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: Text(widget.initial == null ? 'Добавить' : 'Сохранить'),
-        ),
+        FilledButton(onPressed: _submit, child: Text(widget.initial == null ? 'Добавить' : 'Сохранить')),
       ],
     );
   }
 }
 
-/// Полоса месяца из двух частей: повседневное и поездки.
-class _SplitBar extends StatelessWidget {
-  final int regular;
-  final int trips;
-  final int capacity;
-  final bool overspent;
-
-  const _SplitBar({
-    required this.regular,
-    required this.trips,
-    required this.capacity,
-    required this.overspent,
-  });
+class _CategoryBadge extends StatelessWidget {
+  final String? emoji;
+  final bool trip;
+  final int? categoryId;
+  const _CategoryBadge({this.emoji, this.categoryId, this.trip = false});
 
   @override
   Widget build(BuildContext context) {
-    final cap = capacity <= 0 ? 1 : capacity;
-    final free = cap - regular - trips;
-    final rest = free > 0 ? free : 0;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
-      child: Container(
-        height: 7,
-        color: AppColors.surface,
-        child: Row(
-          children: [
-            if (regular > 0)
-              Expanded(
-                flex: regular,
-                child: Container(color: overspent ? AppColors.red : AppColors.gold),
-              ),
-            if (regular > 0 && trips > 0) const SizedBox(width: 2),
-            if (trips > 0)
-              Expanded(
-                flex: trips,
-                child: Container(
-                  color: overspent ? AppColors.red.withValues(alpha: 0.7) : AppColors.blue,
-                ),
-              ),
-            if (rest > 0) Expanded(flex: rest, child: const SizedBox()),
-          ],
-        ),
+    final color = trip
+        ? AppColors.blue
+        : categoryId == null
+        ? AppColors.textDim
+        : _categoryColor(categoryId!);
+    final icon = trip
+        ? Icons.flight_takeoff_rounded
+        : switch (emoji) {
+            '🛒' => Icons.shopping_cart_outlined,
+            '🍽️' => Icons.restaurant_rounded,
+            '🚕' => Icons.local_taxi_outlined,
+            '🏠' => Icons.home_outlined,
+            '💊' => Icons.medical_services_outlined,
+            '👕' => Icons.checkroom_rounded,
+            '🎬' => Icons.movie_outlined,
+            '📚' => Icons.menu_book_outlined,
+            '🎁' => Icons.redeem_rounded,
+            '💇' => Icons.content_cut,
+            '🐾' => Icons.pets_outlined,
+            '💰' => Icons.savings_outlined,
+            null || '' => Icons.receipt_long_outlined,
+            _ => null,
+          };
+    return Container(
+      height: 38,
+      width: 38,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .13),
+        borderRadius: BorderRadius.circular(AppRadius.small),
       ),
-    );
-  }
-}
-
-class _LegendItem extends StatelessWidget {
-  final Color color;
-  final String label;
-  final int spent;
-  final int plan;
-
-  const _LegendItem({
-    required this.color,
-    required this.label,
-    required this.spent,
-    required this.plan,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final over = plan > 0 && spent > plan;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          plan > 0
-              ? '$label ${formatMoney(spent)} / ${formatMoney(plan)}'
-              : '$label ${formatMoney(spent)}',
-          style: TextStyle(color: over ? AppColors.red : AppColors.textDim, fontSize: 12),
-        ),
-      ],
+      child: icon == null
+          ? Text(emoji!, style: const TextStyle(fontSize: 17))
+          : Icon(icon, size: 19, color: color),
     );
   }
 }

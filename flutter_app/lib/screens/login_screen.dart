@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
-import '../core/http_factory.dart';
 import '../core/session.dart';
 import '../theme.dart';
+import '../widgets/connection_dialog.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -175,17 +175,12 @@ class _LoginScreenState extends State<LoginScreen> {
                           }),
                   child: Text(_registering ? 'У меня уже есть аккаунт' : 'Создать аккаунт'),
                 ),
-                // Видно только когда прокси найден. Если сеть вдруг снова
-                // отвалится, сразу понятно, через что шло приложение.
-                if (activeProxy != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      'через прокси $activeProxy',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.textDim, fontSize: 11),
-                    ),
-                  ),
+                TextButton.icon(
+                  onPressed: _busy ? null : () => showConnectionDialog(context),
+                  style: TextButton.styleFrom(foregroundColor: AppColors.textDim),
+                  icon: const Icon(Icons.network_check_rounded, size: 18),
+                  label: const Text('Проверить подключение'),
+                ),
               ],
               ),
             ),

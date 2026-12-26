@@ -37,7 +37,7 @@ class DiscoverRepository extends LocalFirstRepository {
   Future<void> load({bool forceRefresh = false}) async {
     _readFromCache();
     notifyListeners();
-    if (forceRefresh || isStale(_moviesKey)) await refresh();
+    if (forceRefresh || isStale(_moviesKey) || isStale(_tvKey)) await refresh();
   }
 
   void _readFromCache() {
@@ -48,32 +48,25 @@ class DiscoverRepository extends LocalFirstRepository {
   }
 
   Future<void> refresh() => runSync(() async {
-        final results = await Future.wait([
-          api.get('/popular', query: {'media_type': 'movie'}),
-          api.get('/popular', query: {'media_type': 'tv'}),
-        ]);
-
-        // media_type в ответе /popular не приходит — проставляем сами,
-        // иначе карточка сериала откроется как фильм.
-        await writeCache(_moviesKey, _tagged(results[0], 'movie'), fromServer: true);
-        await writeCache(_tvKey, _tagged(results[1], 'tv'), fromServer: true);
-        _readFromCache();
-        notifyListeners();
-
-        // Рекомендации считаются дольше и есть не всегда — тянем следом,
-        // чтобы они не задерживали появление популярного.
-        // Фильмы и сериалы — отдельно: у каждого своя подборка по своим
-        // просмотренным. Нет просмотренных сериалов — нет и блока.
-        for (final (type, key) in [('movie', _recsKey), ('tv', _recsTvKey)]) {
+        final user = session.userId;
+        Future<void> loadGroup(String type) async {
+          final tv = type == 'tv';
+          final data = await api.get('/popular', query: {'media_type': type});
+          if (session.userId != user) return;
+          final rows = _tagged(data, type);
+          await writeCache(tv ? _tvKey : _moviesKey, rows, fromServer: true);
+          if (session.userId != user) return;
+          final movies = rows.map(Movie.fromJson).toList();
+          tv ? _popularTv = movies : _popularMovies = movies;
+          notifyListeners();
           try {
-            final recs = await api.get('/recommendations', query: {'media_type': type});
-            await writeCache(key, _tagged(recs, type), fromServer: true);
-          } catch (_) {
-            // Нечего рекомендовать, пока ничего не просмотрено. Это не ошибка.
+            await fetchRecommendations(mediaType: type);
+          } on ApiException {
+            // Оставляем прошлую подборку, если рекомендации недоступны.
           }
         }
-        _recommendations = readCache(_recsKey).map(Movie.fromJson).toList();
-        _recommendationsTv = readCache(_recsTvKey).map(Movie.fromJson).toList();
+
+        await Future.wait([loadGroup('movie'), loadGroup('tv')]);
       });
 
   List<Map<String, dynamic>> _tagged(dynamic raw, String mediaType) =>
@@ -113,9 +106,15 @@ class DiscoverRepository extends LocalFirstRepository {
       return cached.map(Episode.fromJson).toList();
     }
 
-    final data = await api.get('/tv/$showId/season/$season');
-    await writeCache(key, (data as List?) ?? const [], fromServer: true);
-    return readCache(key).map(Episode.fromJson).toList();
+    try {
+      final data = await api.get('/tv/$showId/season/$season');
+      await writeCache(key, (data as List?) ?? const [], fromServer: true);
+      return readCache(key).map(Episode.fromJson).toList();
+    } on ApiException {
+      // Во время сбоя каталога оставляем доступ к уже загруженным сериям.
+      if (cached.isEmpty) rethrow;
+      return cached.map(Episode.fromJson).toList();
+    }
   }
 
   Future<List<Movie>> similar(int movieId, String mediaType) async {
@@ -187,17 +186,20 @@ class DiscoverRepository extends LocalFirstRepository {
       if (studioId != 0) 'studio_id': '$studioId',
     };
 
+    final user = session.userId;
     final data = await api.get('/recommendations', query: query);
+    if (session.userId != user) return const [];
     final list = _tagged(data, mediaType);
+    final parsed = list.map(Movie.fromJson).toList();
 
     if (countries.isEmpty && studioId == 0) {
       final tv = mediaType == 'tv';
       await writeCache(tv ? _recsTvKey : _recsKey, list, fromServer: true);
-      final parsed = list.map(Movie.fromJson).toList();
+      if (session.userId != user) return const [];
       tv ? _recommendationsTv = parsed : _recommendations = parsed;
       notifyListeners();
     }
-    return list.map(Movie.fromJson).toList();
+    return parsed;
   }
 
   /// Фильмы конкретной студии — открывается из карточки фильма.

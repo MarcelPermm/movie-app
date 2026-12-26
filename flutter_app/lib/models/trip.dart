@@ -178,6 +178,10 @@ class TripExpense {
   final int tripId;
   final String date;
   final int amount;
+
+  /// Бэкенд хранит рубли. Для местной выписки сохраняем исходную точность.
+  final int? amountCents;
+  int get cents => amountCents ?? amount * 100;
   final int? plannedAmount;
   final int? plannedMax;
   final String category;
@@ -195,6 +199,7 @@ class TripExpense {
     required this.tripId,
     required this.date,
     this.amount = 0,
+    this.amountCents,
     this.plannedAmount,
     this.plannedMax,
     this.category = '',
@@ -213,13 +218,14 @@ class TripExpense {
   }
 
   /// Потрачено ли уже. Пока сумма нулевая — это только план.
-  bool get isPaid => amount > 0;
+  bool get isPaid => cents > 0;
 
   factory TripExpense.fromJson(Map<String, dynamic> j) => TripExpense(
         id: asInt(j['id']),
         tripId: asInt(j['trip_id']),
         date: asString(j['date']).split('T').first,
         amount: asInt(j['amount']),
+        amountCents: asIntOrNull(j['amount_cents']),
         plannedAmount: asIntOrNull(j['planned_amount']),
         plannedMax: asIntOrNull(j['planned_max']),
         category: asString(j['category']),
@@ -235,6 +241,7 @@ class TripExpense {
         'trip_id': tripId,
         'date': date,
         'amount': amount,
+        if (amountCents != null) 'amount_cents': amountCents,
         'planned_amount': plannedAmount,
         'planned_max': plannedMax,
         'category': category,
@@ -247,6 +254,7 @@ class TripExpense {
 
   TripExpense copyWith({
     int? amount,
+    int? amountCents,
     int? plannedAmount,
     String? category,
     String? note,
@@ -259,6 +267,7 @@ class TripExpense {
         tripId: tripId,
         date: date ?? this.date,
         amount: amount ?? this.amount,
+        amountCents: amountCents ?? (amount == null || amount == this.amount ? this.amountCents : null),
         plannedAmount: plannedAmount ?? this.plannedAmount,
         plannedMax: plannedMax,
         category: category ?? this.category,

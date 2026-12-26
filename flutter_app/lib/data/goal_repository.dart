@@ -33,10 +33,11 @@ class GoalRepository extends LocalFirstRepository {
     if (forceRefresh || isStale(_key)) await refresh();
   }
 
-  Future<void> refresh() => runSync(() async {
+  Future<void> refresh() => syncPeriod(() => _key, (key) async {
         final data = await api.get('/goals', query: {'period': _period, 'period_key': periodKey});
-        await writeCache(_key, (data as List?) ?? const [], fromServer: true);
-        _goals = readCache(_key).map(Goal.fromJson).toList();
+        if (_key != key) return;
+        await writeCache(key, (data as List?) ?? const [], fromServer: true);
+        if (_key == key) _goals = readCache(key).map(Goal.fromJson).toList();
       });
 
   Future<void> setPeriod(String value) async {
@@ -80,8 +81,8 @@ class GoalRepository extends LocalFirstRepository {
     await _save();
 
     final created = await push(() => api.post('/goals', body: {
-          'period': _period,
-          'period_key': periodKey,
+          'period': temp.period,
+          'period_key': temp.periodKey,
           'text': text0,
           'tag': ?tag,
         }));
@@ -127,6 +128,7 @@ class GoalRepository extends LocalFirstRepository {
   }
 
   Future<void> remove(Goal goal) async {
+    final key = _key;
     final backup = _goals;
     _goals = _goals.where((g) => g.id != goal.id).toList();
     notifyListeners();
@@ -135,7 +137,9 @@ class GoalRepository extends LocalFirstRepository {
     if (LocalFirstRepository.isTemp(goal.id)) return;
     await push(
       () => api.delete('/goals/${goal.id}'),
-      rollback: () => _goals = backup,
+      rollback: () {
+        if (_key == key) _goals = backup;
+      },
     );
   }
 }

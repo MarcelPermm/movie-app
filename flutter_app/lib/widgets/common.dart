@@ -308,6 +308,24 @@ Future<bool> confirmDelete(BuildContext context, String what) async {
   return result ?? false;
 }
 
+/// Поле ввода не использует разделители тысяч и знак валюты.
+String editableMoney(int cents) => formatCents(cents).replaceAll(' ', '').replaceAll('₽', '');
+
+int? parseMoneyCents(String text) {
+  final v = text.replaceAll(RegExp(r'\s'), '');
+  final match = RegExp(r'^(\d+)(?:[.,](\d{1,2}))?$').firstMatch(v);
+  if (match == null) return null;
+  return int.tryParse('${match[1]}${(match[2] ?? '').padRight(2, '0')}');
+}
+
+/// Денежные значения из выписки считаются в целых копейках до вывода на экран.
+String formatCents(int cents, {bool fixed = false}) {
+  if (cents % 100 == 0 && !fixed) return formatMoney(cents ~/ 100);
+  final digits = formatMoney(cents.abs() ~/ 100).replaceFirst(' ₽', '');
+  final fraction = (cents.abs() % 100).toString().padLeft(2, '0');
+  return '${cents < 0 ? '−' : ''}$digits,$fraction ₽';
+}
+
 /// Разбивка сумм по разрядам: 12 500 ₽.
 String formatMoney(num value) {
   final digits = value.round().abs().toString();

@@ -5,7 +5,7 @@ import '../theme.dart';
 import 'net_image.dart';
 
 /// Карточка серии с превью — то же, что на сайте: обложка, номер,
-/// название, описание и отметка «Идёт» у той, что открыта в плеере.
+/// название, описание и отметка «Продолжить» у текущей серии.
 class EpisodeCard extends StatefulWidget {
   final Episode episode;
   final bool isPlaying;
@@ -38,7 +38,7 @@ class _EpisodeCardState extends State<EpisodeCard> {
 
     return InkWell(
       onTap: widget.onPlay,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadius.medium),
       child: Container(
         decoration: BoxDecoration(
           color: AppColors.surface,
@@ -46,7 +46,7 @@ class _EpisodeCardState extends State<EpisodeCard> {
             color: widget.isPlaying ? AppColors.gold : AppColors.border,
             width: widget.isPlaying ? 1.5 : 1,
           ),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.medium),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -87,34 +87,41 @@ class _EpisodeCardState extends State<EpisodeCard> {
                   ),
                   if (widget.watched && !widget.isPlaying)
                     Container(color: AppColors.bg.withValues(alpha: 0.45)),
-                  if (widget.onToggleWatched != null)
-                    Positioned(
-                      right: 6,
-                      top: 6,
-                      child: _WatchedToggle(
-                        watched: widget.watched,
-                        onTap: widget.onToggleWatched!,
-                      ),
-                    ),
                   if (widget.isPlaying)
                     Container(
-                      color: AppColors.bg.withValues(alpha: 0.55),
+                      color: AppColors.bg.withValues(alpha: 0.4),
                       alignment: Alignment.center,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                         decoration: BoxDecoration(
                           color: AppColors.gold,
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
-                        child: Text(
-                          '▶  Идёт',
-                          style: TextStyle(
-                            color: AppColors.bg,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.play_arrow_rounded, color: AppColors.onGold, size: 20),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Продолжить',
+                                style: TextStyle(
+                                  color: AppColors.onGold,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                    ),
+                  // Поверх затемнения, чтобы галочка работала и на текущей серии.
+                  if (widget.onToggleWatched != null)
+                    Positioned(
+                      right: 4,
+                      top: 4,
+                      child: _WatchedToggle(watched: widget.watched, onTap: widget.onToggleWatched!),
                     ),
                 ],
               ),
@@ -137,10 +144,7 @@ class _EpisodeCardState extends State<EpisodeCard> {
                   ),
                   if (ep.meta.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    Text(
-                      ep.meta,
-                      style: TextStyle(color: AppColors.textDim, fontSize: 11),
-                    ),
+                    Text(ep.meta, style: TextStyle(color: AppColors.textDim, fontSize: 11)),
                   ],
                   if (ep.overview.isNotEmpty) ...[
                     const SizedBox(height: 8),
@@ -148,11 +152,7 @@ class _EpisodeCardState extends State<EpisodeCard> {
                       ep.overview,
                       maxLines: _expanded ? null : 3,
                       overflow: _expanded ? null : TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: AppColors.textDim,
-                        fontSize: 12,
-                        height: 1.45,
-                      ),
+                      style: TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.45),
                     ),
                     if (long)
                       GestureDetector(
@@ -191,24 +191,14 @@ class _WatchedToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: watched ? 'Снять отметку' : 'Отметить просмотренной',
-      child: Material(
-        color: watched ? AppColors.green : AppColors.bg.withValues(alpha: 0.72),
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(5),
-            child: Icon(
-              Icons.check,
-              size: 17,
-              color: watched ? AppColors.bg : AppColors.textDim,
-            ),
-          ),
-        ),
+    return IconButton(
+      tooltip: watched ? 'Снять отметку' : 'Отметить просмотренной',
+      onPressed: onTap,
+      style: IconButton.styleFrom(
+        backgroundColor: watched ? AppColors.green : AppColors.bg.withValues(alpha: 0.78),
+        foregroundColor: watched ? AppColors.bg : AppColors.text,
       ),
+      icon: const Icon(Icons.check_rounded, size: 21),
     );
   }
 }
@@ -218,8 +208,8 @@ class _NoStill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        color: AppColors.bg,
-        alignment: Alignment.center,
-        child: const Text('📺', style: TextStyle(fontSize: 26)),
-      );
+    color: AppColors.bg,
+    alignment: Alignment.center,
+    child: Icon(Icons.play_circle_outline_rounded, size: 38, color: AppColors.textDim),
+  );
 }

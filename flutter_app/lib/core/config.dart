@@ -35,9 +35,9 @@ class Config {
   /// (github.com/truelockmc/streambert, src/utils/api.js), про запас.
   static const watchSources = {
     'vidsrc': 'VidSrc',
+    'vsembed': 'VidSrc · vsembed.su',
     'videasy': 'Videasy',
     '2embed': '2Embed',
-    'vsembed': 'VidSrc · vsembed.su',
     'videasy_to': 'Videasy · .to',
     'vidking': 'Vidking',
   };

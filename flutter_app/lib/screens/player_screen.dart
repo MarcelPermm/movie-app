@@ -1,18 +1,26 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../core/ad_block.dart';
 import '../core/config.dart';
 import '../core/player_host.dart';
+import '../core/session.dart';
+import '../learning/lesson.dart';
+import '../learning/study_bar.dart';
+import '../data/movie_repository.dart';
+import '../models/movie.dart';
 import '../theme.dart';
+import '../widgets/net_image.dart';
+import '../widgets/player_episodes.dart';
+import '../widgets/player_video.dart';
+import '../widgets/source_check.dart';
+import '../widgets/rating_sheet.dart';
 
-/// Встроенный плеер.
-///
-/// Раньше «Смотреть» уводило во внешний браузер — там ты оставался один на
-/// один с рекламой источника. Здесь страница открывается внутри приложения,
-/// а всё лишнее отсекается на трёх уровнях (см. [AdBlock]).
+/// Единый экран просмотра для фильмов, сериалов и трейлеров.
 class PlayerScreen extends StatefulWidget {
   final int tmdbId;
   final String mediaType;
@@ -25,8 +33,9 @@ class PlayerScreen extends StatefulWidget {
   /// С какого источника начать (см. [Config.watchSources]).
   final String? source;
 
-  /// Источник переключили в плеере — карточка запомнит его для сериала.
-  final ValueChanged<String>? onSourceChanged;
+  final Movie? movie;
+  final ValueChanged<int>? onRated;
+  final void Function(int season, int episode, String source)? onPlaybackChanged;
 
   /// Готовый адрес — на случай, если понадобится открыть чужую страницу.
   final String? directUrl;
@@ -45,7 +54,9 @@ class PlayerScreen extends StatefulWidget {
     this.season = 1,
     this.episode = 1,
     this.source,
-    this.onSourceChanged,
+    this.movie,
+    this.onRated,
+    this.onPlaybackChanged,
     this.directUrl,
     this.youtubeId,
   });
@@ -68,320 +79,475 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  InAppWebViewController? _controller;
+  late int _season = widget.season;
+  late int _episode = widget.episode;
   late String _source = Config.watchSources.containsKey(widget.source)
       ? widget.source!
       : Config.defaultWatchSource;
-  bool _loading = true;
   int _blocked = 0;
+  int _retry = 0;
+  bool? _cinema;
+  StudyLanguage? _language;
+  final _study = GlobalKey<StudyBarState>();
+  bool _holding = false;
+  bool _switching = false;
+  void _selectLanguage(StudyLanguage? lang) {
+    setState(() {
+      _language = lang;
+      _holding = false;
+    });
+  }
+
+  bool get _series => widget.mediaType == 'tv' && !widget.isSingleSource;
+  bool get _hasPanel => _series || (!widget.isSingleSource && widget.movie != null);
 
   /// Адрес плеера источника (или встраиваемого ролика YouTube).
   String get _embedUrl {
     if (widget.youtubeId != null) return Config.youtubeEmbedUrl(widget.youtubeId!);
     return widget.directUrl ??
-        Config.embedUrl(
-          _source,
-          widget.mediaType,
-          widget.tmdbId,
-          season: widget.season,
-          episode: widget.episode,
-        );
+        Config.embedUrl(_source, widget.mediaType, widget.tmdbId, season: _season, episode: _episode);
   }
 
-  /// Что открыто в WebView: страница-обёртка с плеером в iframe, которую
-  /// отдаёт само приложение, — так источник видит то же, что на сайте.
-  /// null — страница ещё готовится.
-  String? _pageUrl;
+  Future<void> _checkSources() async {
+    final key = await showDialog<String>(context: context, builder: (_) => const SourceCheck());
+    if (!mounted || key == null) return;
+    if (key == _source) {
+      setState(() => _retry++);
+    } else {
+      await _play(_season, _episode, key);
+    }
+  }
 
-  /// Адрес страницы для текущего источника. Если обёртку поднять не удалось
-  /// (или это веб, где она не нужна), — сам плеер источника.
-  Future<String> _resolvePage() async => await PlayerHost.pageUrl(_embedUrl) ?? _embedUrl;
-
-  /// Загрузить текущий источник: при первом показе — в initialUrlRequest,
-  /// потом — в уже созданный WebView.
-  Future<void> _load() async {
-    final url = await _resolvePage();
-    if (!mounted) return;
-    final first = _pageUrl == null;
+  Future<void> _play(int season, int episode, String source) async {
+    if (season == _season && episode == _episode && source == _source) return;
+    if (_switching) return;
+    final bar = _study.currentState;
+    if (bar != null && (season != _season || episode != _episode)) {
+      _switching = true;
+      try {
+        await bar.finish();
+      } finally {
+        _switching = false;
+      }
+      if (!mounted) return;
+    }
     setState(() {
-      _pageUrl = url;
-      _loading = true;
-    });
-    if (!first) await _controller?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  /// Верхний кадр должен оставаться на странице, которую мы открыли.
-  /// Плеер внутри iframe ходит по своим доменам как хочет.
-  bool _isOurTop(WebUri? uri) {
-    final host = uri?.host.toLowerCase() ?? '';
-    if (host.isEmpty) return true; // about:blank и т. п.
-    final ours = Uri.parse(_pageUrl ?? _embedUrl).host.toLowerCase();
-    if (ours == '127.0.0.1' || ours == 'localhost') return host == ours;
-    return _rootDomain(host) == _rootDomain(ours);
-  }
-
-  /// Открыта ли наша обёртка (а не источник напрямую).
-  bool get _wrapped => _pageUrl != null && _pageUrl != _embedUrl;
-
-  /// Отсекаем по списку рекламных доменов, а не по списку разрешённых:
-  /// источники ходят на свои CDN, адреса которых меняются.
-  bool _isAdHost(WebUri? uri) {
-    final host = uri?.host.toLowerCase();
-    if (host == null || host.isEmpty) return false;
-    return AdBlock.blockedDomains.any((d) => host == d || host.endsWith('.$d'));
-  }
-
-  /// «player.videasy.to» → «videasy.to»
-  static String _rootDomain(String host) {
-    final parts = host.split('.');
-    if (parts.length <= 2) return host;
-    return parts.sublist(parts.length - 2).join('.');
-  }
-
-  /// Сколько раз уже возвращали плеер на место.
-  ///
-  /// Ограничение нужно на случай, если источник сам уводит верхний кадр
-  /// на свой другой домен: без счётчика мы бы вечно возвращали его назад,
-  /// а он — снова вперёд.
-  int _recoveries = 0;
-
-  Future<void> _backToPlayer() async {
-    if (_recoveries >= 3) return;
-    _recoveries++;
-    await _load();
-  }
-
-  Future<void> _switchSource(String source) async {
-    if (source == _source) return;
-    setState(() {
+      _holding = false;
       _source = source;
-      _loading = true;
+      _season = season;
+      _episode = episode;
       _blocked = 0;
-      _recoveries = 0;
     });
-    widget.onSourceChanged?.call(source);
-    await _load();
+    widget.onPlaybackChanged?.call(season, episode, source);
   }
 
   Future<void> _openExternally() async {
-    // Та же обёртка: открытый сам по себе, источник в браузере отвечает 403.
-    await launchUrl(Uri.parse(_pageUrl ?? _embedUrl), mode: LaunchMode.externalApplication);
+    final messenger = ScaffoldMessenger.of(context);
+    final url = widget.youtubeId == null
+        ? (await PlayerHost.pageUrl(_embedUrl) ?? _embedUrl)
+        : Config.youtubeUrl(widget.youtubeId!);
+    if (!mounted) return;
+    try {
+      if (await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) return;
+    } on Exception {
+      // Обработчик внешних ссылок может быть недоступен.
+    }
+    if (mounted) messenger.showSnackBar(const SnackBar(content: Text('Не удалось открыть браузер')));
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              widget.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-            ),
-            if (widget.mediaType == 'tv' && !widget.isSingleSource)
-              Text(
-                'Сезон ${widget.season} · Серия ${widget.episode}',
-                style: TextStyle(color: AppColors.textDim, fontSize: 11.5),
-              ),
-          ],
+    final accent = AppTheme.spec.isDark ? AppColors.gold : const Color(0xFFBAC6FF);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Theme(
+        data: ThemeData(
+          useMaterial3: true,
+          fontFamily: AppTheme.spec.bodyFont,
+          colorScheme: ColorScheme.dark(
+            primary: accent,
+            onPrimary: Colors.black,
+            surface: const Color(0xFF1B1B24),
+          ),
+          popupMenuTheme: PopupMenuThemeData(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.small)),
+          ),
         ),
-        actions: [
-          if (_blocked > 0)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Center(child: _BlockedCounter(count: _blocked)),
+        child: Scaffold(
+          backgroundColor: const Color(0xFF0D0D12),
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final w = box.maxWidth;
+                final h = box.maxHeight;
+                final side = _series && (w >= 940 || (w >= 620 && w > h * 1.35));
+                final compact = h < 460;
+                final cinema = !_hasPanel || (_cinema ?? (compact || (_series && side)));
+                final doubleRow = w < 510 && !compact && !widget.isSingleSource;
+                final header =
+                    (doubleRow ? 48.0 : 0.0) +
+                    math.max(
+                      compact ? 48.0 : (w >= 700 ? 72.0 : 58.0),
+                      MediaQuery.textScalerOf(context).scale(_series ? 42 : 26),
+                    );
+                final room = math.max(0.0, h - header);
+                final studyHeight = _language == null ? 0.0 : math.min(w >= 850 ? 158.0 : 176.0, room * .46);
+                final space = math.max(0.0, room - studyHeight);
+                final panelWidth = side ? (w * .28).clamp(292.0, 410.0) : w;
+                final videoHeight = side
+                    ? space
+                    : math.min(w * 9 / 16, math.max(space * .52, space - (_series ? 260 : 124)));
+                final panelHeight = side ? room : space - videoHeight;
+                final showPanel = !cinema && panelHeight > 104;
+                return Stack(
+                  children: [
+                    // Путь к WebView не меняется при повороте и в режиме кино.
+                    Positioned(
+                      left: 0,
+                      top: header,
+                      bottom: studyHeight + (showPanel && !side ? panelHeight : 0),
+                      right: showPanel && side ? panelWidth : 0,
+                      child: PlayerVideo(
+                        key: ValueKey((_embedUrl, _retry)),
+                        embedUrl: _embedUrl,
+                        onSources: widget.isSingleSource || kIsWeb ? null : _checkSources,
+                        language: _language,
+                        hold: _holding,
+                        onCaption: widget.isSingleSource
+                            ? null
+                            : (value) => _study.currentState?.receive(value),
+                        backdrop: widget.movie?.backdropUrl,
+                        onBlocked: () => setState(() => _blocked++),
+                      ),
+                    ),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: header,
+                      child: _header(w, cinema, panelHeight > 104, doubleRow),
+                    ),
+                    if (_language != null)
+                      Positioned(
+                        left: 0,
+                        right: showPanel && side ? panelWidth : 0,
+                        bottom: showPanel && !side ? panelHeight : 0,
+                        height: studyHeight,
+                        child: StudyBar(
+                          key: _study,
+                          user: context.read<Session?>()?.userId ?? 0,
+                          language: _language!,
+                          episode: '$_season:$_episode',
+                          source: '$_source:$_retry',
+                          onHold: (hold) {
+                            if (mounted && hold != _holding) setState(() => _holding = hold);
+                          },
+                          onClose: () => _selectLanguage(null),
+                        ),
+                      ),
+                    if (_hasPanel && panelHeight > 104)
+                      Positioned(
+                        bottom: 0,
+                        right: 0,
+                        width: panelWidth,
+                        height: panelHeight,
+                        child: Offstage(
+                          offstage: !showPanel,
+                          child: _series
+                              ? PlayerEpisodes(
+                                  showId: widget.tmdbId,
+                                  season: _season,
+                                  episode: _episode,
+                                  onPlay: (s, e) => _play(s, e, _source),
+                                  onWatched: () => _study.currentState?.finish(),
+                                  onClose: () => setState(() => _cinema = true),
+                                )
+                              : _MoviePanel(movie: widget.movie!, onRated: widget.onRated),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
-          // У трейлера источник один — переключать нечего.
-          if (!widget.isSingleSource)
-            PopupMenuButton<String>(
-              initialValue: _source,
-              tooltip: 'Источник',
-              icon: Icon(Icons.swap_horiz, color: AppColors.textDim),
-              onSelected: _switchSource,
-              itemBuilder: (_) => Config.watchSources.entries
-                  .map((e) => PopupMenuItem(value: e.key, child: Text(e.value)))
-                  .toList(),
-            ),
-          // Ручной возврат: если реклама всё-таки увела страницу, а
-          // автоматический откат исчерпал попытки, это лечится одним нажатием.
-          IconButton(
-            tooltip: 'Вернуться к плееру',
-            icon: Icon(Icons.refresh, color: AppColors.textDim),
-            onPressed: () {
-              _recoveries = 0;
-              _backToPlayer();
-            },
           ),
-          IconButton(
-            tooltip: 'Открыть в браузере',
-            icon: Icon(Icons.open_in_new, color: AppColors.textDim),
-            onPressed: _openExternally,
-          ),
-          const SizedBox(width: 6),
-        ],
-      ),
-      body: Stack(
-        children: [
-          if (_pageUrl != null) Positioned.fill(child: _buildWebView(_pageUrl!)),
-          if (_loading)
-            Positioned.fill(
-              child: ColoredBox(
-                color: Colors.black,
-                child: Center(child: CircularProgressIndicator(color: AppColors.gold)),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildWebView(String initialUrl) {
-    // Windows-реализация плагина заметно моложе остальных: часть настроек
-    // и обратных вызовов там не поддержана, и попытка их применить роняет
-    // экран ошибкой разбора («type 'Null' is not a subtype of type String»).
-    // Поэтому на Windows включаем только то, что там точно работает —
-    // блокировка окон и переходов плюс скрипт на странице.
-    final limited = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  Widget _header(double width, bool cinema, bool canToggle, bool doubleRow) {
+    final wide = width >= 670;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final labels = width >= math.max(1220, 1220 * scale);
+    final source = Config.watchSources[_source]!;
+    final toggleLabel = _series
+        ? (cinema ? 'Показать серии' : 'Скрыть серии')
+        : (cinema ? 'О фильме' : 'Режим кино');
+    Widget action(String label, IconData icon, VoidCallback onPressed) {
+      if (!labels && (label != toggleLabel || width < math.max(970, 970 * scale))) {
+        return IconButton(tooltip: label, icon: Icon(icon), onPressed: onPressed);
+      }
+      return Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white,
+            backgroundColor: Colors.white.withValues(alpha: .075),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+          ),
+          icon: Icon(icon, size: 19),
+          label: Text(label),
+          onPressed: onPressed,
+        ),
+      );
+    }
 
-    return InAppWebView(
-      // Только обычная загрузка по адресу: initialData на Windows не поддержан.
-      initialUrlRequest: URLRequest(url: WebUri(initialUrl)),
-      initialSettings: InAppWebViewSettings(
-        // Реклама сначала не загружается…
-        contentBlockers: limited ? const [] : AdBlock.rules,
-
-        // …потом ей запрещают открывать окна…
-        javaScriptCanOpenWindowsAutomatically: false,
-        supportMultipleWindows: false,
-
-        // Видео должно стартовать по кнопке в самом плеере, а не требовать
-        // отдельного касания по WebView.
-        mediaPlaybackRequiresUserGesture: false,
-        allowsInlineMediaPlayback: true,
-        iframeAllow: 'autoplay; fullscreen; encrypted-media; picture-in-picture',
-        iframeAllowFullscreen: true,
-
-        // Прозрачный фон на Windows давал белое полотно вместо чёрного,
-        // пока страница грузится. Плееру прозрачность и не нужна.
-        transparentBackground: false,
-        useShouldOverrideUrlLoading: true,
-        useOnDownloadStart: !limited,
+    final title = <Widget>[
+      const BackButton(),
+      if (wide) const SizedBox(width: 6),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              widget.title,
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+              style: AppText.display(wide ? 20 : 16, color: Colors.white, height: 1.15),
+            ),
+            if (_series)
+              Text(
+                width < 380 ? 'S$_season · E$_episode' : 'Сезон $_season · Серия $_episode',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+              ),
+          ],
+        ),
       ),
-      onWebViewCreated: (controller) => _controller = controller,
-
-      // …и наконец то, что осталось, глушится на самой странице.
-      onLoadStop: (controller, _) async {
-        try {
-          await controller.evaluateJavascript(source: AdBlock.tamerScript);
-        } catch (_) {
-          // Скрипт мог не выполниться на чужой странице — не повод
-          // оставлять пользователя перед вечной крутилкой.
-        }
-        if (mounted) setState(() => _loading = false);
-      },
-      onReceivedError: (_, _, _) {
-        if (mounted) setState(() => _loading = false);
-      },
-
-      // Попытка открыть новое окно — почти всегда реклама. На Windows после
-      // отказа плагин грузит её адрес в этот же WebView — такой переход
-      // отменяет shouldOverrideUrlLoading.
-      onCreateWindow: (_, _) async {
-        if (mounted) setState(() => _blocked++);
-        return false;
-      },
-
-      shouldOverrideUrlLoading: (controller, action) async {
-        final uri = action.request.url;
-
-        // Известная рекламная сеть — отсекаем сразу.
-        if (_isAdHost(uri)) {
-          if (mounted) setState(() => _blocked++);
-          return NavigationActionPolicy.CANCEL;
-        }
-
-        // В обёртке плеер живёт внутри iframe, и верхний кадр ему не нужен:
-        // любой уход окна со страницы-обёртки — реклама. Отменяем его сразу,
-        // а не перезагружаем плеер потом — иначе видео начинается заново.
-        // Признака клика тут не ждём: на Windows плагин его не передаёт, а
-        // рекламное окно, от которого мы отказались в onCreateWindow, он
-        // открывает прямо в этом же WebView — тоже переходом верхнего кадра.
-        //
-        // Без обёртки источник сам и есть верхний кадр: там отсекаем только
-        // уход по клику, а свои редиректы плеера не трогаем.
-        final leavesTop = action.isForMainFrame && !_isOurTop(uri);
-        final byClick = action.hasGesture ?? false;
-        if (leavesTop && (_wrapped || byClick)) {
-          if (mounted) setState(() => _blocked++);
-          return NavigationActionPolicy.CANCEL;
-        }
-
-        return NavigationActionPolicy.ALLOW;
-      },
-
-      // Реклама всё-таки увела всё окно — возвращаем страницу с плеером.
-      // Только для обёртки: сам плеер живёт в iframe и верхний кадр не
-      // трогает, так что любой уход — чужой.
-      onUpdateVisitedHistory: (controller, url, _) async {
-        if (!_wrapped || url == null || _isOurTop(url)) return;
-        if (!mounted) return;
-        setState(() => _blocked++);
-        await _backToPlayer();
-      },
-
-      // Источники иногда подсовывают «скачать плеер» — не наш случай.
-      onDownloadStartRequest: limited
-          ? null
-          : (_, _) async {
-              if (mounted) setState(() => _blocked++);
-            },
+    ];
+    final controls = <Widget>[
+      if (wide && _blocked > 0)
+        Tooltip(
+          message: 'Заблокировано попыток открыть рекламу',
+          child: Row(
+            children: [
+              const Icon(Icons.shield_outlined, color: Color(0xFF90D8BA), size: 16),
+              Text(' $_blocked  ', style: const TextStyle(fontSize: 12, color: Color(0xFF90D8BA))),
+            ],
+          ),
+        ),
+      if (!widget.isSingleSource)
+        PopupMenuButton<String>(
+          tooltip: 'Учить язык',
+          onSelected: (value) => _selectLanguage(value == 'off' ? null : StudyLanguage.values.byName(value)),
+          itemBuilder: (_) => [
+            for (final lang in StudyLanguage.values)
+              CheckedPopupMenuItem(value: lang.name, checked: _language == lang, child: Text(lang.title)),
+            if (_language != null) const PopupMenuItem(value: 'off', child: Text('Выключить обучение')),
+          ],
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: labels ? 14 : 8, vertical: 9),
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            decoration: BoxDecoration(
+              color: _language == null ? Colors.white10 : const Color(0xff253932),
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.translate_rounded,
+                  size: 19,
+                  color: _language == null ? Colors.white : const Color(0xff98e7c6),
+                ),
+                if (labels) ...[
+                  const SizedBox(width: 7),
+                  Text(
+                    _language?.title ?? 'Учить язык',
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      if (!widget.isSingleSource)
+        PopupMenuButton<String>(
+          tooltip: 'Источник видео',
+          onSelected: (s) => s == 'check' ? _checkSources() : _play(_season, _episode, s),
+          itemBuilder: (_) => [
+            for (final item in Config.watchSources.entries)
+              CheckedPopupMenuItem(value: item.key, checked: item.key == _source, child: Text(item.value)),
+            if (!kIsWeb) const PopupMenuItem(value: 'check', child: Text('Проверить источники')),
+            if (!wide && _blocked > 0) PopupMenuItem(enabled: false, child: Text('Заблокировано: $_blocked')),
+          ],
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            padding: EdgeInsets.symmetric(horizontal: wide ? 14 : 8, vertical: 9),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: .085),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (wide)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8),
+                    child: Icon(Icons.dns_outlined, size: 16),
+                  ),
+                if (width >= 430)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: wide ? 170 : 66),
+                    child: Text(
+                      source,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  )
+                else
+                  const Icon(Icons.dns_outlined, size: 18),
+                const Icon(Icons.expand_more_rounded, size: 18, color: Colors.white70),
+              ],
+            ),
+          ),
+        ),
+      action(
+        'Вернуться к плееру',
+        Icons.refresh_rounded,
+        () => setState(() {
+          _holding = false;
+          _retry++;
+        }),
+      ),
+      action('Открыть в браузере', Icons.open_in_new_rounded, _openExternally),
+      if (_hasPanel && canToggle)
+        action(
+          toggleLabel,
+          cinema
+              ? (_series ? Icons.playlist_play_rounded : Icons.info_outline_rounded)
+              : Icons.crop_16_9_rounded,
+          () => setState(() => _cinema = !cinema),
+        ),
+    ];
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: wide ? 16 : 2),
+      child: doubleRow
+          ? Column(
+              children: [
+                Expanded(child: Row(children: title)),
+                SizedBox(
+                  height: 48,
+                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: controls),
+                ),
+              ],
+            )
+          : Row(
+              children: [
+                ...title,
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: width * .79),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: controls),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
 
-/// Счётчик заблокированного — видно, что защита работает.
-class _BlockedCounter extends StatelessWidget {
-  final int count;
+class _MoviePanel extends StatefulWidget {
+  final Movie movie;
+  final ValueChanged<int>? onRated;
+  const _MoviePanel({required this.movie, this.onRated});
 
-  const _BlockedCounter({required this.count});
+  @override
+  State<_MoviePanel> createState() => _MoviePanelState();
+}
+
+class _MoviePanelState extends State<_MoviePanel> {
+  int? _rating;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Заблокировано попыток открыть рекламу: $count',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: AppColors.green.withValues(alpha: 0.16),
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(color: AppColors.green.withValues(alpha: 0.4)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.shield_outlined, size: 13, color: AppColors.green),
-            const SizedBox(width: 5),
-            Text(
-              '$count',
-              style: TextStyle(
-                color: AppColors.green,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
+    final movie = widget.movie;
+    final repo = context.watch<MovieRepository>();
+    final watched = repo.watched.where((m) => m.id == movie.id && m.mediaType == movie.mediaType).firstOrNull;
+    final rating = _rating ?? watched?.rating ?? movie.rating;
+    final meta = [
+      if (movie.releaseYear != null) '${movie.releaseYear}',
+      ...movie.genres.take(3),
+    ].join('  ·  ');
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1040),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (movie.posterUrl != null) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(7),
+                      child: SizedBox(
+                        width: 52,
+                        height: 78,
+                        child: NetImage(
+                          imageUrl: movie.posterUrl!,
+                          errorWidget: (_, _, _) => const SizedBox(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(movie.title, style: AppText.display(23, color: Colors.white, height: 1.2)),
+                        if (meta.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(meta, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final value = await pickRating(context, title: movie.title, current: rating);
+                      if (value == null || !mounted) return;
+                      setState(() => _rating = value);
+                      repo.rate(movie, value, review: watched == null ? movie.review : watched.review);
+                      widget.onRated?.call(value);
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white10,
+                      foregroundColor: Theme.of(context).colorScheme.primary,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                    icon: Icon(rating == null ? Icons.star_outline_rounded : Icons.star_rounded, size: 20),
+                    label: Text(rating == null ? 'Оценить' : '$rating / 10'),
+                  ),
+                ],
               ),
-            ),
-          ],
+              if (movie.overview.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: Text(
+                    movie.overview,
+                    style: const TextStyle(color: Colors.white70, fontSize: 15, height: 1.55),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
