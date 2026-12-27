@@ -54,6 +54,8 @@ dependencies:
   # Реализацию под Windows приходится регистрировать вручную в main.dart,
   # поэтому она нужна как прямая зависимость, а не только транзитивная.
   flutter_inappwebview_windows: ^0.6.0
+  path_provider: 2.1.6
+  flutter_secure_storage: 10.0.0
 
 dev_dependencies:
   flutter_test:

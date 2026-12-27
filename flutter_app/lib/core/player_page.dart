@@ -1,5 +1,16 @@
 import 'dart:convert';
 
+const androidPlayerBase='https://appassets.androidplatform.net/player/';
+String playerNetworkMessage(String error) {
+  final code=error.toUpperCase();
+  if(code.contains('NAME_NOT_RESOLVED')||code.contains('DNS'))return 'Не найден адрес сайта (DNS). Проверьте подключение.';
+  if(code.contains('CERT')||code.contains('SSL'))return 'Не удалось проверить сертификат сайта. Выберите другой источник.';
+  if(code.contains('TIMED_OUT'))return 'Источник слишком долго не отвечает. Попробуйте другой.';
+  if(code.contains('CLEARTEXT'))return 'Android заблокировал HTTP. Переключите режим плеера.';
+  if(code.contains('INTERNET_DISCONNECTED'))return 'Нет подключения. Можно открыть сохранённое видео.';
+  return 'Нет связи с источником. Проверьте сеть или переключите режим плеера.';
+}
+
 /// Страница-обёртка встроенного плеера: один iframe на весь экран.
 ///
 /// Источники видео рассчитаны на то, что их вставят в iframe на чьей-то
@@ -12,12 +23,12 @@ import 'dart:convert';
 /// Только известные источники: страница не должна встраивать что угодно.
 bool embedAllowed(String url) {
   final uri = Uri.tryParse(url);
-  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return false;
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.port != 443) return false;
   final host = uri.host.toLowerCase();
   final parts = host.split('.');
   final site = parts.length <= 2 ? host : parts.sublist(parts.length - 2).join('.');
   // VidSrc часто переезжает: vidsrc.to, vidsrc.xyz, vidsrc-embed.ru…
-  if (site.startsWith('vidsrc')) return true;
+  if (const {'vidsrc.to','vidsrc.xyz','vidsrc-embed.ru'}.contains(site)) return true;
   const roots = [
     'videasy.net',
     'videasy.to',

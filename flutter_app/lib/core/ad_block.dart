@@ -15,6 +15,19 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 /// Идеальной блокировки не бывает: сети меняют домены. Список стоит
 /// пополнять по мере того, как что-то пролезает.
 class AdBlock {
+  static final _hosts=blockedDomains.where((host)=>!host.contains('/')).toSet();
+  static final _ads=RegExp(r'/(ads?|adserve|popunder|banner|prebid|adsbygoogle)(?:[./_-]|$)',caseSensitive:false);
+  static bool blocksResource(Uri uri){
+    if(uri.scheme!='http'&&uri.scheme!='https')return false;
+    var domain=uri.host.toLowerCase();
+    while(domain.isNotEmpty){
+      if(_hosts.contains(domain))return true;
+      final dot=domain.indexOf('.');
+      if(dot<0)break;
+      domain=domain.substring(dot+1);
+    }
+    return _ads.hasMatch(uri.path);
+  }
   /// Домены рекламных и трекинговых сетей, которые чаще всего попадаются
   /// на страницах видео-источников.
   static const blockedDomains = <String>[

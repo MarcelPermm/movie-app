@@ -119,6 +119,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Вход в разбор из бюджета и возврат к исходному месяцу', (tester) async {
+    await render(tester);
+    await tester.tap(find.byTooltip('Разобрать бюджет с ИИ'));
+    await tester.pumpAndSettle();
+    expect(find.text('Разбор бюджета'), findsOneWidget);
+    await tester.tap(find.text('3 месяца'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Потрачено 31 850 ₽ из 58 000 ₽'), findsOneWidget);
+  });
+
   testWidgets('Диаграмма фильтрует расходы и оставляет общий план без изменений', (tester) async {
     await render(tester);
     expect(find.text('26 150 ₽'), findsOneWidget);

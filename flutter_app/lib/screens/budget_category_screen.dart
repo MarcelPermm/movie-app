@@ -23,7 +23,8 @@ class BudgetCategoryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final repo = context.watch<BudgetRepository>();
-    final category = repo.categoryById(categoryId);
+    final owner = repo.limitOwner(categoryId);
+    final category = repo.budgetCategories.where((c) => c.id == owner).firstOrNull;
     if (category == null) {
       return Scaffold(
         appBar: AppBar(),
@@ -31,7 +32,8 @@ class BudgetCategoryScreen extends StatelessWidget {
       );
     }
 
-    final own = repo.expensesByDate.where((e) => e.categoryId == categoryId).toList();
+    final members = repo.activeLimits.project(repo.categories).owners;
+    final own = repo.expensesByDate.where((e) => (members[e.categoryId] ?? e.categoryId) == owner).toList();
     final total = own.fold<int>(0, (sum, e) => sum + e.cents);
     final plan = BudgetRepository.isTravelCategory(category) ? 0 : category.planMonthly * 100;
     final over = plan > 0 && total > plan;

@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/config.dart';
+import '../core/player_page.dart';
 import '../theme.dart';
 
 /// Only fetch the headers of a sample page. Never follow an arbitrary redirect,
@@ -12,7 +14,8 @@ Future<String> checkPlayerSource(String key, http.Client client) async {
     var uri = Uri.parse(Config.embedUrl(key, 'movie', 603));
     for (int hop = 0; hop < 2; hop++) {
       final request = http.Request('GET', uri)..followRedirects = false;
-      request.headers['Referer'] = 'http://127.0.0.1/';
+      request.headers['Referer'] = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? '${Uri.parse(androidPlayerBase).origin}/' : 'http://127.0.0.1/';
       final res = await client.send(request).timeout(const Duration(seconds: 7));
       await res.stream.listen((_) {}).cancel();
       if (res.statusCode >= 200 && res.statusCode < 300) return 'Страница доступна';
@@ -34,6 +37,9 @@ Future<String> checkPlayerSource(String key, http.Client client) async {
   } on TimeoutException {
     return 'Долгий ответ сайта';
   } on http.ClientException catch (e) {
+    if(RegExp('certificate|handshake|ssl|tls',caseSensitive:false).hasMatch(e.message)){
+      return 'Ошибка сертификата · TLS';
+    }
     if (RegExp(
       'host lookup|no such host|could not resolve|name or service not known',
       caseSensitive: false,
@@ -41,7 +47,10 @@ Future<String> checkPlayerSource(String key, http.Client client) async {
       return 'Адрес не найден · DNS';
     }
     return 'Нет связи с сайтом';
-  } catch (_) {
+  } catch (e) {
+    if(RegExp('certificate|handshake|ssl|tls',caseSensitive:false).hasMatch(e.toString())){
+      return 'Ошибка сертификата · TLS';
+    }
     return 'Не удалось проверить';
   }
 }

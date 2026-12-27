@@ -8,6 +8,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'core/api_client.dart';
+import 'core/account_sync.dart';
+import 'core/ledger_file_io.dart' if (dart.library.js_interop) 'core/ledger_file_web.dart';
 import 'academy/progress.dart';
 import 'core/http_factory.dart';
 import 'core/local_store.dart';
@@ -43,6 +45,7 @@ Future<void> main() async {
   // Локальное хранилище поднимается до первого кадра — дальше все чтения
   // синхронные, и первый экран рисуется без единого сетевого запроса.
   await LocalStore.init();
+  await initLedgerStorage();
   await initNetwork();
   AppTheme.restore();
   // Карточки фильмов и серии копятся в кэше бесконечно, а он целиком
@@ -51,6 +54,9 @@ Future<void> main() async {
   unawaited(LocalStore.prune('::episodes::', keep: 40));
 
   final session = Session()..restore();
+  if(!kIsWeb && (defaultTargetPlatform==TargetPlatform.windows || defaultTargetPlatform==TargetPlatform.android)){
+    AccountSync(session).start();
+  }
   final api = ApiClient(session);
 
   // Если в прошлый раз что-то не доехало до сервера — досылаем на старте.
@@ -162,6 +168,7 @@ class _MonkeyAppState extends State<MonkeyApp> with WidgetsBindingObserver {
   Future<void> _onResume() async {
     await refreshNetwork();
     if (!mounted || !context.read<Session>().isLoggedIn) return;
+    unawaited(context.read<Session>().syncBudget?.call());
     warmUp(context);
     // ActorRepository здесь намеренно нет: топ актёров пересчитывается по
     // всему просмотренному и стоит дорого. Он обновляется при открытии

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../games/games_screen.dart';
@@ -9,6 +10,7 @@ import '../widgets/sub_tabs.dart';
 import 'budget_screen.dart';
 import 'goals_screen.dart';
 import 'notebook_screen.dart';
+import 'offline_screen.dart';
 import 'overview_screen.dart';
 import 'tasks_screen.dart';
 import 'tonight_screen.dart';
@@ -53,6 +55,13 @@ class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
 
   static final _items = [
+    if (!kIsWeb)
+      _MoreItem(
+        Icons.download_for_offline_outlined,
+        'Загрузки',
+        'Кино и сериалы без интернета',
+        () => MaterialPageRoute<void>(builder: (_) => const OfflineScreen()),
+      ),
     _MoreItem(
       Icons.translate_rounded,
       'Языки',

@@ -1,11 +1,12 @@
 import 'dart:convert';
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 import '../models/budget.dart';
 import '../models/trip.dart';
 import 'ledger_file_io.dart' if (dart.library.js_interop) 'ledger_file_web.dart';
 
-/// Личные записи хранятся отдельно от серверных. Диапазон коротких отрицательных
+/// Кэш выписки и поездок синхронизируется отдельно. Диапазон коротких отрицательных
 /// id не пересекается с положительными id сервера и временными метками очереди.
 class LocalLedger extends ChangeNotifier {
   static bool owns(int id) => id < 0 && id > -1000000000;
@@ -16,6 +17,9 @@ class LocalLedger extends ChangeNotifier {
       _write = write;
 
   int? _user;
+  Map<String,dynamic>? _base;
+  Map<String,dynamic>? get base => _base;
+  int generation=0;
   List<Expense> _regular = const [];
   List<Trip> _trips = const [];
   List<TripExpense> _travel = const [];
@@ -28,6 +32,8 @@ class LocalLedger extends ChangeNotifier {
   List<TripExpense> get travel => _travel;
 
   void open(int? user) {
+    generation++;
+    _base=null;
     _user = user;
     _regular = const [];
     _trips = const [];
@@ -52,6 +58,7 @@ class LocalLedger extends ChangeNotifier {
       _review = List.unmodifiable(
         (data['review'] as List? ?? const []).cast<Map<String, dynamic>>().map(ReviewRow.fromJson),
       );
+      _base=data['cloudBase'] as Map<String,dynamic>?;
       _set(regular, trips, travel);
     } on Object {
       readError = true;
@@ -71,6 +78,30 @@ class LocalLedger extends ChangeNotifier {
     );
   }
 
+  Map<String,dynamic> snapshot(Map<String,dynamic> plans) => jsonDecode(jsonEncode({
+    'version':1,'user':_user,'expenses':regular,'travel':travel,'trips':trips,
+    'review':review,'plans':plans,
+  })) as Map<String,dynamic>;
+
+  static Map<String,dynamic> normalize(int user,Map<String,dynamic> doc){
+    final parsed=LocalLedger(read:(_)=>jsonEncode(doc))..open(user);
+    if(parsed.readError)throw const FormatException('Invalid account ledger');
+    return parsed.snapshot(doc['plans'] as Map<String,dynamic>);
+  }
+
+  void install(int user,Map<String,dynamic> doc){
+    if(readError||_user!=user)throw StateError('Account changed');
+    final normalized=normalize(user,doc);
+    _write(user,jsonEncode({...normalized,'cloudBase':normalized}));
+    _base=normalized;
+    _set((normalized['expenses'] as List).cast<Map<String,dynamic>>().map(Expense.fromJson).toList(),
+      (normalized['trips'] as List).cast<Map<String,dynamic>>().map(Trip.fromJson).toList(),
+      (normalized['travel'] as List).cast<Map<String,dynamic>>().map(TripExpense.fromJson).toList());
+    _review=List.unmodifiable((normalized['review'] as List).cast<Map<String,dynamic>>().map(ReviewRow.fromJson));
+    generation++;
+    notifyListeners();
+  }
+
   void _save({List<Expense>? regular, List<Trip>? trips, List<TripExpense>? travel}) {
     if (readError || _user == null) throw StateError('Локальные данные недоступны');
     final nextRegular = regular ?? _regular;
@@ -85,9 +116,11 @@ class LocalLedger extends ChangeNotifier {
         'trips': nextTrips,
         'travel': nextTravel,
         'review': _review,
+        if(_base!=null)'cloudBase':_base,
       }),
     );
     _set(nextRegular, nextTrips, nextTravel);
+    generation++;
     notifyListeners();
   }
 
@@ -177,10 +210,10 @@ class LocalLedger extends ChangeNotifier {
   }) {
     if (!trips.any((t) => t.id == tripId)) throw StateError('Поездка не найдена');
     final ids = {...regular.map((x) => x.id), ...trips.map((x) => x.id), ...travel.map((x) => x.id)};
-    var id = -1;
-    while (ids.contains(id)) {
-      id--;
-    }
+    // Multiple devices may add expenses offline at the same time.
+    final rng=Random.secure();
+    int id;
+    do {id= -100000000-rng.nextInt(900000000);} while(ids.contains(id));
     _save(
       travel: [
         ..._travel,

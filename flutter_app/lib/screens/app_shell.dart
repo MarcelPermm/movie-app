@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -26,6 +27,7 @@ import 'goals_screen.dart';
 import 'hub_screens.dart';
 import 'movies_screen.dart';
 import 'notebook_screen.dart';
+import 'offline_screen.dart';
 import 'overview_screen.dart';
 import 'tasks_screen.dart';
 import 'today_screen.dart';
@@ -454,6 +456,9 @@ class _ProfileMenu extends StatelessWidget {
       tooltip: name,
       offset: const Offset(0, 44),
       onSelected: (value) {
+        if (value == 'downloads') {
+          Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const OfflineScreen()));
+        }
         if (value == 'network') showConnectionDialog(context);
         if (value == 'logout') _confirmLogout(context);
         if (value.startsWith('theme:')) {
@@ -483,6 +488,7 @@ class _ProfileMenu extends StatelessWidget {
             ),
           ),
         const PopupMenuDivider(),
+        if (!kIsWeb) const PopupMenuItem(value: 'downloads', child: Text('Загрузки')),
         const PopupMenuItem(value: 'network', child: Text('Подключение')),
         PopupMenuItem(
           value: 'logout',
@@ -520,7 +526,7 @@ class _ProfileMenu extends StatelessWidget {
         backgroundColor: AppColors.sheet,
         title: Text('Выйти?', style: TextStyle(color: AppColors.text, fontSize: 17)),
         content: Text(
-          'Кэш очистится. После входа данные загрузятся заново. Личные записи с этого ПК сохранятся для этого аккаунта.',
+          'Кэш очистится. После входа данные загрузятся заново. Сохранённые видео останутся на устройстве для этого аккаунта.',
           style: TextStyle(color: AppColors.textDim),
         ),
         actions: [

@@ -42,11 +42,13 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final user = _registering
           ? await api.post('/auth/register', queueOnFailure: false, body: {
+              'budget_sync': true,
               'username': _username.text.trim(),
               'display_name': _displayName.text.trim(),
               'password': _password.text,
             })
           : await api.post('/auth/login', queueOnFailure: false, body: {
+              'budget_sync': true,
               'username': _username.text.trim(),
               'password': _password.text,
             });

@@ -118,10 +118,16 @@ class LocalStore {
   /// Стереть все настройки и кэш.
   static Future<void> clear() => _p.clear();
 
-  /// Курсы и словарь принадлежат профилю, их нет на сервере. Выход
+  static Map<String,dynamic> budgetPlans(int user) => {
+    for(final key in _p.getKeys())
+      if(key.startsWith('budgetPlans::')&&key.endsWith('::u$user')&&key.split('::').length==3)
+        key.split('::')[1]:readMap(key)??<String,dynamic>{}
+  };
+
+  /// Курсы, словарь и месячные лимиты хранятся на устройстве. Выход
   /// сбрасывает сессию и кэш, но оставляет эти данные для следующего входа.
   static Future<void> clearSession() async {
-    final personal = RegExp(r'^(?:academy|study::(?:en|es))::u[0-9]+$');
+    final personal = RegExp(r'^(?:academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2})::u[0-9]+$');
     final keys = _p.getKeys();
     if (!keys.any(personal.hasMatch)) return clear();
     await Future.wait(keys.where((k) => !personal.hasMatch(k)).map(_p.remove));

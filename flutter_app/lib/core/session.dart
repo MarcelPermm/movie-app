@@ -5,10 +5,14 @@ import 'local_ledger.dart';
 
 /// Текущий пользователь. Хранится локально, переживает перезапуск приложения.
 ///
-/// Бэкенд принимает user_id как обычный параметр (как и веб-версия),
-/// поэтому сессия — это просто запомненный id.
+/// Для синхронизации выписки сервер отдельно проверяет билет устройства.
+/// Билет хранится отдельно от общих настроек.
 class Session extends ChangeNotifier {
   final LocalLedger ledger;
+  final budgetStatus=ValueNotifier<String>('Обновить бюджет');
+  String? budgetTicket;
+  Future<void> Function()? syncBudget;
+  Future<void> Function()? endBudgetSession;
   Session({LocalLedger? ledger}) : ledger = ledger ?? LocalLedger();
 
   static const _key = 'session::user';
@@ -34,6 +38,7 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> signIn(Map<String, dynamic> user) async {
+    budgetTicket=user['budget_session'] as String?;
     _userId = user['id'] as int?;
     _username = user['username'] as String?;
     _displayName = user['display_name'] as String?;
@@ -49,11 +54,14 @@ class Session extends ChangeNotifier {
   /// Выход стирает и сессию, и весь локальный кэш —
   /// иначе следующий пользователь увидит чужие фильмы.
   Future<void> signOut() async {
+    final cleanup=endBudgetSession?.call();
+    budgetTicket=null;
     _userId = null;
     _username = null;
     _displayName = null;
     ledger.open(null);
     await LocalStore.clearSession();
+    await cleanup;
     notifyListeners();
   }
 }

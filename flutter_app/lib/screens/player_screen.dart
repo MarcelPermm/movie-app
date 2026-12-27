@@ -19,6 +19,7 @@ import '../widgets/player_episodes.dart';
 import '../widgets/player_video.dart';
 import '../widgets/source_check.dart';
 import '../widgets/rating_sheet.dart';
+import 'offline_screen.dart';
 
 /// Единый экран просмотра для фильмов, сериалов и трейлеров.
 class PlayerScreen extends StatefulWidget {
@@ -108,6 +109,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Config.embedUrl(_source, widget.mediaType, widget.tmdbId, season: _season, episode: _episode);
   }
 
+  bool _compatibilityMode=false;
+  bool _inDownloads = false;
+  void _offerVideo(String url) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final bar = ScaffoldMessenger.of(context);
+    bar.hideCurrentSnackBar();
+    bar.showSnackBar(SnackBar(
+      content: Text('Видео с ${Uri.parse(url).host} доступно для загрузки'),
+      action: SnackBarAction(label: 'Открыть', onPressed: () => _downloads(url)),
+    ));
+  }
+
+  Future<void> _downloads([String? url]) async {
+    if (!mounted || _inDownloads || ModalRoute.of(context)?.isCurrent != true) return;
+    final name = _series ? '${widget.title} · Сезон $_season · Серия $_episode' : widget.title;
+    setState(() => _inDownloads = true);
+    try {
+      await Navigator.push(context, MaterialPageRoute<void>(
+        builder: (_) => OfflineScreen(title: name, videoUrl: url),
+      ));
+    } finally {
+      if (mounted) setState(() => _inDownloads = false);
+    }
+  }
   Future<void> _checkSources() async {
     final key = await showDialog<String>(context: context, builder: (_) => const SourceCheck());
     if (!mounted || key == null) return;
@@ -207,10 +232,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       top: header,
                       bottom: studyHeight + (showPanel && !side ? panelHeight : 0),
                       right: showPanel && side ? panelWidth : 0,
-                      child: PlayerVideo(
+                      child: _inDownloads ? const SizedBox.shrink() : PlayerVideo(
                         key: ValueKey((_embedUrl, _retry)),
                         embedUrl: _embedUrl,
+                        compatibilityMode:_compatibilityMode,
                         onSources: widget.isSingleSource || kIsWeb ? null : _checkSources,
+                        onVideoDownload: kIsWeb || widget.isSingleSource ? null : _offerVideo,
                         language: _language,
                         hold: _holding,
                         onCaption: widget.isSingleSource
@@ -376,11 +403,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!widget.isSingleSource)
         PopupMenuButton<String>(
           tooltip: 'Источник видео',
-          onSelected: (s) => s == 'check' ? _checkSources() : _play(_season, _episode, s),
+          onSelected: (s) {
+            if (s == 'download') {
+              _downloads();
+            } else if(s=='mode'){
+              setState((){_compatibilityMode=!_compatibilityMode;_retry++;_holding=false;});
+            }else if(s=='check'){
+              _checkSources();
+            }else if(s==_source){
+              setState(()=>_retry++);
+            }else{_play(_season,_episode,s);}
+          },
           itemBuilder: (_) => [
             for (final item in Config.watchSources.entries)
               CheckedPopupMenuItem(value: item.key, checked: item.key == _source, child: Text(item.value)),
             if (!kIsWeb) const PopupMenuItem(value: 'check', child: Text('Проверить источники')),
+            if (!kIsWeb) const PopupMenuItem(value: 'download', child: Text('Сохранить для поездки')),
+            if(!kIsWeb && defaultTargetPlatform==TargetPlatform.android)
+              PopupMenuItem(value:'mode',child:Text(_compatibilityMode?'Основной режим Android':'Режим совместимости')),
             if (!wide && _blocked > 0) PopupMenuItem(enabled: false, child: Text('Заблокировано: $_blocked')),
           ],
           child: Container(

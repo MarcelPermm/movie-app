@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../data/budget_repository.dart';
+import '../data/budget_plan.dart';
 import '../core/local_ledger.dart';
 import '../data/trip_repository.dart';
 import '../models/budget.dart';
@@ -13,6 +14,8 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/planner.dart';
 import 'budget_category_screen.dart';
+import 'budget_advisor_screen.dart';
+import 'budget_plan_screen.dart';
 import 'statement_review.dart';
 import 'trip_detail_screen.dart';
 
@@ -47,6 +50,38 @@ class _BudgetScreenState extends State<BudgetScreen> {
     _filter = null;
     _day = null;
     context.read<BudgetRepository>().shiftMonth(delta);
+  }
+
+  void _planMonth(BudgetRepository repo) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => BudgetPlanScreen(repository: repo)));
+  }
+
+  Future<void> _resetLimits(BudgetRepository repo) async {
+    final user = repo.session.userId;
+    final month = repo.month;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Вернуть общие лимиты?'),
+        content: Text(
+          'Для месяца «${monthNames[month.month - 1]} ${month.year}» снова будут действовать общие планы категорий. Траты и поездки сохранятся.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Вернуть лимиты')),
+        ],
+      ),
+    );
+    if (!mounted || ok != true || user == null || repo.session.userId != user) return;
+    try {
+      await repo.confirmLimits(user: user, target: month, changes: const [], clear: true);
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Не удалось восстановить общие лимиты')));
+      }
+    }
   }
 
   @override
@@ -90,11 +125,23 @@ class _BudgetScreenState extends State<BudgetScreen> {
           tooltip: 'Ещё',
           icon: const Icon(Icons.more_horiz),
           onSelected: (value) {
+            if (value=='sync') repo.session.syncBudget?.call();
+            if (value == 'plan') _planMonth(repo);
+            if (value == 'resetLimits') _resetLimits(repo);
             if (value == 'category') _addCategory();
             if (value == 'review') showStatementReview(context, repo.session.ledger.review);
             if (value == 'clear') _clearMonth();
           },
           itemBuilder: (_) => [
+            PopupMenuItem(value: 'plan', child: Text(planTitle(nextBudgetMonth(DateTime.now())))),
+            if(repo.session.syncBudget!=null)
+              PopupMenuItem(value:'sync', child:ValueListenableBuilder<String>(
+                valueListenable:repo.session.budgetStatus,
+                builder:(_,status,_)=>Row(mainAxisSize:MainAxisSize.min,children:[
+                  const Icon(Icons.sync_rounded,size:18),const SizedBox(width:8),Flexible(child:Text(status))])
+              )),
+            if (repo.activeLimits.entries.isNotEmpty)
+              const PopupMenuItem(value: 'resetLimits', child: Text('Вернуть общие лимиты')),
             if (repo.session.ledger.review.isNotEmpty)
               const PopupMenuItem(value: 'review', child: Text('На сверке')),
             const PopupMenuItem(value: 'category', child: Text('Новая категория')),
@@ -125,7 +172,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
           final plans = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildCategories(repo, spent),
+              _buildCategories(repo, repo.budgetSpentCents),
               if (lines.isNotEmpty) ...[SizedBox(height: gap), _buildTrips(lines)],
             ],
           );
@@ -387,7 +434,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
   Widget _buildCategories(BudgetRepository repo, Map<int?, int> spent) {
     final planned = repo.plannedCategories;
     final unplanned = repo.unplannedCategories;
-    final hidden = repo.categories.where((c) => !planned.contains(c) && !unplanned.contains(c)).toList();
+    final visible = {
+      for (final c in [...planned, ...unplanned]) c.id,
+    };
+    final hidden = repo.budgetCategories.where((c) => !visible.contains(c.id)).toList();
 
     return PlannerPanel(
       child: Column(
@@ -407,6 +457,14 @@ class _BudgetScreenState extends State<BudgetScreen> {
             Text(
               'Добавьте категории, чтобы планировать траты на месяц.',
               style: TextStyle(color: AppColors.textDim),
+            ),
+          if (repo.activeLimits.entries.isNotEmpty)
+            Text('Действуют отдельные лимиты на этот месяц', style: TextStyle(color: AppColors.green)),
+          if (repo.categories.isNotEmpty)
+            TextButton.icon(
+              onPressed: () => _planMonth(repo),
+              icon: const Icon(Icons.calendar_month_outlined, size: 18),
+              label: Text(planTitle(nextBudgetMonth(DateTime.now()))),
             ),
           for (final c in planned) _buildCategoryRow(c, spent[c.id] ?? 0),
           if (unplanned.isNotEmpty) ...[
@@ -959,11 +1017,13 @@ class _BudgetScreenState extends State<BudgetScreen> {
             ListTile(
               leading: Icon(Icons.edit_outlined, color: AppColors.gold),
               title: const Text('Изменить категорию'),
+              subtitle: const Text('Общий план на все месяцы'),
               onTap: () async {
                 Navigator.pop(sheetContext);
                 final result = await showDialog<_CategoryForm>(
                   context: context,
-                  builder: (_) => _CategoryDialog(initial: category),
+                  builder: (_) =>
+                      _CategoryDialog(initial: context.read<BudgetRepository>().categoryById(category.id)),
                 );
                 if (result == null || !mounted) return;
                 await context.read<BudgetRepository>().updateCategory(
@@ -1277,7 +1337,7 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
 
             if (widget.tripTargets.isNotEmpty) _buildTripPicker(),
             if (_local)
-              Text('Хранится только на этом ПК', style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+              Text('Из выписки · бюджет аккаунта', style: TextStyle(color: AppColors.textDim, fontSize: 12)),
 
             const SizedBox(height: 16),
             Text(_tripId == null ? 'КАТЕГОРИЯ' : 'НА ЧТО', style: kEyebrowStyle),

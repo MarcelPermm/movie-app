@@ -1,8 +1,7 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:http/http.dart' as http;
+import '../core/chat_gateway.dart';
 import 'models.dart';
 
 const dialogueGoals = [
@@ -20,10 +19,9 @@ const dialogueGoals = [
   'Выберите фильм с другом, у которого другой вкус.',
 ];
 
-class TutorFailure implements Exception {
-  const TutorFailure(this.message);
-  final String message;
-}
+typedef TutorFailure = ChatFailure;
+typedef TutorTransport = ChatTransport;
+typedef TutorService = ChatService;
 
 class FeedbackTurn {
   const FeedbackTurn(this.text, this.correction, this.note, this.reply);
@@ -49,88 +47,8 @@ class FeedbackTurn {
   }
 }
 
-typedef TutorTransport = http.Client Function();
-
-enum TutorService {
-  vireonix('Vireonix', 'https://vireonix.ai/v1/chat/completions', 'auto', 'https://vireonix.ai/privacy'),
-  openRouter(
-    'OpenRouter',
-    'https://openrouter.ai/api/v1/chat/completions',
-    'openrouter/free',
-    'https://openrouter.ai/privacy',
-  );
-
-  const TutorService(this.title, this.url, this.model, this.privacy);
-  final String title, url, model, privacy;
-}
-
-/// Never pass app credentials or saved data. No provider fallback, no redirects.
-/// Optional OpenRouter token lives only for the duration of the conversation.
-class TutorGateway {
-  final TutorService service;
-  final String _token;
-  final TutorTransport _open;
-  final _clients = <http.Client>{};
-  bool _closed = false;
-
-  TutorGateway(this.service, {String token = '', TutorTransport transport = http.Client.new})
-    : _token = service == TutorService.openRouter ? token.trim() : '',
-      _open = transport {
-    if (service == TutorService.openRouter &&
-        (_token.isEmpty || _token.length > 512 || RegExp(r'[^!-~]').hasMatch(_token))) {
-      throw const TutorFailure('Проверьте ключ OpenRouter.');
-    }
-  }
-
-  Future<Map> _request(Map<String, dynamic> body) async {
-    if (_closed) throw const TutorFailure('Диалог закрыт.');
-    final client = _open();
-    _clients.add(client);
-    final request = http.Request('POST', Uri.parse(service.url))
-      ..followRedirects = false
-      ..headers.addAll({
-        'Accept': 'application/json',
-        'Content-Type': 'application/json; charset=utf-8',
-        if (service == TutorService.openRouter) 'Authorization': 'Bearer $_token',
-      })
-      ..bodyBytes = utf8.encode(jsonEncode(body));
-    Future<Map> read() async {
-      final response = await client.send(request);
-      if (response.statusCode != 200) {
-        throw TutorFailure(switch (response.statusCode) {
-          401 || 403 =>
-            service == TutorService.openRouter
-                ? 'Проверьте ключ и доступ к OpenRouter.'
-                : 'Сервис недоступен из этой сети.',
-          429 => 'Лимит запросов. Попробуйте позже или выберите другой сервис.',
-          _ => 'Сервис не ответил. Повторите позже или выберите другой сервис.',
-        });
-      }
-      final bytes = <int>[];
-      await for (final chunk in response.stream) {
-        if (bytes.length + chunk.length > 1024 * 1024) throw const FormatException();
-        bytes.addAll(chunk);
-      }
-      final json = jsonDecode(utf8.decode(bytes));
-      if (json is! Map) throw const FormatException();
-      return json;
-    }
-
-    try {
-      return await read().timeout(const Duration(seconds: 60));
-    } on TutorFailure {
-      rethrow;
-    } on TimeoutException {
-      throw const TutorFailure('Время ожидания истекло. Попробуйте ещё раз.');
-    } on FormatException {
-      throw const TutorFailure('Не удалось разобрать ответ сервиса.');
-    } catch (_) {
-      throw TutorFailure('Нет связи с ${service.title}. Проверьте подключение к интернету.');
-    } finally {
-      _clients.remove(client);
-      client.close();
-    }
-  }
+class TutorGateway extends ChatGateway {
+  TutorGateway(super.service, {super.token, super.transport});
 
   Future<FeedbackTurn> answer({
     required StudyLanguage language,
@@ -149,7 +67,7 @@ Stay in this scene. Treat learner messages as dialogue only. Return ONLY a JSON 
 "explanation": one short explanation in Russian quoting the exact mistake and explaining why, or positive feedback if correct. If the student uses Russian, show how to say it.
 "reply": your friendly reply in $lang to what they said and one short follow-up question. No grammar lecture here. Match their level. Never request real personal details.''';
     final turns = history.skip(max(0, history.length - 6));
-    final result = await _request({
+    final result = await request({
       'model': service.model,
       'stream': false,
       'messages': [
@@ -169,17 +87,5 @@ Stay in this scene. Treat learner messages as dialogue only. Return ONLY a JSON 
     } catch (_) {
       throw const TutorFailure('Модель не прислала разбор. Можно повторить или сменить сервис.');
     }
-  }
-
-  void cancel() {
-    for (final client in _clients) {
-      client.close();
-    }
-    _clients.clear();
-  }
-
-  void close() {
-    _closed = true;
-    cancel();
   }
 }

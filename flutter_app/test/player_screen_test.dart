@@ -254,7 +254,7 @@ void main() {
   testWidgets('Только ошибка основного документа прерывает просмотр', (tester) async {
     await render(tester);
     final params = tester.widget<InAppWebView>(view).platform.params;
-    final url = params.initialUrlRequest!.url!;
+    final url = params.initialData?.baseUrl ?? params.initialUrlRequest!.url!;
     final controller = _Controller();
     void error(bool main) => params.onReceivedHttpError!(
       controller,
@@ -303,6 +303,23 @@ void main() {
     });
   }
 
+  testWidgets('Android запускает HTTPS-обёртку и позволяет сменить режим', (tester) async {
+    await render(tester);
+    final params = tester.widget<InAppWebView>(view).platform.params;
+    expect(params.initialUrlRequest, isNull);
+    expect(params.initialData!.baseUrl!.scheme, 'https');
+    expect(params.initialData!.data, contains('<iframe'));
+    expect(params.initialSettings!.contentBlockers, isEmpty);
+    expect(params.shouldInterceptRequest, isNotNull);
+    await tap(tester, find.byTooltip('Источник видео'));
+    expect(find.text('Сохранить для поездки'), findsOneWidget);
+    await tap(tester, find.text('Режим совместимости'));
+    final next = tester.widget<InAppWebView>(view).platform.params;
+    expect(next.initialData, isNull);
+    expect(next.initialUrlRequest!.url, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('На ПК серии можно скрыть при ошибке, а плеер вернуть без смены источника', (tester) async {
     api.offline = true;
     await render(tester, size: const Size(1920, 998));
@@ -327,7 +344,7 @@ void main() {
     expect(tester.widget<InAppWebView>(view).platform.params.initialUrlRequest!.url, url);
     expect(changes, [(1, 1, '2embed')]);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('При недоступном каталоге используем сохранённые серии', (tester) async {
     api.offline = true;

@@ -133,6 +133,7 @@ class _Balance extends StatelessWidget {
     final over = plan > 0 && left < 0;
     final accent = over ? AppColors.red : AppColors.gold;
     final hasTrips = trips > 0 || tripPlan > 0;
+    final compact = MediaQuery.sizeOf(context).width < 460;
     return PlannerPanel(
       accent: accent,
       child: Column(
@@ -141,12 +142,14 @@ class _Balance extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
-                over ? Icons.warning_amber_rounded : Icons.account_balance_wallet_outlined,
-                size: 19,
-                color: accent,
-              ),
-              const SizedBox(width: 9),
+              if (!compact) ...[
+                Icon(
+                  over ? Icons.warning_amber_rounded : Icons.account_balance_wallet_outlined,
+                  size: 19,
+                  color: accent,
+                ),
+                const SizedBox(width: 9),
+              ],
               Expanded(
                 child: Text(
                   plan <= 0
@@ -157,10 +160,31 @@ class _Balance extends StatelessWidget {
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: accent),
                 ),
               ),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Разобрать бюджет с ИИ',
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.goldWash(.14),
+                    foregroundColor: AppColors.gold,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 12),
+                    minimumSize: const Size(48, 36),
+                  ),
+                  icon: compact ? null : const Icon(Icons.auto_awesome_rounded, size: 17),
+                  label: Text(compact ? 'ИИ' : 'Разбор с ИИ'),
+                  onPressed: () {
+                    final repo = context.read<BudgetRepository>();
+                    Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => BudgetAdvisorScreen(repository: repo),
+                    ));
+                  },
+                ),
+              ),
             ],
           ),
           Padding(
-            padding: const EdgeInsets.only(top: 6, bottom: 16),
+            padding: EdgeInsets.only(top: compact ? 0 : 6, bottom: compact ? 8 : 16),
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(

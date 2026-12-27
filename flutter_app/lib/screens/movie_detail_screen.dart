@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -17,6 +18,7 @@ import '../widgets/net_image.dart';
 import '../widgets/poster_card.dart';
 import 'actors_screen.dart';
 import 'player_screen.dart';
+import 'offline_screen.dart';
 
 /// Карточка фильма или сериала — то же, что модалка на сайте.
 class MovieDetailScreen extends StatefulWidget {
@@ -216,6 +218,17 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
           ),
         ),
         actions: [
+          if (!kIsWeb)
+            IconButton(
+              style: _toolbarButton,
+              tooltip: 'Сохранить для поездки',
+              icon: const Icon(Icons.download_rounded),
+              onPressed: () => Navigator.push(context, MaterialPageRoute<void>(
+                builder: (_) => OfflineScreen(title: movie.isTv
+                    ? '${movie.title} · Сезон $_season · Серия ${_playingEpisode ?? 1}'
+                    : movie.title),
+              )),
+            ),
           if (movie.isTv) _buildFollowButton(),
           if (!PlayerScreen.isSupported && _error == null)
             PopupMenuButton<String>(
@@ -250,7 +263,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
               child: Padding(
                 padding: EdgeInsets.only(
                   left: 62,
-                  right: 12 + (movie.isTv ? 48 : 0) + (PlayerScreen.isSupported ? 0.0 : 48.0),
+                  right: 12 + (kIsWeb ? 0 : 48) + (movie.isTv ? 48 : 0) + (PlayerScreen.isSupported ? 0.0 : 48.0),
                 ),
                 child: Align(
                   alignment: Alignment.centerLeft,

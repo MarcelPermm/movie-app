@@ -175,8 +175,8 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
           ),
           if (LocalLedger.owns(trip.id))
             Tooltip(
-              message: 'Только на этом ПК',
-              child: Icon(Icons.computer_outlined, color: AppColors.textDim, size: 19),
+              message: 'Поездка из бюджета аккаунта',
+              child: Icon(Icons.cloud_outlined, color: AppColors.textDim, size: 19),
             )
           else
             IconButton(

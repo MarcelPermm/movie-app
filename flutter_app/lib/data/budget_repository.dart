@@ -4,6 +4,7 @@ import '../models/budget.dart';
 import '../models/json.dart';
 import '../models/trip.dart';
 import 'budget_math.dart';
+import 'budget_limits.dart';
 import 'local_first_repository.dart';
 
 export 'budget_math.dart';
@@ -11,12 +12,18 @@ export 'budget_math.dart';
 /// Бюджет: категории и траты выбранного месяца.
 class BudgetRepository extends LocalFirstRepository {
   BudgetRepository({required super.api, required super.session}) {
-    session.ledger.addListener(notifyListeners);
+    session.ledger.addListener(_ledgerChanged);
+  }
+
+  void _ledgerChanged(){
+    _limitUser=session.userId;
+    _limits=MonthlyLimits.read(_limitUser,_month);
+    notifyListeners();
   }
 
   @override
   void dispose() {
-    session.ledger.removeListener(notifyListeners);
+    session.ledger.removeListener(_ledgerChanged);
     super.dispose();
   }
 
@@ -27,6 +34,41 @@ class BudgetRepository extends LocalFirstRepository {
   List<Expense> _expenses = [];
 
   List<BudgetCategory> get categories => List.unmodifiable(_categories);
+  MonthlyLimits _limits = const MonthlyLimits();
+  int? _limitUser;
+  MonthlyLimits get activeLimits => _limitUser == session.userId ? _limits : const MonthlyLimits();
+  List<BudgetCategory> get budgetCategories => activeLimits.project(_categories).categories;
+  int? limitOwner(int? id) => activeLimits.project(_categories).owners[id] ?? id;
+  Map<int?, int> get budgetSpentCents {
+    final owners = activeLimits.project(_categories).owners;
+    final totals = <int?, int>{};
+    for (final e in expenses) {
+      final id = owners[e.categoryId] ?? e.categoryId;
+      totals[id] = (totals[id] ?? 0) + e.cents;
+    }
+    return totals;
+  }
+
+  Future<void> confirmLimits({
+    required int user,
+    required DateTime target,
+    required List<MonthLimit> changes,
+    bool clear = false,
+  }) async {
+    if (session.userId != user || (changes.isEmpty && !clear)) throw StateError('Invalid plan');
+    final next = clear
+        ? const MonthlyLimits()
+        : MonthlyLimits.read(user, target).replace(changes, _categories);
+    await next.write(user, target);
+    if (session.userId != user) return;
+    session.syncBudget?.call();
+    if (ymd(target).substring(0, 7) == _period) {
+      _limits = next;
+      _limitUser = user;
+    }
+    notifyListeners();
+  }
+
   String get _period => ymd(_month).substring(0, 7);
   List<Expense> get expenses {
     final period = _period;
@@ -68,7 +110,7 @@ class BudgetRepository extends LocalFirstRepository {
   static bool isTravelCategory(BudgetCategory c) => isTravelBudgetCategory(c);
 
   /// План повседневных трат — всё, кроме путешествий.
-  int get regularPlan => regularPlanOf(_categories);
+  int get regularPlan => regularPlanOf(budgetCategories);
 
   /// План поездок этого месяца: поездка целиком относится к месяцу,
   /// в котором началась.
@@ -93,14 +135,15 @@ class BudgetRepository extends LocalFirstRepository {
 
   /// Сколько потрачено по каждой категории — для полосок выполнения плана.
   /// Траты поездок сюда не входят: у них свой блок и свой план.
-  Map<int?, int> get spentByCategory => spentByCategoryOf(expenses);
+  Map<int?, int> get spentByCategory =>
+      budgetSpentCents.map((id, cents) => MapEntry(id, (cents / 100).round()));
 
   /// Категории, которые есть смысл показывать: с планом или с тратами.
   /// Пустые строки с нулями только зашумляют экран. «Путешествия» видны,
   /// только если в них записали обычную трату, — и уже без плана.
   List<BudgetCategory> get visibleCategories {
     final spent = spentByCategory;
-    return _categories
+    return budgetCategories
         .where((c) => isTravelCategory(c)
             ? (spent[c.id] ?? 0) > 0
             : c.planMonthly > 0 || (spent[c.id] ?? 0) > 0)
@@ -175,6 +218,8 @@ class BudgetRepository extends LocalFirstRepository {
   String get _eventsKey => cacheKey('budget::events::${_month.year}-${_month.month}');
 
   Future<void> load({bool forceRefresh = false}) async {
+    _limitUser = session.userId;
+    _limits = MonthlyLimits.read(_limitUser, _month);
     _categories = readCache(_catKey).map(BudgetCategory.fromJson).toList();
     _expenses = readCache(_expKey).map(Expense.fromJson).toList();
     _merchants = readCache(_merchKey).map((m) => asString(m['name'])).toList();
