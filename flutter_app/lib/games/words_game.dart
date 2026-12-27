@@ -1,302 +1,363 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme.dart';
+import 'game_artwork.dart';
 import 'games_common.dart';
 import 'logic.dart';
 import 'words_ru.dart';
 
-enum _Stage { handOver, playing, review }
+enum _Stage { handOver, playing, paused, review }
 
-/// «Объясни слово» — как «Шляпа» или Alias: команды по очереди объясняют
-/// слова, не называя однокоренных. Телефон — у объясняющего.
 class WordsScreen extends StatefulWidget {
   final int teams;
-
   const WordsScreen({super.key, required this.teams});
 
   @override
   State<WordsScreen> createState() => _WordsScreenState();
 }
 
-class _WordsScreenState extends State<WordsScreen> {
-  static const _roundSeconds = 60;
-
-  late var _match = WordsMatch(words: wordsRu, teams: widget.teams);
+class _WordsScreenState extends State<WordsScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  int _seconds = 60, _turn = 0;
+  bool _penalty = true;
   var _stage = _Stage.handOver;
-  int _left = _roundSeconds;
-  Timer? _timer;
-
-  String _team(int i) => teamNames[i];
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  void _restart() {
-    _timer?.cancel();
-    setState(() {
-      _match = WordsMatch(words: wordsRu, teams: widget.teams);
-      _stage = _Stage.handOver;
-    });
-  }
-
-  void _startRound() {
-    setState(() {
-      _stage = _Stage.playing;
-      _left = _roundSeconds;
-    });
-    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) return;
-      setState(() => _left--);
-      if (_left <= 3 && _left > 0) HapticFeedback.selectionClick();
-      if (_left <= 0) {
-        t.cancel();
+  WordsMatch _newMatch() => WordsMatch(words: wordsRu, teams: widget.teams, skipPenalty: _penalty);
+  late WordsMatch _match = _newMatch();
+  late final _timer = AnimationController(vsync: this)
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed && _stage == _Stage.playing) {
         HapticFeedback.heavyImpact();
         setState(() => _stage = _Stage.review);
       }
     });
+  String get _team => teamNames[_match.team];
+  String get _points => '${_match.roundScore >= 0 ? '+' : ''}${_match.roundScore}';
+  Color get _color => playerColors[_match.team];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
   }
 
-  void _finishRound() {
-    final team = _match.team;
-    final got = _match.roundScore;
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _stage == _Stage.playing) _pause();
+  }
+
+  void _restart() {
+    _timer.reset();
     setState(() {
-      _match.finishRound();
+      _turn = 0;
+      _match = _newMatch();
       _stage = _Stage.handOver;
     });
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('${_team(team)}: ${got >= 0 ? '+' : ''}$got за раунд')));
+  }
+
+  void _play() {
+    final fresh = _stage == _Stage.handOver;
+    if (!fresh && _stage != _Stage.paused) return;
+    if (fresh) {
+      if (_turn == 0 && _match.skipPenalty != _penalty) _match = _newMatch();
+      _timer.duration = Duration(seconds: _seconds);
+      _timer.reset();
+    }
+    setState(() => _stage = _Stage.playing);
+    _timer.forward();
+  }
+
+  void _pause() {
+    _timer.stop();
+    setState(() => _stage = _Stage.paused);
+  }
+
+  void _answer(bool yes) {
+    if (_stage != _Stage.playing) return;
+    HapticFeedback.selectionClick();
+    setState(yes ? _match.guessed : _match.skipped);
+  }
+
+  void _finish() {
+    setState(() {
+      _match.finishRound();
+      _turn++;
+      _stage = _Stage.handOver;
+    });
     final w = _match.winner;
     if (w >= 0) {
       showResult(
         context,
-        title: 'Победили ${_team(w)}!',
+        title: 'Победили ${teamNames[w]}!',
         color: playerColors[w],
-        subtitle: 'Счёт: ${_match.scores.join(' : ')}',
+        subtitle: _match.scores.join('   ·   '),
         onAgain: _restart,
       );
     }
   }
 
+  KeyEventResult _key(FocusNode node, KeyEvent e) {
+    final k = e.logicalKey;
+    if (e is! KeyDownEvent) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.space && _stage != _Stage.review) {
+      if (_stage == _Stage.playing) {
+        _pause();
+      } else {
+        _play();
+      }
+    } else if (_stage == _Stage.playing &&
+        (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
+      _answer(k == LogicalKeyboardKey.arrowRight);
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
   @override
-  Widget build(BuildContext context) {
-    return GameScaffold(
+  Widget build(BuildContext context) => Focus(
+    autofocus: true,
+    onKeyEvent: _key,
+    child: GameScaffold(
       title: 'Объясни слово',
       onRestart: _stage == _Stage.playing ? null : _restart,
-      body: Column(
-        children: [
-          ScoreRow(
-            scores: _match.scores,
-            active: _match.team,
-            names: [for (var i = 0; i < widget.teams; i++) teamNames[i]],
-          ),
-          Expanded(
-            child: switch (_stage) {
-              _Stage.handOver => _handOver(),
-              _Stage.playing => _playing(),
-              _Stage.review => _review(),
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _handOver() {
-    final color = playerColors[_match.team];
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text('Объясняют', style: TextStyle(color: AppColors.textDim, fontSize: 16)),
-          const SizedBox(height: 6),
-          Text(_team(_match.team),
-              textAlign: TextAlign.center,
-              style: TextStyle(color: color, fontSize: 30, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 18),
-          Text(
-            'Один объясняет, остальные из команды угадывают. '
-            'Нельзя называть само слово и однокоренные. '
-            '$_roundSeconds секунд, до ${_match.target} очков.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.textDim, fontSize: 14.5, height: 1.45),
-          ),
-          const SizedBox(height: 28),
-          FilledButton(
-            onPressed: _startRound,
-            style: FilledButton.styleFrom(
-              backgroundColor: color,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 18),
-              shape: const StadiumBorder(),
-            ),
-            child: const Text('Поехали', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _playing() {
-    final urgent = _left <= 10;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 580),
+          child: Column(
             children: [
-              Text('⏱ $_left',
-                  style: TextStyle(
-                    color: urgent ? AppColors.red : AppColors.text,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                  )),
-              Text('за раунд: ${_match.roundScore}',
-                  style: TextStyle(color: AppColors.textDim, fontSize: 15)),
+              ScoreRow(scores: _match.scores, active: _match.team, names: teamNames),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: switch (_stage) {
+                    _Stage.handOver => _handover(),
+                    _Stage.playing => _playing(),
+                    _Stage.paused => Center(
+                      child: FilledButton.icon(
+                        onPressed: _play,
+                        icon: const Icon(Icons.play_arrow),
+                        label: const Text('Продолжить'),
+                      ),
+                    ),
+                    _Stage.review => _review(),
+                  },
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: _left / _roundSeconds,
-              minHeight: 6,
-              backgroundColor: AppColors.surfaceHigh,
-              valueColor: AlwaysStoppedAnimation(urgent ? AppColors.red : playerColors[_match.team]),
+        ),
+      ),
+    ),
+  );
+
+  Widget _handover() => LayoutBuilder(
+    builder: (ctx, box) => SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: box.maxHeight),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: (box.maxHeight * .26).clamp(75, 175),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: const GameArtwork(Cover.words),
+              ),
             ),
-          ),
-          Expanded(
-            child: Center(
+            const SizedBox(height: 14),
+            Text(
+              '$_team · раунд ${1 + _turn ~/ widget.teams}',
+              textAlign: TextAlign.center,
+              style: AppText.display(24, color: _color, height: 1.2),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              'Передайте экран ведущему. Объясняйте без однокоренных слов. Цель — ${_match.target} очков.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 15, height: 1.35, color: AppColors.textDim),
+            ),
+            const SizedBox(height: 16),
+            if (_turn == 0) ...[
+              SegmentedButton<int>(
+                segments: [
+                  for (final s in [30, 60, 90]) ButtonSegment(value: s, label: Text('$s с')),
+                ],
+                showSelectedIcon: false,
+                selected: {_seconds},
+                onSelectionChanged: (s) => setState(() => _seconds = s.first),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('−1 за пропуск'),
+                value: _penalty,
+                onChanged: (v) => setState(() => _penalty = v),
+              ),
+            ],
+            FilledButton.icon(
+              onPressed: _play,
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: Text('Начать · $_seconds с'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _playing() {
+    final prev = _match.roundLog.lastOrNull;
+    final disabled = MediaQuery.disableAnimationsOf(context);
+    Widget action(bool yes, String text) => Expanded(
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 52),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          backgroundColor: yes ? const Color(0xFF48E5B4) : AppColors.surfaceHigh,
+          foregroundColor: yes ? const Color(0xFF052B26) : AppColors.text,
+        ),
+        onPressed: () => _answer(yes),
+        child: FittedBox(
+          child: Text(text, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        ),
+      ),
+    );
+    double travel = 0;
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: AnimatedBuilder(
+                animation: _timer,
+                builder: (ctx, _) {
+                  final left = ((1 - _timer.value) * _seconds).ceil();
+                  final color = left <= 5 ? playerColors.first : AppColors.gold;
+                  return Row(
+                    children: [
+                      Text(formatSeconds(left), style: AppText.number(21, color: color)),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          value: 1 - _timer.value,
+                          borderRadius: BorderRadius.circular(5),
+                          color: color,
+                          minHeight: 7,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 14),
+            Text(_points, style: AppText.number(21)),
+            IconButton(onPressed: _pause, tooltip: 'Пауза', icon: const Icon(Icons.pause_rounded)),
+          ],
+        ),
+        Expanded(
+          child: GestureDetector(
+            onHorizontalDragStart: (_) => travel = 0,
+            onHorizontalDragUpdate: (d) => travel += d.delta.dx,
+            onHorizontalDragEnd: (d) {
+              final v = d.primaryVelocity ?? 0;
+              if (travel.abs() > 52 || v.abs() > 420) _answer(travel.abs() > 52 ? travel > 0 : v > 0);
+            },
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(25),
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                child: FittedBox(
-                  key: ValueKey(_match.current),
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    _match.current,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.text, fontSize: 44, fontWeight: FontWeight.w900),
+                duration: disabled ? Duration.zero : const Duration(milliseconds: 180),
+                layoutBuilder: (current, old) => Stack(fit: StackFit.expand, children: [...old, ?current]),
+                transitionBuilder: (child, a) => ScaleTransition(
+                  scale: Tween(begin: .94, end: 1.0).animate(a),
+                  child: FadeTransition(opacity: a, child: child),
+                ),
+                child: DecoratedBox(
+                  key: ValueKey(_match.roundLog.length),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color.lerp(_color, const Color(0xFF362269), .44)!, const Color(0xFF18183D)],
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _match.current,
+                        style: AppText.display(56, height: 1.2, color: Colors.white),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-          Row(
-            children: [
-              Expanded(
-                child: _BigButton(
-                  label: 'Пропустить',
-                  icon: Icons.skip_next,
-                  color: const Color(0xFF6B6B7A),
-                  onTap: () => setState(_match.skipped),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _BigButton(
-                  label: 'Угадали',
-                  icon: Icons.check,
-                  color: const Color(0xFF30A46C),
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    setState(_match.guessed);
-                  },
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _review() {
-    final log = _match.roundLog;
-    return Column(
-      children: [
+        ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+          padding: const EdgeInsets.symmetric(vertical: 11),
           child: Text(
-            'Время вышло! Проверьте отметки — нажмите на слово, чтобы исправить.',
-            textAlign: TextAlign.center,
+            prev == null
+                ? 'Смахни карточку или нажми стрелку'
+                : '${prev.$1}  ${prev.$2
+                      ? '+1'
+                      : _penalty
+                      ? '−1'
+                      : '0'}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(color: AppColors.textDim),
           ),
         ),
-        Expanded(
-          child: log.isEmpty
-              ? Center(child: Text('Ни одного слова за раунд', style: TextStyle(color: AppColors.textDim)))
-              : ListView.builder(
-                  itemCount: log.length,
-                  itemBuilder: (context, i) {
-                    final (word, ok) = log[i];
-                    return ListTile(
-                      onTap: () => setState(() => _match.toggle(i)),
-                      leading: Icon(
-                        ok ? Icons.check_circle : Icons.cancel,
-                        color: ok ? const Color(0xFF30A46C) : AppColors.textDim,
-                      ),
-                      title: Text(word, style: TextStyle(color: AppColors.text, fontSize: 16)),
-                    );
-                  },
-                ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: _finishRound,
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.gold,
-                foregroundColor: AppColors.bg,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-              ),
-              child: Text('Засчитать ${_match.roundScore >= 0 ? '+' : ''}${_match.roundScore}',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            ),
-          ),
-        ),
+        Row(children: [action(false, '← Пропуск'), const SizedBox(width: 10), action(true, 'Угадали →')]),
       ],
     );
   }
-}
 
-class _BigButton extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _BigButton({required this.label, required this.icon, required this.color, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: SizedBox(
-          height: 96,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: Colors.white, size: 30),
-              const SizedBox(height: 4),
-              Text(label, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
-            ],
-          ),
+  Widget _review() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text('$_team  $_points', style: AppText.display(24, color: _color, height: 1.2)),
+      const SizedBox(height: 6),
+      Text(
+        _match.roundLog.isEmpty ? 'Время вышло' : 'Нажми на слово, чтобы исправить результат.',
+        style: TextStyle(color: AppColors.textDim),
+      ),
+      Expanded(
+        child: ListView.builder(
+          itemCount: _match.roundLog.length,
+          itemBuilder: (_, i) {
+            final (word, ok) = _match.roundLog[i];
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(word),
+              leading: Icon(
+                ok ? Icons.check_circle_rounded : Icons.cancel_rounded,
+                color: ok ? playerColors[2] : playerColors.first,
+              ),
+              trailing: Text(
+                ok
+                    ? '+1'
+                    : _penalty
+                    ? '−1'
+                    : '0',
+              ),
+              onTap: () => setState(() => _match.toggle(i)),
+            );
+          },
         ),
       ),
-    );
-  }
+      FilledButton(onPressed: _finish, child: const Text('Завершить ход')),
+    ],
+  );
 }

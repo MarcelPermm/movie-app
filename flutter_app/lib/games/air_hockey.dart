@@ -1,112 +1,209 @@
 import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'action_widgets.dart';
 import 'games_common.dart';
 import 'logic_action.dart';
 
-/// Аэрохокей на одном телефоне: игроки сидят друг напротив друга,
-/// каждый водит свою биту пальцем по своей половине.
+part 'action_rink.dart';
+
 class AirHockeyScreen extends StatefulWidget {
-  const AirHockeyScreen({super.key});
+  final bool vsBot;
+  const AirHockeyScreen({super.key, this.vsBot = false});
 
   @override
   State<AirHockeyScreen> createState() => _AirHockeyScreenState();
 }
 
-class _AirHockeyScreenState extends State<AirHockeyScreen> with SingleTickerProviderStateMixin {
+class _AirHockeyScreenState extends State<AirHockeyScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final Ticker _ticker;
   var _game = AirHockey();
-  Duration _last = Duration.zero;
-
-  /// Палец → игрок. Палец «принадлежит» той половине, где коснулся.
-  final Map<int, int> _fingers = {};
-
-  /// Куда тянуть биту (в координатах стола) — применяется на тике физики,
-  /// чтобы скорость биты считалась по честному dt.
+  var _bot = HockeyBot();
+  final _repaint = ValueNotifier<int>(0);
+  final _keys = <PhysicalKeyboardKey>{};
+  final _fingers = <int, int>{};
   final List<Offset?> _targets = [null, null];
-
-  /// Пауза после гола, чтобы все увидели счёт.
-  double _pause = 0;
-  bool _over = false;
-
-  Rect _table = Rect.zero;
+  final _fx = _RinkEffects();
+  Duration? _last;
+  double _goalPause = 0;
+  bool _paused = false;
+  bool _started = false;
+  bool _fxEnabled = true;
+  double _width = 1;
 
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker(_tick)..start();
+    WidgetsBinding.instance.addObserver(this);
+    _ticker = createTicker(_tick);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _fxEnabled = !MediaQuery.disableAnimationsOf(context);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _started && !_paused && _game.winner < 0) _toggle();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker.dispose();
+    _repaint.dispose();
     super.dispose();
   }
 
+  void _release() {
+    _targets[0] = _targets[1] = null;
+    _keys.clear();
+    _fingers.clear();
+  }
+
+  void _begin() {
+    if (_ticker.isActive || _game.winner >= 0) return;
+    _last = null;
+    setState(() {
+      _paused = false;
+      _started = true;
+    });
+    _ticker.start();
+  }
+
+  void _toggle() {
+    if (_paused || !_started) {
+      _begin();
+      return;
+    }
+    if (_game.winner >= 0) return;
+    _release();
+    _ticker.stop();
+    setState(() => _paused = true);
+  }
+
   void _restart() {
+    _release();
+    _fx.reset();
     setState(() {
       _game = AirHockey();
-      _over = false;
-      _pause = 0;
+      _bot = HockeyBot();
+      _goalPause = 0;
+      _started = false;
+      _paused = false;
     });
   }
 
-  void _tick(Duration now) {
-    final dt = _last == Duration.zero ? 0.0 : (now - _last).inMicroseconds / 1e6;
-    _last = now;
-    if (dt <= 0 || dt > 0.1 || _over) return;
+  String _name(int p) => widget.vsBot ? (p == 0 ? 'Бот' : 'Вы') : playerNames[p];
 
-    for (var p = 0; p < 2; p++) {
-      final t = _targets[p];
-      if (t != null) _game.moveMallet(p, t, dt);
-    }
-    if (_pause > 0) {
-      _pause -= dt;
-      setState(() {});
-      return;
-    }
-    final goal = _game.step(dt);
-    if (goal >= 0) {
-      HapticFeedback.heavyImpact();
-      _pause = 1.0;
-      if (_game.winner >= 0) {
-        _over = true;
-        final w = _game.winner;
-        Future.delayed(const Duration(milliseconds: 600), () {
-          if (!mounted) return;
-          showResult(
-            context,
-            title: 'Победил ${playerNames[w]}!',
-            color: playerColors[w],
-            subtitle: 'Счёт ${_game.scores[0]} : ${_game.scores[1]}',
-            onAgain: _restart,
-          );
-        });
-      }
-    }
-    setState(() {});
+  void _finish() {
+    _ticker.stop();
+    final w = _game.winner;
+    showResult(
+      context,
+      title: widget.vsBot ? (w == 0 ? 'Бот победил' : 'Вы победили!') : 'Победил ${_name(w)}!',
+      color: arcadeColor(w),
+      subtitle: 'Счёт ${_game.scores[0]} : ${_game.scores[1]}',
+      onAgain: _restart,
+    );
   }
 
-  Offset _toTable(Offset local) => Offset(
-        (local.dx - _table.left) / _table.width,
-        (local.dy - _table.top) / _table.width,
-      );
+  static final _movement = [
+    [PhysicalKeyboardKey.keyW, PhysicalKeyboardKey.keyD, PhysicalKeyboardKey.keyS, PhysicalKeyboardKey.keyA],
+    [
+      PhysicalKeyboardKey.arrowUp,
+      PhysicalKeyboardKey.arrowRight,
+      PhysicalKeyboardKey.arrowDown,
+      PhysicalKeyboardKey.arrowLeft,
+    ],
+  ];
+  KeyEventResult _key(FocusNode node, KeyEvent e) {
+    if (e.physicalKey == PhysicalKeyboardKey.space) {
+      if (e is KeyDownEvent) _toggle();
+      return KeyEventResult.handled;
+    }
+    if (!_movement.any((keys) => keys.contains(e.physicalKey))) return KeyEventResult.ignored;
+    if (e is KeyUpEvent) {
+      _keys.remove(e.physicalKey);
+    } else if (!_paused && e is KeyDownEvent) {
+      _keys.add(e.physicalKey);
+      _begin();
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _steer(int p, double dt) {
+    final keys = _movement[p];
+    double active(int i) =>
+        _keys.contains(keys[i]) || (widget.vsBot && _keys.contains(_movement[0][i])) ? 1 : 0;
+    final delta = Offset(active(1) - active(3), active(2) - active(0));
+    if (delta.distanceSquared > 0) {
+      _game.moveMallet(p, _game.mallets[p] + delta * (1.43 * dt / delta.distance), dt);
+    } else if (_targets[p] != null) {
+      _game.moveMallet(p, _targets[p]!, dt);
+    }
+  }
+
+  void _tick(Duration now) {
+    final previous = _last;
+    _last = now;
+    if (previous == null || previous >= now) return;
+    final elapsed = math.min((now - previous).inMicroseconds / 1e6, .075);
+    if (_goalPause > 0) {
+      _goalPause -= elapsed;
+      if (_goalPause <= 0) {
+        setState(() => _goalPause = 0);
+        if (_game.winner >= 0) _finish();
+      }
+      return;
+    }
+    // Управление ботом и клавиатурой идёт с частотой не ниже 120 Гц
+    // даже при перерисовке окна в 30 FPS.
+    final samples = (elapsed * 120).ceil();
+    final dt = elapsed / samples;
+    final before = _game.impacts;
+    for (int i = 0; i < samples; i++) {
+      if (widget.vsBot) {
+        _bot.move(_game, dt);
+      } else {
+        _steer(0, dt);
+      }
+      _steer(1, dt);
+      final score = _game.step(dt);
+      if (score >= 0) {
+        HapticFeedback.heavyImpact();
+        _fx.reset();
+        _release();
+        setState(() => _goalPause = .92);
+        break;
+      }
+    }
+    if (_game.impacts != before && _goalPause <= 0) {
+      _fx.flash = 1;
+      HapticFeedback.selectionClick();
+    }
+    if (_fxEnabled && _goalPause <= 0) _fx.advance(_game, elapsed);
+    _repaint.value++;
+  }
 
   void _down(PointerDownEvent e) {
-    final pos = _toTable(e.localPosition);
-    final player = pos.dy < _game.length / 2 ? 0 : 1;
-    // Одна бита — один палец: второй палец того же игрока игнорируем.
-    if (_fingers.containsValue(player)) return;
-    _fingers[e.pointer] = player;
-    _targets[player] = pos;
+    if (_paused || _game.winner >= 0 || _goalPause > 0) return;
+    final pos = e.localPosition / _width;
+    final p = pos.dy < _game.length / 2 ? 0 : 1;
+    if ((p == 0 && widget.vsBot) || _fingers.containsValue(p)) return;
+    _fingers[e.pointer] = p;
+    _targets[p] = pos;
+    _begin();
   }
 
   void _move(PointerMoveEvent e) {
     final p = _fingers[e.pointer];
-    if (p != null) _targets[p] = _toTable(e.localPosition);
+    if (p != null) _targets[p] = e.localPosition / _width;
   }
 
   void _up(PointerEvent e) {
@@ -114,123 +211,130 @@ class _AirHockeyScreenState extends State<AirHockeyScreen> with SingleTickerProv
     if (p != null) _targets[p] = null;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0B1020),
-      body: SafeArea(
-        child: Stack(
-          children: [
-            LayoutBuilder(
-              builder: (context, box) {
-                // Стол вписываем в экран с сохранением пропорций.
-                final w = math.min(box.maxWidth, box.maxHeight / _game.length) - 16;
-                final h = w * _game.length;
-                _table = Rect.fromLTWH((box.maxWidth - w) / 2, (box.maxHeight - h) / 2, w, h);
-                return Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: _down,
-                  onPointerMove: _move,
-                  onPointerUp: _up,
-                  onPointerCancel: _up,
-                  child: CustomPaint(
-                    size: Size(box.maxWidth, box.maxHeight),
-                    painter: _TablePainter(_game, _table, _pause > 0),
-                  ),
-                );
-              },
-            ),
-            Positioned(
-              left: 4,
-              top: 4,
-              child: IconButton(
-                tooltip: 'Выйти',
-                icon: const Icon(Icons.close, color: Colors.white54),
-                onPressed: () => Navigator.pop(context),
+  Widget _score() => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (final p in [0, 1]) ...[
+        if (p == 1)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'ДО 7',
+              style: TextStyle(
+                color: arcadeDim,
+                fontSize: 11,
+                letterSpacing: 1.2,
+                fontWeight: FontWeight.w800,
               ),
+            ),
+          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          textDirection: p == 0 ? TextDirection.ltr : TextDirection.rtl,
+          children: [
+            Text(
+              _name(p),
+              style: TextStyle(color: arcadeColor(p), fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '${_game.scores[p]}',
+              style: const TextStyle(color: arcadeText, fontSize: 23, fontWeight: FontWeight.w900),
             ),
           ],
         ),
-      ),
-    );
+      ],
+    ],
+  );
+
+  String get _help {
+    if (arcadeDesktop) {
+      return widget.vsBot
+          ? 'Синяя бита · ведите мышью с зажатой кнопкой или двигайтесь стрелками'
+          : 'Красный · W A S D     /     Синий · стрелки     /     Пауза · пробел';
+    }
+    return widget.vsBot
+        ? 'Двигайте синюю биту по своей половине'
+        : 'Каждый ведёт биту по своей половине поля';
   }
-}
-
-class _TablePainter extends CustomPainter {
-  final AirHockey g;
-  final Rect t;
-  final bool paused;
-
-  _TablePainter(this.g, this.t, this.paused);
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final s = t.width;
-    Offset at(Offset p) => Offset(t.left + p.dx * s, t.top + p.dy * s);
-
-    final table = RRect.fromRectAndRadius(t, const Radius.circular(24));
-    canvas.drawRRect(table, Paint()..color = const Color(0xFF13203F));
-    canvas.drawRRect(
-      table,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4
-        ..color = Colors.white24,
-    );
-
-    final line = Paint()
-      ..color = Colors.white24
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(Offset(t.left, t.center.dy), Offset(t.right, t.center.dy), line);
-    canvas.drawCircle(t.center, s * 0.14, line);
-
-    // Ворота — цветом игрока, которому они принадлежат.
-    final gw = AirHockey.goalWidth * s;
-    for (final (p, y) in [(0, t.top), (1, t.bottom)]) {
-      canvas.drawLine(
-        Offset(t.center.dx - gw / 2, y),
-        Offset(t.center.dx + gw / 2, y),
-        Paint()
-          ..color = playerColors[p]
-          ..strokeWidth = 8
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-
-    // Счёт: у каждого — на его половине, повёрнут к нему.
-    for (final p in [0, 1]) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${g.scores[p]}',
-          style: TextStyle(
-            color: playerColors[p].withValues(alpha: paused ? 0.95 : 0.35),
-            fontSize: s * 0.18,
-            fontWeight: FontWeight.w900,
+  Widget build(BuildContext context) => Focus(
+    autofocus: true,
+    onKeyEvent: _key,
+    onFocusChange: (hasFocus) {
+      if (!hasFocus) _release();
+    },
+    child: ActionFrame(
+      center: _score(),
+      instruction: _help,
+      paused: _paused,
+      onPause: _game.winner < 0 && _started ? _toggle : null,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: AspectRatio(
+            aspectRatio: 1 / _game.length,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                _width = math.max(1, box.maxWidth);
+                return Stack(
+                  fit: StackFit.expand,
+                  clipBehavior: Clip.none,
+                  children: [
+                    RepaintBoundary(child: CustomPaint(painter: _SurfacePainter())),
+                    Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: _down,
+                      onPointerMove: _move,
+                      onPointerUp: _up,
+                      onPointerCancel: _up,
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _PlayPainter(
+                            _game,
+                            _fx,
+                            _repaint,
+                            reverseTop: !widget.vsBot && !arcadeDesktop,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_goalPause > 0 && !_paused)
+                      IgnorePointer(
+                        child: Center(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: arcadeInk,
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(color: arcadeColor(_game.lastGoal)),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+                            child: Text(
+                              'Гол · ${_name(_game.lastGoal)}',
+                              style: TextStyle(
+                                color: arcadeColor(_game.lastGoal),
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_paused)
+                      ColoredBox(
+                        color: Colors.black54,
+                        child: Center(
+                          child: ArcadeButton(title: 'Продолжить', onTap: _toggle),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      canvas.save();
-      final cy = p == 0 ? t.top + t.height * 0.25 : t.top + t.height * 0.75;
-      canvas.translate(t.center.dx, cy);
-      if (p == 0) canvas.rotate(math.pi);
-      tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
-      canvas.restore();
-    }
-
-    // Биты.
-    for (final p in [0, 1]) {
-      final c = at(g.mallets[p]);
-      final r = AirHockey.malletR * s;
-      canvas.drawCircle(c, r, Paint()..color = playerColors[p]);
-      canvas.drawCircle(c, r * 0.45, Paint()..color = Colors.white.withValues(alpha: 0.35));
-    }
-
-    // Шайба.
-    canvas.drawCircle(at(g.puck), AirHockey.puckR * s, Paint()..color = Colors.white);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+      ),
+    ),
+  );
 }

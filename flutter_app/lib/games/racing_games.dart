@@ -1,184 +1,375 @@
 import 'dart:async';
-
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/scheduler.dart';
 
-import '../theme.dart';
+import 'action_widgets.dart';
 import 'games_common.dart';
 import 'logic_action.dart';
 
-/// Обратный отсчёт «3, 2, 1, Старт!» перед заездом.
-mixin _Countdown<T extends StatefulWidget> on State<T> {
+part 'action_tracks.dart';
+
+/// Игровое время обоих заездов останавливается на паузе и в фоне.
+abstract class _RaceState<T extends StatefulWidget> extends State<T>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final Ticker _ticker;
+  Duration? _last;
+  Timer? _finishTimer;
   int countdown = 0;
-  Timer? _countdownTimer;
-
-  void startCountdown(VoidCallback onGo) {
-    _countdownTimer?.cancel();
-    setState(() => countdown = 3);
-    _countdownTimer = Timer.periodic(const Duration(milliseconds: 700), (t) {
-      if (!mounted) return;
-      setState(() => countdown--);
-      HapticFeedback.selectionClick();
-      if (countdown <= 0) {
-        t.cancel();
-        onGo();
-      }
-    });
-  }
-
-  void stopCountdown() => _countdownTimer?.cancel();
-}
-
-/// Раскладка зон игроков: верхние повёрнуты к сидящим напротив.
-Widget playerZones(int n, Widget Function(int player) zone) {
-  Widget z(int p, {bool flipped = false}) => Expanded(
-        child: RotatedBox(quarterTurns: flipped ? 2 : 0, child: zone(p)),
-      );
-  return switch (n) {
-    2 => Column(children: [z(0, flipped: true), z(1)]),
-    3 => Column(children: [z(0, flipped: true), Expanded(child: Row(children: [z(1), z(2)]))]),
-    _ => Column(children: [
-        Expanded(child: Row(children: [z(0, flipped: true), z(1, flipped: true)])),
-        Expanded(child: Row(children: [z(2), z(3)])),
-      ]),
-  };
-}
-
-// ─── Тап-гонка ───────────────────────────────────────────────────────────
-
-class TapRaceScreen extends StatefulWidget {
-  final int players;
-
-  const TapRaceScreen({super.key, required this.players});
+  double _countdownLeft = 0;
+  double elapsed = 0;
+  bool running = false;
+  bool paused = false;
 
   @override
-  State<TapRaceScreen> createState() => _TapRaceScreenState();
-}
-
-class _TapRaceScreenState extends State<TapRaceScreen> with _Countdown {
-  late var _race = TapRace(players: widget.players);
-  bool _running = false;
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_tick);
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void dispose() {
-    stopCountdown();
+    _finishTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _ticker.dispose();
     super.dispose();
   }
 
-  void _start() {
-    setState(() {
-      _race = TapRace(players: widget.players);
-      _running = false;
-    });
-    startCountdown(() => setState(() => _running = true));
-  }
-
-  void _tap(int p) {
-    if (!_running || !_race.tap(p)) return;
-    setState(() {});
-    if (_race.winner < 0) return;
-    _running = false;
-    HapticFeedback.heavyImpact();
-    final w = _race.winner;
-    Future.delayed(const Duration(milliseconds: 500), () {
-      if (!mounted) return;
-      showResult(context, title: 'Первым финишировал ${playerNames[w]}!', color: playerColors[w], onAgain: _start);
-    });
-  }
-
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.bg,
-      body: SafeArea(
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && (running || countdown > 0) && !paused) _toggle();
+  }
+
+  void begin() {
+    if (running || countdown > 0) return;
+    _finishTimer?.cancel();
+    _last = null;
+    elapsed = 0;
+    setState(() {
+      countdown = 3;
+      _countdownLeft = 2.1;
+      paused = false;
+    });
+    _ticker.start();
+  }
+
+  void _toggle() {
+    if (!running && countdown == 0) return;
+    setState(() => paused = !paused);
+    if (paused) {
+      _ticker.stop();
+    } else {
+      _last = null;
+      _ticker.start();
+    }
+  }
+
+  void _tick(Duration now) {
+    final last = _last ?? Duration.zero;
+    _last = now;
+    final dt = (now - last).inMicroseconds / 1e6;
+    if (dt <= 0) return;
+    if (countdown > 0) {
+      _countdownLeft -= dt;
+      final n = math.max(0, (_countdownLeft / .7).ceil());
+      if (n == countdown) return;
+      HapticFeedback.selectionClick();
+      setState(() {
+        countdown = n;
+        if (countdown == 0) running = true;
+      });
+    } else if (running) {
+      elapsed += dt;
+      advance(math.min(dt, .15));
+    }
+  }
+
+  void advance(double dt) {}
+  void finish({VoidCallback? onResult}) {
+    _ticker.stop();
+    running = false;
+    HapticFeedback.heavyImpact();
+    if (onResult != null) {
+      _finishTimer = Timer(const Duration(milliseconds: 440), () {
+        if (mounted) onResult();
+      });
+    }
+  }
+
+  void startRace();
+  bool input(PhysicalKeyboardKey key);
+  Widget layout({required Widget score, required String help, required Widget race, required Widget? start}) {
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        final k = event.physicalKey;
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (k == PhysicalKeyboardKey.space) {
+          if (running || countdown > 0) {
+            _toggle();
+          } else if (start != null) {
+            startRace();
+          }
+          return KeyEventResult.handled;
+        }
+        if (running && !paused && input(k)) return KeyEventResult.handled;
+        return KeyEventResult.ignored;
+      },
+      child: ActionFrame(
+        center: score,
+        instruction: help,
+        paused: paused,
+        onPause: running || countdown > 0 ? _toggle : null,
         child: Stack(
+          fit: StackFit.expand,
           children: [
-            playerZones(widget.players, (p) => _Lane(
-                  player: p,
-                  share: _race.share(p),
-                  running: _running,
-                  onTap: () => _tap(p),
-                )),
-            Center(child: _overlay()),
-            _ExitButton(),
+            race,
+            if (paused)
+              ColoredBox(
+                color: Colors.black54,
+                child: Center(
+                  child: ArcadeButton(title: 'Продолжить', onTap: _toggle),
+                ),
+              )
+            else if (countdown > 0)
+              Center(
+                child: IgnorePointer(
+                  child: Container(
+                    width: 82,
+                    height: 82,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: arcadeInk,
+                      border: Border.all(color: arcadeText, width: 2),
+                    ),
+                    child: Text(
+                      '$countdown',
+                      style: const TextStyle(color: arcadeText, fontSize: 50, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                ),
+              )
+            else if (!running && start != null)
+              Center(
+                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: start),
+              ),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _overlay() {
-    if (countdown > 0) return _Big('$countdown');
-    if (!_running && _race.winner < 0) {
-      return FilledButton(
-        onPressed: _start,
-        style: FilledButton.styleFrom(
-          backgroundColor: AppColors.gold,
-          foregroundColor: AppColors.bg,
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 18),
-          shape: const StadiumBorder(),
+/// Верхние зоны на общем сенсорном экране повёрнуты к соперникам.
+Widget playerZones(int n, Widget Function(int player) zone) {
+  Widget z(int p, {bool flipped = false}) => Expanded(
+    child: RotatedBox(quarterTurns: flipped ? 2 : 0, child: zone(p)),
+  );
+  return switch (n) {
+    2 => Column(children: [z(0, flipped: true), z(1)]),
+    3 => Column(
+      children: [
+        z(0, flipped: true),
+        Expanded(child: Row(children: [z(1), z(2)])),
+      ],
+    ),
+    _ => Column(
+      children: [
+        Expanded(child: Row(children: [z(0, flipped: true), z(1, flipped: true)])),
+        Expanded(child: Row(children: [z(2), z(3)])),
+      ],
+    ),
+  };
+}
+
+class TapRaceScreen extends StatefulWidget {
+  final int players;
+  const TapRaceScreen({super.key, required this.players});
+  @override
+  State<TapRaceScreen> createState() => _TapRaceScreenState();
+}
+
+class _TapRaceScreenState extends _RaceState<TapRaceScreen> {
+  late var _race = TapRace(players: widget.players);
+  static const _keyLabels = ['A', 'L', 'V', 'N'];
+  static const _bindings = [
+    PhysicalKeyboardKey.keyA,
+    PhysicalKeyboardKey.keyL,
+    PhysicalKeyboardKey.keyV,
+    PhysicalKeyboardKey.keyN,
+  ];
+
+  @override
+  void startRace() {
+    if (running || countdown > 0) return;
+    _race = TapRace(players: widget.players, taps: _race.taps);
+    begin();
+  }
+
+  @override
+  bool input(PhysicalKeyboardKey key) {
+    final p = _bindings.indexOf(key);
+    if (p < 0 || p >= widget.players) return false;
+    _tap(p);
+    return true;
+  }
+
+  void _tap(int p) {
+    if (!running || paused || !_race.tap(p)) return;
+    setState(() {});
+    if (_race.winner < 0) return;
+    final w = _race.winner;
+    final seconds = elapsed.toStringAsFixed(2).replaceFirst('.', ',');
+    finish(
+      onResult: () => showResult(
+        context,
+        title: 'Первым финишировал ${playerNames[w]}!',
+        subtitle: '${_race.taps} нажатий за $seconds с',
+        color: arcadeColor(w),
+        onAgain: startRace,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final waiting = !running && countdown == 0 && _race.winner < 0;
+    Widget lane(int p) => _Lane(
+      player: p,
+      running: running,
+      count: _race.progress[p],
+      share: _race.share(p),
+      keyLabel: _keyLabels[p],
+      onTap: () => _tap(p),
+    );
+    return layout(
+      score: Text(
+        'Тап-гонка   ·   ${_race.taps} нажатий',
+        style: const TextStyle(color: arcadeText, fontSize: 17, fontWeight: FontWeight.w800),
+      ),
+      help: arcadeDesktop
+          ? 'Жмите клавишу своей дорожки или нажимайте на неё мышью. Пробел — старт и пауза.'
+          : 'Жмите на свою дорожку быстрее соперников',
+      race: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1240),
+          child: Padding(
+            padding: const EdgeInsets.all(7),
+            child: arcadeDesktop
+                ? Column(children: [for (int i = 0; i < widget.players; i++) Expanded(child: lane(i))])
+                : playerZones(widget.players, lane),
+          ),
         ),
-        child: Text('Старт · ${_race.taps} нажатий до финиша',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-      );
-    }
-    return const SizedBox.shrink();
+      ),
+      start: waiting
+          ? Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: arcadeInk,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: Colors.white24),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final n in [30, 50, 80])
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            backgroundColor: _race.taps == n ? const Color(0xff283c56) : Colors.transparent,
+                            foregroundColor: _race.taps == n ? arcadeText : arcadeDim,
+                            minimumSize: const Size(54, 40),
+                          ),
+                          onPressed: () => setState(() => _race = TapRace(players: widget.players, taps: n)),
+                          child: Text('$n'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ArcadeButton(title: 'Старт', onTap: startRace),
+                ],
+              ),
+            )
+          : null,
+    );
   }
 }
 
 class _Lane extends StatelessWidget {
-  final int player;
+  final int player, count;
   final double share;
   final bool running;
+  final String keyLabel;
   final VoidCallback onTap;
-
-  const _Lane({required this.player, required this.share, required this.running, required this.onTap});
+  const _Lane({
+    required this.player,
+    required this.count,
+    required this.share,
+    required this.running,
+    required this.keyLabel,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final color = playerColors[player];
-    return Listener(
-      onPointerDown: (_) => onTap(),
-      child: Container(
-        margin: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: running ? 0.22 : 0.12),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: color, width: 2),
-        ),
+    final color = arcadeColor(player);
+    return Padding(
+      padding: const EdgeInsets.all(4),
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => onTap(),
         child: LayoutBuilder(
           builder: (context, box) {
-            const car = 44.0;
-            final track = box.maxWidth - car - 32;
+            final compact = box.maxHeight < 112;
+            final label = arcadeDesktop ? '${playerNames[player]}  ·  $keyLabel' : playerNames[player];
             return Stack(
+              fit: StackFit.expand,
               children: [
-                // Дорога с финишной клеткой.
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  top: box.maxHeight / 2 - 2,
-                  height: 4,
-                  child: Container(color: Colors.white24),
+                TweenAnimationBuilder<double>(
+                  duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 110),
+                  tween: Tween<double>(begin: 0, end: share),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, v, child) =>
+                      CustomPaint(painter: _TrackPainter(player, v, running && v < share - .0001)),
                 ),
                 Positioned(
-                  right: 12,
-                  top: box.maxHeight / 2 - 22,
-                  child: const Text('🏁', style: TextStyle(fontSize: 30)),
-                ),
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 90),
-                  left: 16 + track * share.clamp(0.0, 1.0),
-                  top: box.maxHeight / 2 - car / 2 - 6,
-                  child: const Text('🏎️', style: TextStyle(fontSize: car)),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 12,
-                  child: Text(
-                    running ? 'ТАПАЙ!' : playerNames[player],
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w900),
+                  left: 10,
+                  right: 10,
+                  top: arcadeDesktop ? (compact ? 2 : 9) : null,
+                  bottom: arcadeDesktop ? null : (compact ? 2 : 9),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                color: color,
+                                fontSize: compact ? 12 : 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '$count',
+                        style: TextStyle(
+                          color: arcadeText,
+                          fontSize: compact ? 13 : 18,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -190,85 +381,101 @@ class _Lane extends StatelessWidget {
   }
 }
 
-// ─── Световые мотоциклы ──────────────────────────────────────────────────
-
 class LightCyclesScreen extends StatefulWidget {
   final int players;
-
   const LightCyclesScreen({super.key, required this.players});
-
   @override
   State<LightCyclesScreen> createState() => _LightCyclesScreenState();
 }
 
-class _LightCyclesScreenState extends State<LightCyclesScreen> with _Countdown {
-  /// Для двоих поле вытянуто по экрану; для компании — квадратное, чтобы
-  /// старты со всех четырёх сторон были честными.
+class _LightCyclesScreenState extends _RaceState<LightCyclesScreen> {
   late var _game = _newGame();
-  Timer? _loop;
-  bool _running = false;
+  final _interpolation = ValueNotifier<double>(1);
+  double _timer = 0;
+  late List<List<Offset>> _paths = _startPaths();
+  static const _keys = [
+    [PhysicalKeyboardKey.keyA, PhysicalKeyboardKey.keyD],
+    [PhysicalKeyboardKey.arrowLeft, PhysicalKeyboardKey.arrowRight],
+    [PhysicalKeyboardKey.keyJ, PhysicalKeyboardKey.keyL],
+    [PhysicalKeyboardKey.keyV, PhysicalKeyboardKey.keyN],
+  ];
 
-  LightCycles _newGame() => widget.players <= 2
+  LightCycles _newGame() => widget.players == 2
       ? LightCycles(players: widget.players, width: 36, height: 56)
       : LightCycles(players: widget.players, width: 44, height: 44);
 
+  List<List<Offset>> _startPaths() => [
+    for (final c in _game.cycles) [Offset(c.x + .5, c.y + .5)],
+  ];
+
   @override
   void dispose() {
-    _loop?.cancel();
-    stopCountdown();
+    _interpolation.dispose();
     super.dispose();
   }
 
-  void _restart() {
-    _loop?.cancel();
-    setState(() {
+  @override
+  void startRace() {
+    if (running || countdown > 0) return;
+    if (_game.champion >= 0) {
       _game = _newGame();
-      _running = false;
-    });
-  }
-
-  void _startRound() {
-    _loop?.cancel();
-    setState(() {
-      if (_game.roundOver) _game.newRound();
-      _running = false;
-    });
-    startCountdown(() {
-      setState(() => _running = true);
-      _loop = Timer.periodic(const Duration(milliseconds: 85), (_) => _step());
-    });
-  }
-
-  void _step() {
-    if (!mounted) return;
-    final over = _game.step();
-    setState(() {});
-    if (!over) return;
-    _loop?.cancel();
-    _running = false;
-    HapticFeedback.heavyImpact();
-    final champ = _game.champion;
-    if (champ >= 0) {
-      Future.delayed(const Duration(milliseconds: 500), () {
-        if (!mounted) return;
-        showResult(
-          context,
-          title: 'Победил ${playerNames[champ]}!',
-          color: playerColors[champ],
-          subtitle: 'Раунды: ${_game.scores.join(' : ')}',
-          onAgain: () {
-            _restart();
-            _startRound();
-          },
-        );
-      });
+    } else if (_game.roundOver) {
+      _game.newRound();
     }
+    _paths = _startPaths();
+    _timer = 0;
+    _interpolation.value = 1;
+    begin();
+  }
+
+  @override
+  bool input(PhysicalKeyboardKey key) {
+    for (int i = 0; i < widget.players; i++) {
+      final which = _keys[i].indexOf(key);
+      if (which < 0) continue;
+      _turn(i, which == 1);
+      return true;
+    }
+    return false;
   }
 
   void _turn(int p, bool clockwise) {
-    if (!_running) return;
-    HapticFeedback.selectionClick();
+    if (!running || paused || !_game.cycles[p].alive) return;
     _game.turn(p, clockwise: clockwise);
+    HapticFeedback.selectionClick();
+  }
+
+  @override
+  void advance(double dt) {
+    final interval = .098 - math.min(.037, elapsed * .0015);
+    _timer += dt;
+    while (_timer >= interval) {
+      _timer -= interval;
+      final alive = _game.cycles.where((c) => c.alive).length;
+      final over = _game.step();
+      for (int i = 0; i < _game.players; i++) {
+        final c = _game.cycles[i];
+        if (c.alive) _paths[i].add(Offset(c.x + .5, c.y + .5));
+      }
+      if (_game.cycles.where((c) => c.alive).length != alive) setState(() {});
+      if (!over) continue;
+      final champion = _game.champion;
+      _interpolation.value = 1;
+      finish(
+        onResult: champion < 0
+            ? null
+            : () => showResult(
+                context,
+                title: 'Победил ${playerNames[champion]}!',
+                color: arcadeColor(champion),
+                subtitle: 'Раунды  ${_game.scores.join(' · ')}',
+                onAgain: startRace,
+              ),
+      );
+      setState(() {});
+      return;
+    }
+    _interpolation.value = _timer / interval;
   }
 
   @override
@@ -276,157 +483,136 @@ class _LightCyclesScreenState extends State<LightCyclesScreen> with _Countdown {
     final n = widget.players;
     final board = AspectRatio(
       aspectRatio: _game.width / _game.height,
-      child: CustomPaint(painter: _TrailPainter(_game)),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(child: CustomPaint(painter: _GridPainter(_game.width, _game.height))),
+          RepaintBoundary(child: CustomPaint(painter: _TrailsPainter(_game, _paths, _interpolation))),
+        ],
+      ),
     );
-
-    // Кнопки по сторонам экрана: 0 — сверху, 1 — снизу, 2 — слева, 3 — справа.
     Widget pad(int p) => _TurnPad(player: p, alive: _game.cycles[p].alive, onTurn: (cw) => _turn(p, cw));
-
     Widget middle = Center(child: board);
     if (n >= 3) {
       middle = Row(
         children: [
           RotatedBox(quarterTurns: 1, child: pad(2)),
           Expanded(child: middle),
-          if (n >= 4) RotatedBox(quarterTurns: 3, child: pad(3)),
+          if (n >= 4) RotatedBox(quarterTurns: 3, child: pad(3)) else const SizedBox(width: 56),
         ],
       );
     }
-
-    return Scaffold(
-      backgroundColor: const Color(0xFF05070D),
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Column(
-              children: [
-                RotatedBox(quarterTurns: 2, child: pad(0)),
-                Expanded(child: Padding(padding: const EdgeInsets.all(6), child: middle)),
-                pad(1),
-              ],
+    final label = _game.roundOver
+        ? (_game.roundWinner >= 0
+              ? 'Раунд выиграл ${playerNames[_game.roundWinner]} · дальше'
+              : 'Ничья · ещё раунд')
+        : 'Старт · до ${_game.target} побед';
+    return layout(
+      score: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (int i = 0; i < n; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.two_wheeler_rounded, color: arcadeColor(i), size: 22),
+                  const SizedBox(width: 7),
+                  Text(
+                    '${_game.scores[i]}',
+                    style: const TextStyle(color: arcadeText, fontWeight: FontWeight.w900, fontSize: 20),
+                  ),
+                ],
+              ),
             ),
-            Center(child: _overlay()),
-            _ExitButton(),
+        ],
+      ),
+      help: 'Поворачивайте влево или вправо по ходу движения. Со временем скорость растёт.',
+      race: Column(
+        children: [
+          RotatedBox(quarterTurns: arcadeDesktop ? 0 : 2, child: pad(0)),
+          Expanded(
+            child: Padding(padding: const EdgeInsets.all(6), child: middle),
+          ),
+          pad(1),
+        ],
+      ),
+      start: !running && countdown == 0 && _game.champion < 0
+          ? ArcadeButton(title: label, onTap: startRace)
+          : null,
+    );
+  }
+}
+
+class _TurnPad extends StatelessWidget {
+  final int player;
+  final bool alive;
+  final ValueChanged<bool> onTurn;
+  const _TurnPad({required this.player, required this.alive, required this.onTurn});
+  static const _labels = [
+    ['A', 'D'],
+    ['←', '→'],
+    ['J', 'L'],
+    ['V', 'N'],
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final color = arcadeColor(player);
+    return SizedBox(
+      width: 300,
+      height: 56,
+      child: Opacity(
+        opacity: alive ? 1 : .25,
+        child: Row(
+          children: [
+            for (final cw in [false, true])
+              Expanded(
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (_) => onTurn(cw),
+                  child: Container(
+                    margin: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: .12),
+                      border: Border.all(color: color.withValues(alpha: .6)),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              cw ? Icons.rotate_right_rounded : Icons.rotate_left_rounded,
+                              color: color,
+                              size: 29,
+                            ),
+                            if (arcadeDesktop) ...[
+                              const SizedBox(width: 9),
+                              if (player == 1)
+                                Icon(
+                                  cw ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded,
+                                  color: color,
+                                  size: 17,
+                                )
+                              else
+                                Text(
+                                  _labels[player][cw ? 1 : 0],
+                                  style: TextStyle(color: color, fontSize: 15, fontWeight: FontWeight.w800),
+                                ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
-
-  Widget _overlay() {
-    if (countdown > 0) return _Big('$countdown');
-    if (_running) return const SizedBox.shrink();
-    if (_game.champion >= 0) return const SizedBox.shrink();
-    final label = _game.roundOver
-        ? (_game.roundWinner >= 0 ? 'Раунд — ${playerNames[_game.roundWinner]}. Дальше' : 'Все разбились. Ещё раунд')
-        : 'Старт · до ${_game.target} побед';
-    return FilledButton(
-      onPressed: _startRound,
-      style: FilledButton.styleFrom(
-        backgroundColor: AppColors.gold,
-        foregroundColor: AppColors.bg,
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-        shape: const StadiumBorder(),
-      ),
-      child: Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-    );
-  }
-}
-
-/// Две кнопки поворота: ↺ налево, ↻ направо — относительно мотоцикла.
-class _TurnPad extends StatelessWidget {
-  final int player;
-  final bool alive;
-  final ValueChanged<bool> onTurn;
-
-  const _TurnPad({required this.player, required this.alive, required this.onTurn});
-
-  @override
-  Widget build(BuildContext context) {
-    final color = playerColors[player].withValues(alpha: alive ? 1 : 0.3);
-    Widget button(bool clockwise) => Expanded(
-          child: Listener(
-            onPointerDown: (_) => onTurn(clockwise),
-            child: Container(
-              height: 64,
-              margin: const EdgeInsets.all(5),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: color, width: 2),
-              ),
-              child: Icon(clockwise ? Icons.rotate_right : Icons.rotate_left, color: color, size: 34),
-            ),
-          ),
-        );
-    return SizedBox(
-      width: 300,
-      child: Row(children: [button(false), button(true)]),
-    );
-  }
-}
-
-class _TrailPainter extends CustomPainter {
-  final LightCycles g;
-
-  _TrailPainter(this.g);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cw = size.width / g.width;
-    final ch = size.height / g.height;
-    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF0C1222));
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..color = Colors.white24,
-    );
-    final paints = [for (final c in playerColors) Paint()..color = c.withValues(alpha: 0.75)];
-    for (var y = 0; y < g.height; y++) {
-      for (var x = 0; x < g.width; x++) {
-        final o = g.trail[y][x];
-        if (o >= 0) canvas.drawRect(Rect.fromLTWH(x * cw, y * ch, cw + 0.5, ch + 0.5), paints[o]);
-      }
-    }
-    for (var i = 0; i < g.players; i++) {
-      final c = g.cycles[i];
-      final rect = Rect.fromLTWH(c.x * cw - cw * 0.4, c.y * ch - ch * 0.4, cw * 1.8, ch * 1.8);
-      canvas.drawOval(rect, Paint()..color = c.alive ? Colors.white : Colors.white24);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
-}
-
-class _Big extends StatelessWidget {
-  final String text;
-
-  const _Big(this.text);
-
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-        child: Text(text,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 96,
-              fontWeight: FontWeight.w900,
-              shadows: [Shadow(blurRadius: 18, color: Colors.black)],
-            )),
-      );
-}
-
-class _ExitButton extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Positioned(
-        left: 4,
-        top: 4,
-        child: IconButton(
-          tooltip: 'Выйти',
-          icon: Icon(Icons.close, color: AppColors.textDim),
-          onPressed: () => Navigator.pop(context),
-        ),
-      );
 }

@@ -17,6 +17,8 @@ class Game2048 {
 
   /// Где появилась новая плитка — для анимации.
   (int, int)? spawned;
+  final trails = <({int from, int to, int value, bool merges})>[];
+  int moves = 0;
 
   Game2048([math.Random? rng]) : _rng = rng ?? math.Random() {
     _spawn();
@@ -60,6 +62,7 @@ class Game2048 {
   /// появляется — как в оригинале).
   bool move(Dir d) {
     var moved = false;
+    final paths = <({int from, int to, int value, bool merges})>[];
     for (var i = 0; i < n; i++) {
       // Линию читаем в сторону сдвига, сдвигаем «влево», кладём обратно.
       final cells = [
@@ -73,6 +76,22 @@ class Game2048 {
       ];
       final line = [for (final (r, c) in cells) grid[r][c]];
       final (slid, gained) = slideRow(line);
+      // Save tile identities while we still have both sides of the move.
+      // Each output is either one source tile or exactly two matching ones.
+      var source = 0;
+      for (var j = 0; j < n && slid[j] > 0; j++) {
+        final (row, col) = cells[j];
+        var remaining = slid[j];
+        while (remaining > 0) {
+          while (line[source] == 0) {
+            source++;
+          }
+          final (r, c) = cells[source];
+          final value = line[source++];
+          paths.add((from: r * n + c, to: row * n + col, value: value, merges: value != slid[j]));
+          remaining -= value;
+        }
+      }
       score += gained;
       for (var j = 0; j < n; j++) {
         final (r, c) = cells[j];
@@ -81,7 +100,13 @@ class Game2048 {
         if (slid[j] == 2048) won = true;
       }
     }
-    if (moved) _spawn();
+    if (moved) {
+      moves++;
+      trails
+        ..clear()
+        ..addAll(paths);
+      _spawn();
+    }
     return moved;
   }
 
@@ -108,7 +133,7 @@ class Snake {
   /// Голова — первый элемент.
   late List<(int, int)> body;
   Dir dir = Dir.right;
-  Dir? _queued;
+  final _queued = <Dir>[];
   late (int, int) food;
   bool dead = false;
   int eaten = 0;
@@ -120,6 +145,7 @@ class Snake {
   }
 
   int get score => eaten * 10;
+  bool get won => body.length >= width * height;
 
   /// Скорость растёт с каждым яблоком, но не бесконечно.
   Duration get tick => Duration(milliseconds: math.max(70, 170 - eaten * 4));
@@ -132,8 +158,9 @@ class Snake {
 
   /// Поворот применяется на следующем шаге; развернуться в себя нельзя.
   void steer(Dir d) {
-    if (_opposite(d, dir)) return;
-    _queued = d;
+    final last = _queued.isEmpty ? dir : _queued.last;
+    if (_queued.length >= 2 || last == d || _opposite(d, last)) return;
+    _queued.add(d);
   }
 
   void _placeFood() {
@@ -147,10 +174,9 @@ class Snake {
 
   /// Шаг. Возвращает true, если съели яблоко.
   bool step() {
-    if (dead) return false;
-    if (_queued != null) {
-      dir = _queued!;
-      _queued = null;
+    if (dead || won) return false;
+    if (_queued.isNotEmpty) {
+      dir = _queued.removeAt(0);
     }
     final (hx, hy) = body.first;
     final next = switch (dir) {
@@ -192,7 +218,7 @@ class Minesweeper {
   (int, int)? boom;
 
   Minesweeper({this.width = 9, this.height = 9, this.mines = 10, math.Random? rng})
-      : _rng = rng ?? math.Random() {
+    : _rng = rng ?? math.Random() {
     mine = List.generate(height, (_) => List.filled(width, false));
     around = List.generate(height, (_) => List.filled(width, 0));
     open = List.generate(height, (_) => List.filled(width, false));
@@ -347,7 +373,10 @@ class Sudoku {
     var bestOptions = <int>[];
     for (var i = 0; i < 81; i++) {
       if (g[i] != 0) continue;
-      final options = [for (var v = 1; v <= 9; v++) if (canPlace(g, i, v)) v];
+      final options = [
+        for (var v = 1; v <= 9; v++)
+          if (canPlace(g, i, v)) v,
+      ];
       if (options.isEmpty) return 0;
       if (best < 0 || options.length < bestOptions.length) {
         best = i;

@@ -1,35 +1,33 @@
 import 'dart:math' as math;
 import 'dart:ui' show Offset;
 
-/// Логика игр «с движением» и морского боя — без виджетов, под тесты.
-
-// ─── Аэрохокей ───────────────────────────────────────────────────────────
-
-/// Стол в собственных единицах: ширина 1, высота [length]. Игрок 0 —
-/// сверху (его ворота у y=0), игрок 1 — снизу (ворота у y=length).
+/// Стол измеряется в его ширинах, время в секундах.
+/// Игрок сверху защищает y = 0, игрок снизу — y = length.
 class AirHockey {
   static const puckR = 0.04;
   static const malletR = 0.075;
   static const goalWidth = 0.38;
-  static const maxSpeed = 3.2; // столов в секунду
-  static const friction = 0.55; // доля скорости, теряемая за секунду
-  static const wallBounce = 0.9;
+  static const postR = .011;
+  static const maxSpeed = 3.2;
+  static const friction = 0.31;
+  static const wallBounce = 0.91;
+  static const _mouth = (1 - goalWidth) / 2;
+  static const _maxMalletSpeed = 4.6;
 
   final double length;
   final int target;
-
   Offset puck;
   Offset puckVel = Offset.zero;
   final List<Offset> mallets;
-  final List<Offset> _malletVel = [Offset.zero, Offset.zero];
+  final List<Offset?> _starts = [null, null];
   final List<int> scores = [0, 0];
-
-  /// Кто забил последним (-1 — никто): к нему шайба подаётся после гола.
   int lastGoal = -1;
+  int impacts = 0;
+  Offset impactPoint = Offset.zero;
 
   AirHockey({this.length = 1.6, this.target = 7})
-      : puck = Offset(0.5, length / 2),
-        mallets = [Offset(0.5, length * 0.15), Offset(0.5, length * 0.85)];
+    : puck = Offset(0.5, length / 2),
+      mallets = [Offset(0.5, length * 0.15), Offset(0.5, length * 0.85)];
 
   int get winner {
     for (var i = 0; i < 2; i++) {
@@ -38,93 +36,162 @@ class AirHockey {
     return -1;
   }
 
-  /// Бита игрока следует за пальцем, но не выходит из своей половины.
+  Offset _onTable(int player, Offset p) => Offset(
+    p.dx.clamp(malletR, 1 - malletR),
+    p.dy.clamp(
+      player == 0 ? malletR : length / 2 + malletR,
+      player == 0 ? length / 2 - malletR : length - malletR,
+    ),
+  );
+
+  static Offset _limit(Offset vector, double max) =>
+      vector.distanceSquared > max * max ? vector * (max / vector.distance) : vector;
+
+  /// Даже при прыжке указателя бита проходит путь до цели, не телепортируется.
   void moveMallet(int player, Offset to, double dt) {
-    final half = length / 2;
-    final minY = player == 0 ? malletR : half + malletR;
-    final maxY = player == 0 ? half - malletR : length - malletR;
-    final clamped = Offset(
-      to.dx.clamp(malletR, 1 - malletR),
-      to.dy.clamp(minY, maxY),
-    );
-    if (dt > 0) _malletVel[player] = (clamped - mallets[player]) / dt;
-    mallets[player] = clamped;
+    if (dt <= 0 || !dt.isFinite || !to.isFinite || winner >= 0) return;
+    final start = _starts[player] ??= mallets[player];
+    mallets[player] = start + _limit(_onTable(player, to) - start, dt * _maxMalletSpeed);
   }
 
-  /// Шаг физики. Возвращает номер забившего или -1.
+  /// Скорость биты существует только в течение движения. Делим траектории
+  /// биты и шайбы на общие подшаги с интервалом не больше 1/240 секунды.
   int step(double dt) {
-    // Мелкие подшаги: быстрая шайба не должна проскакивать сквозь биту.
-    const sub = 4;
-    final h = dt / sub;
-    for (var i = 0; i < sub; i++) {
-      final goal = _substep(h);
-      if (goal >= 0) return goal;
+    if (dt <= 0 || !dt.isFinite || winner >= 0) return -1;
+    final elapsed = math.min(.25, dt);
+    final top = _starts[0] ?? mallets[0];
+    final bottom = _starts[1] ?? mallets[1];
+    final v0 = _limit((mallets[0] - top) / elapsed, _maxMalletSpeed);
+    final v1 = _limit((mallets[1] - bottom) / elapsed, _maxMalletSpeed);
+    _starts[0] = _starts[1] = null;
+    final sub = (elapsed * 240).ceil();
+    final h = elapsed / sub;
+    final damping = math.pow(1 - friction, h).toDouble();
+    for (var i = 1; i <= sub; i++) {
+      mallets[0] = top + v0 * (h * i);
+      mallets[1] = bottom + v1 * (h * i);
+      puck += puckVel * h;
+      puckVel *= damping;
+      _strike(0, v0);
+      _strike(1, v1);
+      final scorer = _rails();
+      if (scorer >= 0) return _goal(scorer);
     }
-    for (var p = 0; p < 2; p++) {
-      _malletVel[p] = _malletVel[p] * math.pow(0.02, dt).toDouble();
+    if (puckVel.distanceSquared < .000064 && puck.dy > puckR && puck.dy < length - puckR) {
+      puckVel = Offset.zero;
     }
     return -1;
   }
 
-  int _substep(double dt) {
-    puck += puckVel * dt;
-    puckVel = puckVel * math.pow(1 - friction, dt).toDouble();
+  void _impact(double incoming) {
+    if (incoming < .22) return;
+    impacts++;
+    impactPoint = puck;
+  }
 
-    // Боковые борта.
-    if (puck.dx < puckR) {
-      puck = Offset(puckR, puck.dy);
-      puckVel = Offset(-puckVel.dx * wallBounce, puckVel.dy);
-    } else if (puck.dx > 1 - puckR) {
-      puck = Offset(1 - puckR, puck.dy);
-      puckVel = Offset(-puckVel.dx * wallBounce, puckVel.dy);
+  /// Нормальная составляющая меняется при ударе, касательная сохраняется.
+  void _bounce(Offset normal, Offset surface, double restitution) {
+    final relative = puckVel - surface;
+    final approach = -(normal.dx * relative.dx + normal.dy * relative.dy);
+    if (approach <= 0) return;
+    _impact(approach);
+    puckVel = _limit(puckVel + normal * ((1 + restitution) * approach), maxSpeed);
+  }
+
+  void _strike(int p, Offset velocity) {
+    const separation = puckR + malletR;
+    final d = puck - mallets[p];
+    if (d.distanceSquared >= separation * separation) return;
+    final n = d.distanceSquared > 1e-14
+        ? d / d.distance
+        : velocity.distance > 0
+        ? velocity / velocity.distance
+        : Offset(0, p == 0 ? 1 : -1);
+    puck = mallets[p] + n * separation;
+    _bounce(n, velocity, .88);
+  }
+
+  int _rails() {
+    if (puck.dx < puckR || puck.dx > 1 - puckR) {
+      final left = puck.dx < puckR;
+      puck = Offset(left ? puckR : 1 - puckR, puck.dy);
+      _bounce(Offset(left ? 1 : -1, 0), Offset.zero, wallBounce);
     }
-
-    // Торцы: в створе ворот — гол, иначе отскок.
-    final inMouth = (puck.dx - 0.5).abs() < goalWidth / 2;
-    if (puck.dy < puckR) {
-      if (inMouth && puck.dy < -puckR) return _goal(1);
-      if (!inMouth) {
-        puck = Offset(puck.dx, puckR);
-        puckVel = Offset(puckVel.dx, -puckVel.dy * wallBounce);
+    final top = puck.dy < length / 2;
+    final end = top ? 0.0 : length;
+    final y = top ? puck.dy : length - puck.dy;
+    const radius = puckR + postR;
+    if (y >= radius) return -1;
+    final left = puck.dx <= .5;
+    final x = left ? puck.dx : 1 - puck.dx;
+    if (x < _mouth && y < puckR) {
+      puck = Offset(puck.dx, top ? puckR : length - puckR);
+      _bounce(Offset(0, top ? 1 : -1), Offset.zero, wallBounce);
+    } else {
+      // Стойки ворот — круглые препятствия, засчитывается только
+      // полностью пересёкшая линию шайба.
+      final post = Offset(left ? _mouth : 1 - _mouth, end);
+      final d = puck - post;
+      if (d.distanceSquared < radius * radius) {
+        final n = d.distance > 1e-7 ? d / d.distance : Offset(0, top ? 1 : -1);
+        puck = post + n * radius;
+        _bounce(n, Offset.zero, wallBounce);
       }
-    } else if (puck.dy > length - puckR) {
-      if (inMouth && puck.dy > length + puckR) return _goal(0);
-      if (!inMouth) {
-        puck = Offset(puck.dx, length - puckR);
-        puckVel = Offset(puckVel.dx, -puckVel.dy * wallBounce);
-      }
+      if ((top ? puck.dy : length - puck.dy) < -puckR) return top ? 1 : 0;
     }
-
-    // Удар битой: шайбу выталкиваем из биты и отражаем относительную
-    // скорость — так сильный замах даёт сильный удар.
-    for (var p = 0; p < 2; p++) {
-      final d = puck - mallets[p];
-      final dist = d.distance;
-      const minDist = puckR + malletR;
-      if (dist < minDist && dist > 0) {
-        final n = d / dist;
-        puck = mallets[p] + n * minDist;
-        final rel = puckVel - _malletVel[p];
-        final along = rel.dx * n.dx + rel.dy * n.dy;
-        if (along < 0) {
-          puckVel = puckVel - n * (2 * along) + _malletVel[p] * 0.15;
-        }
-      }
-    }
-
-    final speed = puckVel.distance;
-    if (speed > maxSpeed) puckVel = puckVel / speed * maxSpeed;
     return -1;
   }
 
   int _goal(int scorer) {
     scores[scorer]++;
     lastGoal = scorer;
-    // Подача — на половину пропустившего: ему отыгрываться.
-    final loser = 1 - scorer;
-    puck = Offset(0.5, loser == 0 ? length * 0.3 : length * 0.7);
+    puck = Offset(.5, length * (scorer == 1 ? .3 : .7));
     puckVel = Offset.zero;
+    mallets[0] = Offset(.5, length * .15);
+    mallets[1] = Offset(.5, length * .85);
     return scorer;
+  }
+}
+
+/// Соперник играет той же битой, с конечной скоростью и временем реакции.
+/// Учитывает отражение от бокового борта, временами ошибается в выборе угла.
+class HockeyBot {
+  double _untilThink = 0, _time = 0;
+  Offset _aim = Offset.zero;
+  int _lastGoal = -1;
+
+  void move(AirHockey g, double dt) {
+    if (dt <= 0 || g.winner >= 0) return;
+    _time += dt;
+    _untilThink -= dt;
+    final p = g.puck;
+    final v = g.puckVel;
+    final m = g.mallets[0];
+    if (_untilThink <= 0 || g.lastGoal != _lastGoal) {
+      _lastGoal = g.lastGoal;
+      _untilThink = .075;
+      final error = .032 * math.sin(_time * 5.7);
+      if (p.dy < g.length * .52 && v.dy < .28 && v.dy > -.85) {
+        // Пытаться обойти шайбу сзади, если она уже за битой.
+        final side = p.dx < .5 ? 1.0 : -1.0;
+        if (m.dy > p.dy + .025 && p.dy > .15) {
+          _aim = Offset(p.dx + side * .16, p.dy - .14);
+        } else {
+          _aim = Offset(p.dx + error + (p.dx - .5) * .09, p.dy + .08);
+        }
+      } else if (v.dy < -.15) {
+        final ahead = ((p.dy - .16) / -v.dy).clamp(0.0, .38);
+        const span = 1 - 2 * AirHockey.puckR;
+        final pos = (p.dx + v.dx * ahead - AirHockey.puckR) % (span * 2);
+        final x = AirHockey.puckR + math.min(pos, 2 * span - pos);
+        _aim = Offset(x.clamp(.22, .78) + error, .15);
+      } else {
+        _aim = Offset(.5 + (p.dx - .5) * .45, .18);
+      }
+    }
+    final diff = _aim - m;
+    final speed = p.dy < g.length * .52 ? 1.24 : .89;
+    g.moveMallet(0, m + AirHockey._limit(diff, speed * dt), dt);
   }
 }
 
@@ -134,14 +201,13 @@ enum Heading { up, right, down, left }
 
 extension on Heading {
   (int, int) get delta => switch (this) {
-        Heading.up => (0, -1),
-        Heading.right => (1, 0),
-        Heading.down => (0, 1),
-        Heading.left => (-1, 0),
-      };
+    Heading.up => (0, -1),
+    Heading.right => (1, 0),
+    Heading.down => (0, 1),
+    Heading.left => (-1, 0),
+  };
 
-  Heading turned(bool clockwise) =>
-      Heading.values[(index + (clockwise ? 1 : 3)) % 4];
+  Heading turned(bool clockwise) => Heading.values[(index + (clockwise ? 1 : 3)) % 4];
 }
 
 class Cycle {
@@ -243,7 +309,10 @@ class LightCycles {
       trail[c.y][c.x] = e.key;
     }
 
-    final alive = [for (var i = 0; i < players; i++) if (cycles[i].alive) i];
+    final alive = [
+      for (var i = 0; i < players; i++)
+        if (cycles[i].alive) i,
+    ];
     if (alive.length <= 1) {
       roundOver = true;
       roundWinner = alive.length == 1 ? alive.first : -1;

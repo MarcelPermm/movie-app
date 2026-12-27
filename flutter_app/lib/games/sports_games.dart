@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -7,6 +9,41 @@ import 'package:flutter/services.dart';
 import '../theme.dart';
 import 'games_common.dart';
 import 'logic_sports.dart';
+
+part 'sports_art.dart';
+
+/// Игровые часы спят во время ожидания игрока. После выхода из фона
+/// не проигрываем накопленный за минуты шаг за один кадр.
+mixin _RollClock<T extends StatefulWidget> on State<T>, SingleTickerProviderStateMixin<T> {
+  late final Ticker _timer = createTicker(_onFrame);
+  Duration _last = Duration.zero;
+  Timer? delay;
+  bool advance(double dt);
+  void run() {
+    _last = Duration.zero;
+    _timer.start();
+  }
+
+  void _onFrame(Duration now) {
+    final dt = (now - _last).inMicroseconds / 1e6;
+    _last = now;
+    if (dt <= 0) return;
+    if (advance(math.min(.15, dt))) _timer.stop();
+    setState(() {});
+  }
+
+  void halt() {
+    _timer.stop();
+    delay?.cancel();
+  }
+
+  @override
+  void dispose() {
+    delay?.cancel();
+    _timer.dispose();
+    super.dispose();
+  }
+}
 
 // ═════════════════════════════════════════════════════════════════════════
 //  Дартс
@@ -25,13 +62,11 @@ class DartsScreen extends StatefulWidget {
 class _DartsScreenState extends State<DartsScreen> with SingleTickerProviderStateMixin {
   late var _match = DartsMatch(players: widget.players, mode: widget.mode);
   late final Ticker _ticker;
-  final _rng = math.Random();
+  int? _pointer;
+  bool _touch = false;
   double _t = 0;
-
-  /// Где палец (в координатах доски), null — не прицеливаемся.
-  Offset? _finger;
-
-  /// Дротики текущего хода: точка на мишени (-1..1) и подпись.
+  Offset? _finger, _hover, _flying;
+  Timer? _delay;
   final List<(Offset, String)> _darts = [];
   bool _turnDone = false;
   double _radius = 1;
@@ -41,50 +76,70 @@ class _DartsScreenState extends State<DartsScreen> with SingleTickerProviderStat
   void initState() {
     super.initState();
     _ticker = createTicker((d) {
-      _t = d.inMicroseconds / 1e6;
-      if (_finger != null) setState(() {});
-    })
-      ..start();
+      setState(() => _t = d.inMicroseconds / 1e6);
+      if (_flying != null && _t >= .2) _impact();
+    });
   }
 
   @override
   void dispose() {
+    _delay?.cancel();
     _ticker.dispose();
     super.dispose();
   }
 
   void _restart() => setState(() {
-        _match = DartsMatch(players: widget.players, mode: widget.mode);
-        _darts.clear();
-        _turnDone = false;
-      });
+    _ticker.stop();
+    _delay?.cancel();
+    _match = DartsMatch(players: widget.players, mode: widget.mode);
+    _darts.clear();
+    _turnDone = false;
+    _pointer = null;
+    _finger = _flying = _hover = null;
+  });
 
-  /// Прицел — чуть выше пальца, чтобы палец его не закрывал, и «гуляет»,
-  /// как рука: попасть в утроение 20 — уже умение.
+  // В первые доли секунды прицел стабилизируется, затем рука устаёт.
+  // Точка попадания в точности совпадает с последним видимым прицелом.
   Offset get _aim {
-    final f = _finger ?? Offset.zero;
-    final wobble = Offset(math.sin(_t * 3.1) + 0.5 * math.sin(_t * 7.3), math.cos(_t * 2.6) + 0.5 * math.sin(_t * 5.9)) * 0.045;
-    return Offset(f.dx, f.dy - 0.32) + wobble;
+    final sway = .013 + .054 * math.exp(-_t * 4) + .035 * (_t - 1).clamp(0.0, 1.0);
+    final move =
+        Offset(math.sin(_t * 4.6) + .42 * math.sin(_t * 9), math.cos(_t * 3.7) + .55 * math.sin(_t * 7)) *
+        sway;
+    final shift = _touch ? math.min(.22, 34 / _radius) : 0.0;
+    return _finger! - Offset(0, shift) + move;
   }
 
   Offset _toBoard(Offset local) => (local - _center) / _radius;
 
   void _release() {
     if (_finger == null || _turnDone || _match.isOver) return;
-    // Небольшой разброс при броске.
-    final spread = Offset(_gauss(), _gauss()) * 0.025;
-    final hit = _aim + spread;
-    _finger = null;
+    _pointer = null;
+    _ticker.stop();
+    setState(() {
+      _flying = _aim;
+      _finger = _hover = null;
+      _t = 0;
+    });
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _impact();
+    } else {
+      _ticker.start();
+    }
+  }
+
+  void _impact() {
+    _ticker.stop();
+    final hit = _flying!;
     final s = Darts.score(hit);
     HapticFeedback.mediumImpact();
-    final ended = _match.throwDart(s.points);
     setState(() {
+      _turnDone = _match.throwDart(s.points);
       _darts.add((hit, s.label));
-      _turnDone = ended;
+      _flying = null;
     });
     if (_match.winner >= 0) {
       final w = _match.winner;
-      Future.delayed(const Duration(milliseconds: 700), () {
+      _delay = Timer(const Duration(milliseconds: 700), () {
         if (!mounted) return;
         showResult(
           context,
@@ -95,11 +150,6 @@ class _DartsScreenState extends State<DartsScreen> with SingleTickerProviderStat
         );
       });
     }
-  }
-
-  double _gauss() {
-    final u = 1 - _rng.nextDouble(), v = _rng.nextDouble();
-    return math.sqrt(-2 * math.log(u)) * math.cos(2 * math.pi * v);
   }
 
   void _next() {
@@ -120,9 +170,8 @@ class _DartsScreenState extends State<DartsScreen> with SingleTickerProviderStat
     }
   }
 
-  String _summary() => [
-        for (var p = 0; p < widget.players; p++) '${playerNames[p]}: ${_match.totals[p]}',
-      ].join(' · ');
+  String _summary() =>
+      [for (var p = 0; p < widget.players; p++) '${playerNames[p]}: ${_match.totals[p]}'].join(' · ');
 
   @override
   Widget build(BuildContext context) {
@@ -131,8 +180,8 @@ class _DartsScreenState extends State<DartsScreen> with SingleTickerProviderStat
     final status = m.bust
         ? 'Перебор! Ход сгорел'
         : _turnDone
-            ? 'Ход: $turnSum очков'
-            : 'Дротик ${m.thisTurn.length + 1} из 3 · держи палец и отпусти';
+        ? 'За ход — $turnSum'
+        : 'Дротик ${m.thisTurn.length + 1} из 3 · зажми и отпусти';
     return GameScaffold(
       title: widget.mode == DartsMode.x301 ? 'Дартс · 301' : 'Дартс · на очки',
       onRestart: _restart,
@@ -140,32 +189,67 @@ class _DartsScreenState extends State<DartsScreen> with SingleTickerProviderStat
         children: [
           ScoreRow(scores: m.totals, active: m.turn),
           if (widget.mode == DartsMode.rounds)
-            Text('Раунд ${math.min(m.round, DartsMatch.rounds)} из ${DartsMatch.rounds}',
-                style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
-          TurnBanner(player: m.turn, text: '${playerNames[m.turn]}: $status'),
+            Text(
+              'Раунд ${math.min(m.round, DartsMatch.rounds)} из ${DartsMatch.rounds}',
+              style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
+            ),
+          TurnBanner(player: m.turn, text: '${playerNames[m.turn]} · $status'),
           Expanded(
             child: LayoutBuilder(
               builder: (context, box) {
-                _radius = math.min(box.maxWidth, box.maxHeight) / 2 * 0.86;
-                _center = Offset(box.maxWidth / 2, box.maxHeight / 2 + _radius * 0.05);
-                return Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: (e) {
-                    if (_turnDone || m.isOver) return;
-                    setState(() => _finger = _toBoard(e.localPosition));
+                final size = box.biggest;
+                _radius = math.max(1, size.shortestSide * .393);
+                _center = size.center(Offset.zero);
+                return MouseRegion(
+                  cursor: SystemMouseCursors.precise,
+                  onExit: (_) {
+                    if (_hover != null) setState(() => _hover = null);
                   },
-                  onPointerMove: (e) {
-                    if (_finger != null) _finger = _toBoard(e.localPosition);
-                  },
-                  onPointerUp: (_) => _release(),
-                  onPointerCancel: (_) => setState(() => _finger = null),
-                  child: CustomPaint(
-                    size: Size(box.maxWidth, box.maxHeight),
-                    painter: _BoardPainter(
-                      center: _center,
-                      radius: _radius,
-                      aim: _finger == null ? null : _aim,
-                      darts: _darts,
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerHover: (e) {
+                      if (_pointer == null && !_turnDone && !m.isOver && _flying == null) {
+                        setState(() => _hover = _toBoard(e.localPosition));
+                      }
+                    },
+                    onPointerDown: (e) {
+                      if (_turnDone || m.isOver || _pointer != null || _flying != null) return;
+                      _pointer = e.pointer;
+                      _touch = e.kind == PointerDeviceKind.touch;
+                      _t = 0;
+                      setState(() => _finger = _toBoard(e.localPosition));
+                      _ticker.start();
+                    },
+                    onPointerMove: (e) {
+                      if (_pointer == e.pointer) _finger = _toBoard(e.localPosition);
+                    },
+                    onPointerUp: (e) {
+                      if (_pointer == e.pointer) _release();
+                    },
+                    onPointerCancel: (e) {
+                      if (_pointer != e.pointer) return;
+                      _ticker.stop();
+                      _pointer = null;
+                      setState(() => _finger = null);
+                    },
+                    child: CustomPaint(
+                      foregroundPainter: _DartsLayer(
+                        _center,
+                        _radius,
+                        _finger == null ? _hover : _aim,
+                        _darts,
+                        _flying,
+                        (_t / .2).clamp(0.0, 1.0),
+                        playerColors[m.turn],
+                      ),
+                      willChange: true,
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          size: size,
+                          painter: _BoardPainter(_center, _radius),
+                          isComplex: true,
+                        ),
+                      ),
                     ),
                   ),
                 );
@@ -180,12 +264,21 @@ class _DartsScreenState extends State<DartsScreen> with SingleTickerProviderStat
               child: _turnDone && !m.isOver
                   ? FilledButton(
                       onPressed: _next,
-                      style: FilledButton.styleFrom(backgroundColor: AppColors.gold, foregroundColor: AppColors.bg),
-                      child: Text(widget.players == 1 ? 'Следующий ход' : 'Передать: ${playerNames[(m.turn + 1) % widget.players]}'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.gold,
+                        foregroundColor: AppColors.bg,
+                      ),
+                      child: Text(
+                        widget.players == 1
+                            ? 'Следующий ход'
+                            : 'Передать: ${playerNames[(m.turn + 1) % widget.players]}',
+                      ),
                     )
                   : Center(
                       child: Text(
-                        _darts.map((d) => d.$2).join('  ·  '),
+                        _darts.isEmpty
+                            ? 'Дождись, пока прицел успокоится'
+                            : _darts.map((d) => d.$2).join('  ·  '),
                         style: TextStyle(color: AppColors.text, fontSize: 16, fontWeight: FontWeight.w700),
                       ),
                     ),
@@ -197,80 +290,7 @@ class _DartsScreenState extends State<DartsScreen> with SingleTickerProviderStat
   }
 }
 
-class _BoardPainter extends CustomPainter {
-  final Offset center;
-  final double radius;
-  final Offset? aim;
-  final List<(Offset, String)> darts;
-
-  _BoardPainter({required this.center, required this.radius, required this.aim, required this.darts});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = radius;
-    canvas.drawCircle(center, r * 1.18, Paint()..color = const Color(0xFF1A1A1A));
-    const dark = Color(0xFF1E1E1E), light = Color(0xFFF2E6C9);
-    const red = Color(0xFFD32F2F), green = Color(0xFF2E7D32);
-
-    for (var i = 0; i < 20; i++) {
-      // Сектор i занимает от (i*18 - 9)° до (i*18 + 9)° от вертикали по часовой.
-      final start = (-90 + i * 18 - 9) * math.pi / 180;
-      const sweep = 18 * math.pi / 180;
-      final even = i.isEven;
-      void ring(double outer, double inner, Color c) {
-        final path = Path()
-          ..arcTo(Rect.fromCircle(center: center, radius: outer * r), start, sweep, true)
-          ..arcTo(Rect.fromCircle(center: center, radius: inner * r), start + sweep, -sweep, false)
-          ..close();
-        canvas.drawPath(path, Paint()..color = c);
-      }
-
-      ring(1, Darts.doubleIn, even ? red : green);
-      ring(Darts.doubleIn, Darts.tripleOut, even ? dark : light);
-      ring(Darts.tripleOut, Darts.tripleIn, even ? red : green);
-      ring(Darts.tripleIn, Darts.outerBull, even ? dark : light);
-
-      // Числа секторов по кругу.
-      final mid = (i * 18) * math.pi / 180;
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${Darts.sectors[i]}',
-          style: TextStyle(color: Colors.white, fontSize: r * 0.09, fontWeight: FontWeight.w700),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final p = center + Offset(math.sin(mid), -math.cos(mid)) * r * 1.09;
-      tp.paint(canvas, p - Offset(tp.width / 2, tp.height / 2));
-    }
-    canvas.drawCircle(center, Darts.outerBull * r, Paint()..color = green);
-    canvas.drawCircle(center, Darts.bull * r, Paint()..color = red);
-
-    for (final (d, _) in darts) {
-      final p = center + d * r;
-      canvas.drawCircle(p, 6, Paint()..color = Colors.black);
-      canvas.drawCircle(p, 4, Paint()..color = const Color(0xFFFFD54F));
-    }
-
-    final a = aim;
-    if (a != null) {
-      final p = center + a * r;
-      final paint = Paint()
-        ..color = Colors.white
-        ..strokeWidth = 2
-        ..style = PaintingStyle.stroke;
-      canvas.drawCircle(p, 12, paint);
-      canvas.drawLine(p - const Offset(18, 0), p + const Offset(18, 0), paint);
-      canvas.drawLine(p - const Offset(0, 18), p + const Offset(0, 18), paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
-}
-
-// ═════════════════════════════════════════════════════════════════════════
-//  Боулинг
-// ═════════════════════════════════════════════════════════════════════════
+// Боулинг
 
 class BowlingScreen extends StatefulWidget {
   final int players;
@@ -281,45 +301,35 @@ class BowlingScreen extends StatefulWidget {
   State<BowlingScreen> createState() => _BowlingScreenState();
 }
 
-class _BowlingScreenState extends State<BowlingScreen> with SingleTickerProviderStateMixin {
+class _BowlingScreenState extends State<BowlingScreen>
+    with SingleTickerProviderStateMixin, _RollClock<BowlingScreen> {
   late List<BowlingCard> _cards = List.generate(widget.players, (_) => BowlingCard());
   var _lane = BowlingLane();
-  late final Ticker _ticker;
-  Duration _last = Duration.zero;
-  int _turn = 0;
-  int _standingBefore = 10;
+  int _turn = 0, _standingBefore = 10;
   String? _flash;
-
-  /// Точки свайпа: по ним считаем силу, направление и подкрутку.
-  final List<(Offset, Duration)> _swipe = [];
-  Size _size = Size.zero;
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = createTicker(_tick)..start();
-  }
-
-  @override
-  void dispose() {
-    _ticker.dispose();
-    super.dispose();
-  }
+  final _swipe = <Offset>[];
+  int? _pointer;
+  BowlingShot? _aim;
 
   void _restart() => setState(() {
-        _cards = List.generate(widget.players, (_) => BowlingCard());
-        _lane = BowlingLane();
-        _turn = 0;
-        _standingBefore = 10;
-        _flash = null;
-      });
+    halt();
+    _swipe.clear();
+    _pointer = null;
+    _aim = null;
+    _cards = List.generate(widget.players, (_) => BowlingCard());
+    _lane = BowlingLane();
+    _turn = 0;
+    _standingBefore = 10;
+    _flash = null;
+  });
 
-  void _tick(Duration now) {
-    final dt = _last == Duration.zero ? 0.0 : (now - _last).inMicroseconds / 1e6;
-    _last = now;
-    if (!_lane.rolling || dt <= 0 || dt > 0.1) return;
-    if (_lane.step(dt)) _afterRoll();
-    setState(() {});
+  @override
+  bool advance(double dt) {
+    final pins = _lane.standing;
+    final done = _lane.step(dt);
+    if (pins != _lane.standing) HapticFeedback.lightImpact();
+    if (done) _afterRoll();
+    return done;
   }
 
   void _afterRoll() {
@@ -332,101 +342,146 @@ class _BowlingScreenState extends State<BowlingScreen> with SingleTickerProvider
     _flash = knocked == 10 && _standingBefore == 10
         ? 'СТРАЙК!'
         : _lane.standing == 0
-            ? 'Спэр!'
-            : knocked == 0
-                ? 'Мимо'
-                : 'Сбито: $knocked';
+        ? 'Спэр!'
+        : knocked == 0
+        ? 'Мимо'
+        : 'Сбито: $knocked';
 
     final frameDone = card.isComplete || frameAfter != frameBefore || (frameAfter == 9 && rollAfter == 0);
-    Future.delayed(const Duration(milliseconds: 900), () {
+    delay = Timer(const Duration(milliseconds: 900), () {
       if (!mounted) return;
       setState(() {
         _flash = null;
         if (frameDone) {
           _turn = (_turn + 1) % widget.players;
           _lane.resetRack();
-        } else if (_cards[_turn].freshRack) {
+        } else if (card.freshRack) {
           _lane.resetRack();
         } else {
           _lane.clearFallen();
         }
         _standingBefore = _lane.standing;
-        _lane.ball = Offset(0.5, BowlingLane.length - 0.3);
       });
       if (_cards.every((c) => c.isComplete)) {
         final totals = [for (final c in _cards) c.total];
         final best = totals.reduce(math.max);
         final w = totals.indexOf(best);
+        final tie = totals.where((v) => v == best).length > 1;
         showResult(
           context,
-          title: widget.players == 1 ? 'Итог: $best' : 'Победил ${playerNames[w]}!',
-          subtitle: [for (var p = 0; p < widget.players; p++) '${playerNames[p]}: ${totals[p]}'].join(' · '),
-          color: playerColors[w],
+          title: widget.players == 1
+              ? 'Итог · $best'
+              : tie
+              ? 'Ничья'
+              : 'Победил ${playerNames[w]}!',
+          subtitle: [for (int p = 0; p < widget.players; p++) '${playerNames[p]} · ${totals[p]}'].join('  '),
+          color: tie ? null : playerColors[w],
           onAgain: _restart,
         );
       }
     });
   }
 
-  Offset _toLane(Offset local) => Offset(local.dx / _size.width, local.dy / _size.height * BowlingLane.length);
+  void _drag(Offset p) {
+    _swipe.add(p);
+    _aim = BowlingShot.fromPath(_swipe);
+    setState(() {});
+  }
 
-  void _throw() {
-    if (_swipe.length < 3 || _lane.rolling || _flash != null) {
-      _swipe.clear();
-      return;
-    }
-    final (p0, t0) = _swipe.first;
-    final (p1, t1) = _swipe.last;
-    final secs = math.max(0.05, (t1 - t0).inMicroseconds / 1e6);
-    final a = _toLane(p0), b = _toLane(p1);
-    var v = (b - a) / secs;
-    if (v.dy > -0.8) {
-      _swipe.clear();
-      return; // свайп не вперёд — не бросок
-    }
-    final speed = v.distance.clamp(2.5, 6.5);
-    v = v / v.distance * speed;
-    // Подкрутка — по изгибу свайпа: насколько конец ушёл вбок от прямой.
-    final mid = _toLane(_swipe[_swipe.length ~/ 2].$1);
-    final straightMid = Offset.lerp(a, b, 0.5)!;
-    final spin = ((straightMid.dx - mid.dx) * 6).clamp(-1.2, 1.2);
+  void _release() {
+    final shot = _aim;
+    _pointer = null;
+    _aim = null;
     _swipe.clear();
-    setState(() => _lane.launch(aimX: a.dx, velocity: v, spin: spin));
+    if (shot != null) {
+      shot.launch(_lane);
+      run();
+      HapticFeedback.lightImpact();
+    }
+    setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final (frame, roll) = _cards[_turn].position;
+    final aim = _aim;
+    final status =
+        _flash ??
+        (aim != null
+            ? 'Сила ${(aim.velocity.distance / 6.5 * 100).round()}% · ${aim.spin.abs() < .04
+                  ? 'прямой бросок'
+                  : aim.spin > 0
+                  ? 'подкрутка вправо'
+                  : 'подкрутка влево'}'
+            : _lane.rolling
+            ? 'Сбито ${_standingBefore - _lane.standing} из $_standingBefore'
+            : 'Фрейм ${frame + 1} · бросок ${roll + 1} · потяни вверх');
     return GameScaffold(
       title: 'Боулинг',
       onRestart: _restart,
       body: Column(
         children: [
           _ScoreSheet(cards: _cards, turn: _turn),
-          TurnBanner(
-            player: _turn,
-            text: _flash ?? '${playerNames[_turn]} · фрейм ${frame + 1}, бросок ${roll + 1} · свайп вверх',
-          ),
+          TurnBanner(player: _turn, text: status),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 56, vertical: 6),
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  _size = Size(box.maxWidth, box.maxHeight);
-                  return Listener(
-                    behavior: HitTestBehavior.opaque,
-                    onPointerDown: (e) => _swipe
-                      ..clear()
-                      ..add((e.localPosition, e.timeStamp)),
-                    onPointerMove: (e) => _swipe.add((e.localPosition, e.timeStamp)),
-                    onPointerUp: (_) => _throw(),
-                    child: CustomPaint(size: _size, painter: _LanePainter(_lane)),
-                  );
-                },
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: .69,
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final size = box.biggest;
+                      final lane = _Projection(size);
+                      Offset toLane(Offset p) => Offset(
+                        .5 + (p.dx - size.width / 2) / lane.widthAt(5.7),
+                        p.dy / size.height * BowlingLane.length,
+                      );
+                      return ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (e) {
+                            if (_pointer != null ||
+                                _lane.rolling ||
+                                _flash != null ||
+                                _cards.every((c) => c.isComplete)) {
+                              return;
+                            }
+                            _pointer = e.pointer;
+                            _drag(toLane(e.localPosition));
+                          },
+                          onPointerMove: (e) {
+                            if (e.pointer == _pointer) _drag(toLane(e.localPosition));
+                          },
+                          onPointerUp: (e) {
+                            if (e.pointer != _pointer) return;
+                            _drag(toLane(e.localPosition));
+                            _release();
+                          },
+                          onPointerCancel: (e) {
+                            if (e.pointer != _pointer) return;
+                            _aim = null;
+                            _release();
+                          },
+                          child: CustomPaint(
+                            size: size,
+                            painter: _LaneSurface(),
+                            foregroundPainter: _LanePainter(
+                              _lane,
+                              aim,
+                              _swipe.firstOrNull?.dx,
+                              playerColors[_turn],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
           ),
-          const SizedBox(height: 10),
         ],
       ),
     );
@@ -465,9 +520,11 @@ class _ScoreSheet extends StatelessWidget {
                     ),
                   SizedBox(
                     width: 40,
-                    child: Text('${cards[p].total}',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w900)),
+                    child: Text(
+                      '${cards[p].total}',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w900),
+                    ),
                   ),
                 ],
               ),
@@ -478,63 +535,7 @@ class _ScoreSheet extends StatelessWidget {
   }
 }
 
-class _LanePainter extends CustomPainter {
-  final BowlingLane lane;
-
-  _LanePainter(this.lane);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final sx = size.width, sy = size.height / BowlingLane.length;
-    Offset at(Offset p) => Offset(p.dx * sx, p.dy * sy);
-
-    // Желоба и дорожка «под дерево».
-    canvas.drawRect(Rect.fromLTWH(-14, 0, size.width + 28, size.height), Paint()..color = const Color(0xFF2B2B33));
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = const LinearGradient(colors: [Color(0xFFD9A867), Color(0xFFE8C08A), Color(0xFFD9A867)])
-            .createShader(Offset.zero & size),
-    );
-    final arrow = Paint()..color = const Color(0x55693C12);
-    for (var i = 1; i < 6; i++) {
-      final x = size.width * i / 6;
-      final y = size.height * 0.62;
-      canvas.drawPath(
-        Path()
-          ..moveTo(x, y - 10)
-          ..lineTo(x - 5, y + 4)
-          ..lineTo(x + 5, y + 4)
-          ..close(),
-        arrow,
-      );
-    }
-    canvas.drawLine(Offset(0, size.height * 0.82), Offset(size.width, size.height * 0.82),
-        Paint()..color = const Color(0x88693C12)..strokeWidth = 2);
-
-    for (final p in lane.pins) {
-      final c = at(p.pos);
-      final r = BowlingLane.pinR * sx;
-      if (p.down) {
-        canvas.drawOval(Rect.fromCenter(center: c, width: r * 2.6, height: r * 1.2), Paint()..color = const Color(0xAAFFFFFF));
-      } else {
-        canvas.drawCircle(c, r, Paint()..color = Colors.white);
-        canvas.drawCircle(c, r * 0.45, Paint()..color = const Color(0xFFD32F2F));
-      }
-    }
-
-    final b = at(lane.ball);
-    canvas.drawCircle(b, BowlingLane.ballR * sx, Paint()..color = const Color(0xFF283593));
-    canvas.drawCircle(b + Offset(-3, -3), BowlingLane.ballR * sx * 0.25, Paint()..color = const Color(0x55FFFFFF));
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
-}
-
-// ═════════════════════════════════════════════════════════════════════════
-//  Мини-гольф
-// ═════════════════════════════════════════════════════════════════════════
+// Мини-гольф
 
 class MiniGolfScreen extends StatefulWidget {
   final int players;
@@ -545,41 +546,49 @@ class MiniGolfScreen extends StatefulWidget {
   State<MiniGolfScreen> createState() => _MiniGolfScreenState();
 }
 
-class _MiniGolfScreenState extends State<MiniGolfScreen> with SingleTickerProviderStateMixin {
+class _MiniGolfScreenState extends State<MiniGolfScreen>
+    with SingleTickerProviderStateMixin, _RollClock<MiniGolfScreen> {
   late var _match = GolfMatch(players: widget.players);
   late GolfBall _ball = GolfBall(_match.holes[0]);
   int _strokes = 0;
-  late final Ticker _ticker;
-  Duration _last = Duration.zero;
-  Offset? _drag;
-  double _scale = 1;
-  Offset _origin = Offset.zero;
+  Offset? _anchor, _pull;
+  int? _pointer;
   bool _waiting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = createTicker(_tick)..start();
-  }
-
-  @override
-  void dispose() {
-    _ticker.dispose();
-    super.dispose();
-  }
+  final _trail = <Offset>[];
 
   void _restart() => setState(() {
-        _match = GolfMatch(players: widget.players);
-        _ball = GolfBall(_match.holes[0]);
-        _strokes = 0;
-        _waiting = false;
-      });
+    halt();
+    _trail.clear();
+    _match = GolfMatch(players: widget.players);
+    _ball = GolfBall(_match.holes[0]);
+    _strokes = 0;
+    _waiting = false;
+    _anchor = _pull = null;
+    _pointer = null;
+  });
 
-  void _tick(Duration now) {
-    final dt = _last == Duration.zero ? 0.0 : (now - _last).inMicroseconds / 1e6;
-    _last = now;
-    if (dt <= 0 || dt > 0.1 || !_ball.moving) return;
-    if (_ball.step(dt)) _stopped();
+  @override
+  bool advance(double dt) {
+    _trail.add(_ball.pos);
+    if (_trail.length > 9) _trail.removeAt(0);
+    final stopped = _ball.step(dt);
+    if (stopped) {
+      _stopped();
+      _trail.clear();
+    }
+    return stopped;
+  }
+
+  void _release() {
+    final pull = _pull;
+    _pointer = null;
+    _anchor = _pull = null;
+    if (pull != null && pull.distance >= .06) {
+      _strokes++;
+      _ball.hit(pull);
+      HapticFeedback.lightImpact();
+      run();
+    }
     setState(() {});
   }
 
@@ -588,7 +597,7 @@ class _MiniGolfScreenState extends State<MiniGolfScreen> with SingleTickerProvid
     HapticFeedback.mediumImpact();
     _waiting = true;
     final strokes = _strokes;
-    Future.delayed(const Duration(milliseconds: 900), () {
+    delay = Timer(const Duration(milliseconds: 900), () {
       if (!mounted) return;
       setState(() {
         _match.finish(strokes);
@@ -603,9 +612,11 @@ class _MiniGolfScreenState extends State<MiniGolfScreen> with SingleTickerProvid
           title: widget.players == 1
               ? 'Ударов: ${_match.total(0)}'
               : leaders.length == 1
-                  ? 'Победил ${playerNames[leaders.first]}!'
-                  : 'Ничья',
-          subtitle: [for (var p = 0; p < widget.players; p++) '${playerNames[p]}: ${_match.total(p)}'].join(' · '),
+              ? 'Победил ${playerNames[leaders.first]}!'
+              : 'Ничья',
+          subtitle: [
+            for (var p = 0; p < widget.players; p++) '${playerNames[p]}: ${_match.total(p)}',
+          ].join(' · '),
           color: leaders.length == 1 ? playerColors[leaders.first] : null,
           onAgain: _restart,
         );
@@ -613,134 +624,79 @@ class _MiniGolfScreenState extends State<MiniGolfScreen> with SingleTickerProvid
     });
   }
 
-  Offset _toCourse(Offset local) => (local - _origin) / _scale;
-
   @override
   Widget build(BuildContext context) {
-    final hole = _match.holes[math.min(_match.hole, _match.holes.length - 1)];
+    final hole = _ball.hole;
+    final count = math.min(_match.hole + 1, _match.holes.length);
+    final hint = _ball.sunk
+        ? (_strokes == 1 ? 'С первого удара!' : 'В лунке · ударов $_strokes')
+        : _waiting
+        ? 'Лимит ударов'
+        : '$count/${_match.holes.length}  ${hole.name}  ·  пар ${hole.par}  ·  удар ${_strokes + (_ball.moving ? 0 : 1)}';
+    final power = ((_pull?.distance ?? 0) / GolfBall.maxSpeed).clamp(0.0, 1.0);
     return GameScaffold(
       title: 'Мини-гольф',
       onRestart: _restart,
       body: Column(
         children: [
           ScoreRow(
-            scores: [for (var p = 0; p < widget.players; p++) _match.total(p)],
+            scores: [for (int p = 0; p < widget.players; p++) _match.total(p)],
             active: _match.isOver ? -1 : _match.turn,
           ),
-          TurnBanner(
-            player: _match.isOver ? -1 : _match.turn,
-            text: _ball.sunk
-                ? 'В лунке! Ударов: $_strokes'
-                : 'Лунка ${_match.hole + 1}/${_match.holes.length} «${hole.name}», пар ${hole.par} · '
-                    '${playerNames[_match.turn]}, удар ${_strokes + 1}',
-          ),
+          TurnBanner(player: _match.isOver ? -1 : _match.turn, text: hint),
           Expanded(
             child: LayoutBuilder(
               builder: (context, box) {
-                _scale = math.min(box.maxWidth - 24, (box.maxHeight - 16) / hole.length);
-                _origin = Offset((box.maxWidth - _scale) / 2, (box.maxHeight - _scale * hole.length) / 2);
+                final scale = math.max(1.0, math.min(box.maxWidth - 32, (box.maxHeight - 32) / hole.length));
+                final origin = box.biggest.center(Offset.zero) - Offset(scale, scale * hole.length) / 2;
+                void adjust(PointerEvent e) {
+                  if (e.pointer != _pointer) return;
+                  setState(() => _pull = (_anchor! - e.localPosition) * (6.45 / scale));
+                }
+
                 return Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerDown: (e) {
-                    if (_ball.moving || _waiting || _ball.sunk) return;
-                    setState(() => _drag = _toCourse(e.localPosition));
+                    if (_pointer != null || _ball.moving || _waiting || _ball.sunk || _match.isOver) return;
+                    _pointer = e.pointer;
+                    _anchor = e.localPosition;
+                    adjust(e);
                   },
-                  onPointerMove: (e) {
-                    if (_drag != null) setState(() => _drag = _toCourse(e.localPosition));
+                  onPointerMove: adjust,
+                  onPointerUp: (e) {
+                    if (e.pointer != _pointer) return;
+                    adjust(e);
+                    _release();
                   },
-                  onPointerUp: (_) {
-                    final d = _drag;
-                    _drag = null;
-                    if (d == null) return;
-                    // Рогатка: тянешь назад — мяч летит вперёд.
-                    final pull = _ball.pos - d;
-                    if (pull.distance < 0.03) return setState(() {});
-                    _strokes++;
-                    _ball.hit(pull * 4.5);
-                    HapticFeedback.lightImpact();
-                    setState(() {});
+                  onPointerCancel: (e) {
+                    if (e.pointer != _pointer) return;
+                    _pull = null;
+                    _release();
                   },
                   child: CustomPaint(
-                    size: Size(box.maxWidth, box.maxHeight),
-                    painter: _CoursePainter(hole, _ball, _origin, _scale, _drag),
+                    size: box.biggest,
+                    painter: _CoursePainter(hole, origin, scale),
+                    foregroundPainter: _GolfLayer(_ball, origin, scale, _pull, _trail),
                   ),
                 );
               },
             ),
           ),
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text('Тяни назад от мяча и отпусти — как рогатку',
-                style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
+            padding: const EdgeInsets.only(top: 2, bottom: 12, left: 10, right: 10),
+            child: Text(
+              _pull == null
+                  ? 'Потяни назад в любом месте поля и отпусти'
+                  : 'Сила ${(power * 100).round()}%  ·  верни к началу для отмены',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.textDim, fontSize: 13),
+            ),
           ),
         ],
       ),
     );
   }
 }
-
-class _CoursePainter extends CustomPainter {
-  final GolfHole hole;
-  final GolfBall ball;
-  final Offset origin;
-  final double s;
-  final Offset? drag;
-
-  _CoursePainter(this.hole, this.ball, this.origin, this.s, this.drag);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    Offset at(Offset p) => origin + p * s;
-    Rect rect(Rect r) => Rect.fromPoints(at(r.topLeft), at(r.bottomRight));
-
-    final field = Rect.fromLTWH(origin.dx, origin.dy, s, s * hole.length);
-    canvas.drawRRect(RRect.fromRectAndRadius(field.inflate(8), const Radius.circular(14)),
-        Paint()..color = const Color(0xFF5D3A1A));
-    canvas.drawRect(field, Paint()..color = const Color(0xFF2E9E4F));
-    for (final sand in hole.sand) {
-      canvas.drawRRect(RRect.fromRectAndRadius(rect(sand), const Radius.circular(10)), Paint()..color = const Color(0xFFE8D29A));
-    }
-    for (final w in hole.walls) {
-      canvas.drawRect(rect(w), Paint()..color = const Color(0xFF5D3A1A));
-    }
-    canvas.drawCircle(at(hole.cup), GolfBall.cupR * s, Paint()..color = const Color(0xFF0B0B0B));
-    // Флажок.
-    final cup = at(hole.cup);
-    canvas.drawLine(cup, cup - Offset(0, s * 0.12), Paint()..color = Colors.white..strokeWidth = 2);
-    canvas.drawPath(
-      Path()
-        ..moveTo(cup.dx, cup.dy - s * 0.12)
-        ..lineTo(cup.dx + s * 0.07, cup.dy - s * 0.1)
-        ..lineTo(cup.dx, cup.dy - s * 0.08)
-        ..close(),
-      Paint()..color = const Color(0xFFE5484D),
-    );
-
-    final b = at(ball.pos);
-    final d = drag;
-    if (d != null) {
-      final pull = ball.pos - d;
-      final power = (pull.distance * 4.5 / GolfBall.maxSpeed).clamp(0.0, 1.0);
-      final aim = Paint()
-        ..color = Color.lerp(Colors.white, const Color(0xFFE5484D), power)!
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round;
-      final dir = pull.distance == 0 ? Offset.zero : pull / pull.distance;
-      canvas.drawLine(b, b + dir * (s * 0.12 + power * s * 0.35), aim);
-    }
-    if (!ball.sunk) {
-      canvas.drawCircle(b + const Offset(1.5, 2), GolfBall.r * s, Paint()..color = const Color(0x55000000));
-      canvas.drawCircle(b, GolfBall.r * s, Paint()..color = Colors.white);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
-}
-
-// ═════════════════════════════════════════════════════════════════════════
-//  Пенальти
-// ═════════════════════════════════════════════════════════════════════════
 
 enum _KickStage { keeper, shooter, flight }
 
@@ -751,66 +707,80 @@ class PenaltyScreen extends StatefulWidget {
   State<PenaltyScreen> createState() => _PenaltyScreenState();
 }
 
-class _PenaltyScreenState extends State<PenaltyScreen> {
+class _PenaltyScreenState extends State<PenaltyScreen> with SingleTickerProviderStateMixin {
   var _series = PenaltyShootout();
   var _stage = _KickStage.keeper;
   int _keeperZone = 4;
-
-  /// Куда летит мяч: x -1..1 по ширине ворот, y 0..1 по высоте.
-  Offset? _target;
+  Offset? _target, _preview;
+  int? _pointer;
   String? _result;
-  Offset? _swipeStart;
-  Size _size = Size.zero;
+  Timer? _delay;
+  late final AnimationController _flight = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 530),
+  );
 
   int get _shooter => _series.shooter;
   int get _keeper => 1 - _shooter;
+  @override
+  void dispose() {
+    _flight.dispose();
+    _delay?.cancel();
+    super.dispose();
+  }
 
   void _restart() => setState(() {
-        _series = PenaltyShootout();
-        _stage = _KickStage.keeper;
-        _target = null;
-        _result = null;
-      });
-
+    _delay?.cancel();
+    _flight.reset();
+    _series = PenaltyShootout();
+    _stage = _KickStage.keeper;
+    _target = _preview = null;
+    _pointer = null;
+    _result = null;
+  });
   void _pickZone(int z) => setState(() {
-        _keeperZone = z;
-        _stage = _KickStage.shooter;
-      });
+    _keeperZone = z;
+    _stage = _KickStage.shooter;
+  });
 
-  /// Свайп от мяча к воротам: направление — куда, длина — высота удара.
-  void _shoot(Offset end) {
-    final start = _swipeStart;
-    _swipeStart = null;
-    if (start == null || _stage != _KickStage.shooter) return;
-    final d = end - start;
-    if (d.dy > -30) return;
-    final x = d.dx / (_size.width * 0.32);
-    final y = (-d.dy - _size.height * 0.18) / (_size.height * 0.32);
-    final result = Penalty.resolve(x: x, y: y, keeperZone: _keeperZone);
-    HapticFeedback.mediumImpact();
+  void _shoot(Offset end, Rect goal) {
+    _pointer = null;
+    if (end.dy > goal.bottom + goal.height * .28) {
+      setState(() => _preview = null);
+      return;
+    }
+    final x = (end.dx - goal.center.dx) / (goal.width * .5);
+    final y = (goal.bottom - end.dy) / goal.height;
+    final outcome = Penalty.resolve(x: x, y: y, keeperZone: _keeperZone);
     setState(() {
-      _target = Offset(x, y);
+      _preview = null;
+      _target = Offset(x.clamp(-1.35, 1.35), y.clamp(-.25, 1.4));
       _stage = _KickStage.flight;
-      _result = result.label;
     });
-    Future.delayed(const Duration(milliseconds: 1500), () {
-      if (!mounted) return;
-      setState(() {
-        _series.record(result.goal);
-        _stage = _KickStage.keeper;
-        _target = null;
-        _result = null;
+    _flight.forward(from: 0).then((_) {
+      if (!mounted || _stage != _KickStage.flight) return;
+      HapticFeedback.mediumImpact();
+      setState(() => _result = outcome.label);
+      _delay = Timer(const Duration(milliseconds: 920), () {
+        if (!mounted) return;
+        setState(() {
+          _series.record(outcome.goal);
+          _stage = _KickStage.keeper;
+          _target = null;
+          _result = null;
+          _flight.reset();
+        });
+        final w = _series.winner;
+        if (w >= 0) {
+          showResult(
+            context,
+            title: 'Победил ${playerNames[w]}!',
+            subtitle: 'Голов · ${_series.goals(0)} – ${_series.goals(1)}',
+            color: playerColors[w],
+            onAgain: _restart,
+          );
+        }
       });
-      final w = _series.winner;
-      if (w >= 0) {
-        showResult(
-          context,
-          title: 'Победил ${playerNames[w]}!',
-          subtitle: 'Голов: ${_series.goals(0)} : ${_series.goals(1)}',
-          color: playerColors[w],
-          onAgain: _restart,
-        );
-      }
     });
   }
 
@@ -825,35 +795,67 @@ class _PenaltyScreenState extends State<PenaltyScreen> {
           TurnBanner(
             player: _stage == _KickStage.keeper ? _keeper : _shooter,
             text: switch (_stage) {
-              _KickStage.keeper => 'Вратарь ${playerNames[_keeper]}: выбери угол. ${playerNames[_shooter]}, не смотри!',
-              _KickStage.shooter => 'Бьёт ${playerNames[_shooter]}: свайп от мяча в ворота',
-              _KickStage.flight => _result ?? '',
+              _KickStage.keeper => '${playerNames[_keeper]} · тайно выбери зону защиты',
+              _KickStage.shooter => '${playerNames[_shooter]} · тяни к воротам или нажми на цель',
+              _KickStage.flight => _result ?? 'Удар!',
             },
           ),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                _size = Size(box.maxWidth, box.maxHeight);
-                return Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: (e) => _swipeStart = e.localPosition,
-                  onPointerUp: (e) => _shoot(e.localPosition),
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: CustomPaint(
-                          painter: _PitchPainter(
-                            keeperZone: _stage == _KickStage.flight ? _keeperZone : null,
-                            target: _target,
-                            keeperColor: playerColors[_keeper],
-                          ),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: 1.12,
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final size = box.biggest;
+                      final g = _goalRect(size);
+                      return ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            RepaintBoundary(child: CustomPaint(painter: _Stadium())),
+                            Listener(
+                              behavior: HitTestBehavior.opaque,
+                              onPointerDown: (e) {
+                                if (_pointer != null || _stage != _KickStage.shooter) return;
+                                _pointer = e.pointer;
+                                setState(() => _preview = e.localPosition);
+                              },
+                              onPointerMove: (e) {
+                                if (e.pointer == _pointer) setState(() => _preview = e.localPosition);
+                              },
+                              onPointerUp: (e) {
+                                if (e.pointer == _pointer) _shoot(e.localPosition, g);
+                              },
+                              onPointerCancel: (e) {
+                                if (e.pointer == _pointer) {
+                                  setState(() {
+                                    _pointer = null;
+                                    _preview = null;
+                                  });
+                                }
+                              },
+                              child: CustomPaint(
+                                painter: _PitchPainter(
+                                  _stage == _KickStage.flight ? _keeperZone : null,
+                                  _target,
+                                  _preview,
+                                  playerColors[_keeper],
+                                  _flight,
+                                ),
+                              ),
+                            ),
+                            if (_stage == _KickStage.keeper && _series.winner < 0)
+                              _ZonePicker(onPick: _pickZone, size: size),
+                          ],
                         ),
-                      ),
-                      if (_stage == _KickStage.keeper) Positioned.fill(child: _ZonePicker(onPick: _pickZone, size: _size)),
-                    ],
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+              ),
             ),
           ),
         ],
@@ -862,8 +864,8 @@ class _PenaltyScreenState extends State<PenaltyScreen> {
   }
 }
 
-/// Геометрия ворот на экране — общая для рисования и выбора зоны.
-Rect _goalRect(Size s) => Rect.fromLTWH(s.width * 0.1, s.height * 0.12, s.width * 0.8, s.height * 0.32);
+Rect _goalRect(Size size) =>
+    Rect.fromLTWH(size.width * .09, size.height * .18, size.width * .82, size.height * .315);
 
 class _ZonePicker extends StatelessWidget {
   final ValueChanged<int> onPick;
@@ -890,7 +892,13 @@ class _ZonePicker extends StatelessWidget {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => onPick(z),
-                  child: const Center(child: Text('🧤', style: TextStyle(fontSize: 26))),
+                  child: Center(
+                    child: Icon(
+                      Icons.sports_handball_rounded,
+                      color: Colors.white.withValues(alpha: .85),
+                      size: (g.height * .21).clamp(15.0, 32.0),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -900,109 +908,63 @@ class _ZonePicker extends StatelessWidget {
   }
 }
 
-class _PitchPainter extends CustomPainter {
-  final int? keeperZone;
-  final Offset? target;
-  final Color keeperColor;
-
-  _PitchPainter({required this.keeperZone, required this.target, required this.keeperColor});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF1B5E20), Color(0xFF2E7D32)],
-        ).createShader(Offset.zero & size),
-    );
-    final g = _goalRect(size);
-    // Сетка.
-    final net = Paint()
-      ..color = Colors.white24
-      ..strokeWidth = 1;
-    for (var i = 1; i < 12; i++) {
-      final x = g.left + g.width * i / 12;
-      canvas.drawLine(Offset(x, g.top), Offset(x, g.bottom), net);
-    }
-    for (var i = 1; i < 5; i++) {
-      final y = g.top + g.height * i / 5;
-      canvas.drawLine(Offset(g.left, y), Offset(g.right, y), net);
-    }
-    final post = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 6
-      ..style = PaintingStyle.stroke;
-    canvas.drawPath(
-      Path()
-        ..moveTo(g.left, g.bottom)
-        ..lineTo(g.left, g.top)
-        ..lineTo(g.right, g.top)
-        ..lineTo(g.right, g.bottom),
-      post,
-    );
-    // Вратарь: в центре или в прыжке в выбранную зону.
-    final z = keeperZone;
-    final keeper = z == null
-        ? Offset(g.center.dx, g.bottom - g.height * 0.3)
-        : Offset(g.left + (z % 3 + 0.5) * g.width / 3, g.top + (z ~/ 3 + 0.5) * g.height / 2);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromCenter(center: keeper, width: g.width / 3.4, height: g.height / 2.4),
-          const Radius.circular(12)),
-      Paint()..color = keeperColor.withValues(alpha: 0.9),
-    );
-    canvas.drawCircle(keeper - Offset(0, g.height / 3.6), g.height * 0.09, Paint()..color = const Color(0xFFFFCC80));
-
-    // Мяч: на точке или в воротах.
-    final t = target;
-    final ball = t == null
-        ? Offset(size.width / 2, size.height * 0.82)
-        : Offset(g.center.dx + t.dx * g.width / 2, g.bottom - t.dy * g.height);
-    canvas.drawCircle(ball, 16, Paint()..color = Colors.white);
-    canvas.drawCircle(ball, 6, Paint()..color = Colors.black87);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
-}
-
-/// Серия ударов: ● гол, ✕ мимо, ○ ещё не бил.
 class _Kicks extends StatelessWidget {
   final PenaltyShootout series;
-
   const _Kicks({required this.series});
-
   @override
   Widget build(BuildContext context) {
+    final first = math.max(0, series.results[0].length - PenaltyShootout.kicks);
     Widget row(int p) {
-      final r = series.results[p];
-      final n = math.max(PenaltyShootout.kicks, r.length);
-      return Row(
-        children: [
-          SizedBox(
-            width: 82,
-            child: Text(playerNames[p], style: TextStyle(color: playerColors[p], fontWeight: FontWeight.w800)),
-          ),
-          for (var i = 0; i < n; i++)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
+      final results = series.results[p];
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            Expanded(
               child: Text(
-                i >= r.length ? '○' : (r[i] ? '●' : '✕'),
-                style: TextStyle(
-                  fontSize: 18,
-                  color: i >= r.length ? AppColors.textDim : (r[i] ? const Color(0xFF30A46C) : AppColors.red),
-                ),
+                playerNames[p],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: playerColors[p], fontWeight: FontWeight.bold),
               ),
             ),
-          const Spacer(),
-          Text('${series.goals(p)}', style: TextStyle(color: AppColors.text, fontSize: 18, fontWeight: FontWeight.w900)),
-        ],
+            for (int i = first; i < first + PenaltyShootout.kicks; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Icon(
+                  i >= results.length
+                      ? Icons.circle_outlined
+                      : results[i]
+                      ? Icons.check_circle_rounded
+                      : Icons.cancel_rounded,
+                  color: i >= results.length
+                      ? AppColors.textDim
+                      : results[i]
+                      ? AppColors.green
+                      : AppColors.red,
+                  size: 17,
+                ),
+              ),
+            SizedBox(
+              width: 38,
+              child: Text(
+                '${series.goals(p)}',
+                textAlign: TextAlign.end,
+                style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w800, fontSize: 17),
+              ),
+            ),
+          ],
+        ),
       );
     }
 
-    return Padding(padding: const EdgeInsets.fromLTRB(18, 10, 18, 2), child: Column(children: [row(0), row(1)]));
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: Column(children: [row(0), row(1)]),
+      ),
+    );
   }
 }
 

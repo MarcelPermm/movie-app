@@ -186,8 +186,50 @@ class Pin {
   Offset vel = Offset.zero;
   bool down = false;
   final Offset home;
+  double fall = 0, angle = 0, angularVelocity = 0;
 
   Pin(this.home) : pos = home;
+
+  void topple(Offset impulse) {
+    if (!down) {
+      down = true;
+      angle = impulse.direction + math.pi / 2;
+      angularVelocity = impulse.dx.clamp(-4.0, 4.0) * 2;
+    }
+  }
+}
+
+/// Кривая свайпа с произвольным числом точек в координатах дорожки.
+class BowlingShot {
+  final double x, spin;
+  final Offset velocity;
+  const BowlingShot(this.x, this.velocity, this.spin);
+
+  static BowlingShot? fromPath(List<Offset> samples) {
+    if (samples.length < 2) return null;
+    final a = samples.first, d = samples.last - a;
+    if (!d.isFinite || d.dy > -.25) return null;
+    // Перпендикулярное отклонение на середине жеста, а не индекс
+    // события. На прямой нет подкрутки даже при неравномерной скорости.
+    double bend = 0;
+    for (int i = 1; i < samples.length; i++) {
+      final b = samples[i] - a;
+      if (b.dy > d.dy * .5) continue;
+      final prev = samples[i - 1] - a;
+      final offset = Offset.lerp(prev, b, (d.dy * .5 - prev.dy) / (b.dy - prev.dy))!;
+      bend = d.dx * .5 - offset.dx;
+      break;
+    }
+    final speed = (2.45 - d.dy * 1.32).clamp(2.6, 6.5);
+    final slope = (d.dx / -d.dy).clamp(-.55, .55);
+    return BowlingShot(
+      a.dx.clamp(BowlingLane.ballR, 1 - BowlingLane.ballR),
+      Offset(slope, -1) * (speed / math.sqrt(1 + slope * slope)),
+      (bend * 2.2).clamp(-.66, .66),
+    );
+  }
+
+  void launch(BowlingLane lane) => lane.launch(aimX: x, velocity: velocity, spin: spin);
 }
 
 /// Дорожка сверху: шар катится снизу вверх. Ширина 1, длина [length].
@@ -215,107 +257,136 @@ class BowlingLane {
     const headY = 0.95;
     return [
       for (var row = 0; row < 4; row++)
-        for (var k = 0; k <= row; k++)
-          Pin(Offset(0.5 + (k - row / 2) * gap, headY - row * gap * 0.87)),
+        for (var k = 0; k <= row; k++) Pin(Offset(0.5 + (k - row / 2) * gap, headY - row * gap * 0.87)),
     ];
   }
 
-  void resetRack() => pins = _rack();
+  static const _h = 1 / 360;
+  double _carry = 0;
+  int _gutter = 0;
+  bool get inGutter => _gutter != 0;
 
-  /// Убрать сбитые (между бросками фрейма) и вернуть шар.
+  void _ready() {
+    _gutter = 0;
+    ball = const Offset(.5, length - .3);
+    ballVel = Offset.zero;
+    rolling = false;
+    spin = 0;
+  }
+
+  void resetRack() {
+    pins = _rack();
+    _ready();
+  }
+
   void clearFallen() {
     pins = pins.where((p) => !p.down).map((p) => Pin(p.home)).toList();
+    _ready();
   }
 
   int get standing => pins.where((p) => !p.down).length;
 
   void launch({required double aimX, required Offset velocity, double spin = 0}) {
+    if (rolling || !aimX.isFinite || !velocity.isFinite || !spin.isFinite) return;
     ball = Offset(aimX.clamp(ballR, 1 - ballR), length - 0.3);
-    ballVel = velocity;
+    ballVel = velocity.distance > 9 ? velocity * (9 / velocity.distance) : velocity;
     this.spin = spin;
     rolling = true;
-    _time = 0;
+    _gutter = 0;
+    _time = _carry = 0;
   }
 
-  /// Шаг. Возвращает true, когда всё остановилось.
+  /// Фиксированный шаг исключает зависимость результата от кадров в секунду.
   bool step(double dt) {
     if (!rolling) return true;
-    _time += dt;
-    const sub = 4;
-    final h = dt / sub;
-    for (var s = 0; s < sub; s++) {
-      _sub(h);
-    }
-    final moving = ballVel.distance > 0.05 && ball.dy > -0.5 ||
-        pins.any((p) => p.vel.distance > 0.05);
-    if (!moving || _time > 8) {
-      rolling = false;
-      return true;
+    if (!dt.isFinite || dt <= 0) return false;
+    _carry += dt;
+    while (_carry + 1e-12 >= _h) {
+      _carry -= _h;
+      _time += _h;
+      _sub(_h);
+      if (_time > 5 ||
+          ((ballVel.distanceSquared < .0004 || ball.dy < -.5) &&
+              !pins.any((p) => p.vel.distanceSquared > .001 || (p.down && p.fall < 1)))) {
+        rolling = false;
+        return true;
+      }
     }
     return false;
   }
 
   void _sub(double dt) {
-    // Шар: подкрутка заворачивает его, пока он не дошёл до кеглей.
-    if (ball.dy > 1.2) ballVel += Offset(spin * dt, 0);
-    ball += ballVel * dt;
-
-    // Желоб: шар, ушедший за край, катится по нему мимо кеглей.
-    if (ball.dx < ballR * 0.5 || ball.dx > 1 - ballR * 0.5) {
-      ballVel = Offset(0, ballVel.dy);
-      ball = Offset(ball.dx.clamp(-0.2, 1.2), ball.dy);
+    if (ball.dy > -.5) {
+      if (!inGutter) {
+        // На сухой части дорожки сцепление сильнее и подкрутка заметнее.
+        final grip = ((length - ball.dy) / length).clamp(0.0, 1.0);
+        if (ball.dy > 1.2) ballVel += Offset(spin * (.25 + 2 * grip * grip) * dt, 0);
+        ballVel *= 1 - .058 * dt;
+      }
+      ball += ballVel * dt;
+      if (ball.dx < ballR * .5 || ball.dx > 1 - ballR * .5) {
+        _gutter = ball.dx < .5 ? -1 : 1;
+        ballVel = Offset(0, ballVel.dy);
+        final edge = _gutter < 0 ? -.055 : 1.055;
+        ball = Offset(ball.dx + (edge - ball.dx) * dt * 30, ball.dy);
+      }
     }
-
     for (final p in pins) {
+      if (!p.down) continue;
       p.pos += p.vel * dt;
-      p.vel = p.vel * math.pow(0.08, dt).toDouble();
+      p.vel *= 1 - 3.2 * dt;
+      p.fall = math.min(1.0, p.fall + dt * 7);
+      p.angle += p.angularVelocity * dt;
+      p.angularVelocity *= 1 - 3 * dt;
+      // Низкий бортик позади желобов возвращает только часть энергии.
+      if (p.pos.dx < -.08 && p.vel.dx < 0 || p.pos.dx > 1.08 && p.vel.dx > 0) {
+        p.vel = Offset(-p.vel.dx * .38, p.vel.dy * .83);
+      }
+      if (p.pos.dy < .05 && p.vel.dy < 0) p.vel = Offset(p.vel.dx * .75, -p.vel.dy * .24);
     }
-
-    void collide(Offset aPos, Offset aVel, double aR, double aMass, Pin pin, void Function(Offset) setA) {
-      final d = pin.pos - aPos;
-      final dist = d.distance;
-      final minDist = aR + pinR;
-      if (dist >= minDist || dist == 0) return;
-      final n = d / dist;
-      final rel = aVel - pin.vel;
-      final along = rel.dx * n.dx + rel.dy * n.dy;
-      if (along <= 0) return;
-      // Упругий удар: шар тяжелее кегли, поэтому почти не тормозит.
-      const pinMass = 1.0;
-      final impulse = 2 * along / (1 / aMass + 1 / pinMass);
-      setA(aVel - n * (impulse / aMass));
-      pin.vel += n * (impulse / pinMass);
-      pin.pos = aPos + n * minDist;
-      pin.down = true;
-    }
-
-    // Шар сбивает кегли (шар игнорирует сбитые, они уже летят в сторону).
-    if (ball.dx > 0 && ball.dx < 1) {
+    // Удар по нормали. Коэффициент восстановления меньше единицы,
+    // масса шара около пяти масс кегли.
+    if (!inGutter && ball.dy > -.2) {
       for (final p in pins) {
-        collide(ball, ballVel, ballR, 6, p, (v) => ballVel = v);
+        final d = p.pos - ball;
+        final contact = ballR + pinR;
+        if (d.distanceSquared >= contact * contact) continue;
+        final n = d.distance < 1e-8 ? const Offset(0, -1) : d / d.distance;
+        final rel = ballVel - p.vel;
+        final vn = rel.dx * n.dx + rel.dy * n.dy;
+        if (vn <= .04) continue;
+        final j = vn * (p.down ? 1.38 : 1.77) / 1.2;
+        ballVel -= n * (j * .2);
+        p.vel += n * j;
+        p.pos = ball + n * contact;
+        p.topple(p.vel);
       }
     }
-    // Летящие кегли сбивают соседние.
-    for (final a in pins) {
-      if (a.vel.distance < 0.15) continue;
-      for (final b in pins) {
-        if (identical(a, b)) continue;
+    // Каждую пару проверяем один раз. При падении площадь контакта
+    // кегли увеличивается. Нужен минимальный импульс для опрокидывания.
+    for (int i = 0; i < pins.length; i++) {
+      final a = pins[i];
+      for (int k = i + 1; k < pins.length; k++) {
+        final b = pins[k];
+        if (!a.down && !b.down) continue;
         final d = b.pos - a.pos;
-        if (d.distance < pinR * 2 && d.distance > 0) {
-          final n = d / d.distance;
-          final along = (a.vel - b.vel).dx * n.dx + (a.vel - b.vel).dy * n.dy;
-          if (along > 0) {
-            a.vel -= n * along;
-            b.vel += n * along;
-            b.pos = a.pos + n * pinR * 2;
-            b.down = true;
-          }
+        final contact = pinR * (2 + .32 * (a.fall + b.fall));
+        if (d.distanceSquared >= contact * contact) continue;
+        final n = d.distance < 1e-8 ? const Offset(1, 0) : d / d.distance;
+        final rel = a.vel - b.vel;
+        final vn = rel.dx * n.dx + rel.dy * n.dy;
+        if (vn <= 0) continue;
+        final j = n * (.84 * vn);
+        if (vn > .19) {
+          a.topple(j * -1);
+          b.topple(j);
         }
+        if (a.down) a.vel -= j;
+        if (b.down) b.vel += j;
+        final depth = contact - d.distance;
+        if (a.down) a.pos -= n * (b.down ? depth * .5 : depth);
+        if (b.down) b.pos += n * (a.down ? depth * .5 : depth);
       }
-    }
-    // Кегля, вылетевшая за дорожку, — тоже сбита.
-    for (final p in pins) {
-      if (p.pos.dx < 0 || p.pos.dx > 1 || p.pos.dy < 0) p.down = true;
     }
   }
 }
@@ -402,77 +473,92 @@ class GolfBall {
 
   GolfBall(this.hole) : pos = hole.start;
 
-  bool get moving => vel.distance > 0.01;
+  static const _h = 1 / 240;
+  double _carry = 0;
+  bool get moving => vel.distanceSquared > 1e-6;
 
   void hit(Offset v) {
-    final s = v.distance;
-    vel = s > maxSpeed ? v / s * maxSpeed : v;
+    if (sunk || !v.isFinite) return;
+    _carry = 0;
+    final speed = v.distance;
+    vel = speed > maxSpeed ? v * (maxSpeed / speed) : v;
   }
 
-  /// Шаг физики. Возвращает true, когда мяч остановился или в лунке.
   bool step(double dt) {
-    if (sunk) return true;
-    const sub = 6;
-    for (var i = 0; i < sub; i++) {
-      _sub(dt / sub);
-      if (sunk) return true;
-    }
-    if (!moving) {
-      vel = Offset.zero;
-      return true;
+    if (sunk || !moving) return true;
+    if (dt <= 0 || !dt.isFinite) return false;
+    _carry += dt;
+    while (_carry + 1e-12 >= _h) {
+      _carry -= _h;
+      _sub(_h);
+      if (sunk || !moving) {
+        vel = Offset.zero;
+        return true;
+      }
     }
     return false;
   }
 
+  /// Прогноз проходит через те же столкновения и участки песка, что и удар.
+  List<Offset> preview(Offset velocity) {
+    final probe = GolfBall(hole)..pos = pos;
+    probe.hit(velocity);
+    final path = <Offset>[];
+    for (int i = 0; i < 26; i++) {
+      final done = probe.step(1 / 35);
+      path.add(probe.pos);
+      if (done) break;
+    }
+    return path;
+  }
+
+  void _bounce(Offset n, double penetration) {
+    pos += n * penetration;
+    final dot = vel.dx * n.dx + vel.dy * n.dy;
+    if (dot < 0) vel = (vel - n * (1.81 * dot)) * .985;
+  }
+
   void _sub(double dt) {
-    final inSand = hole.sand.any((s) => s.contains(pos));
-    final drag = inSand ? 0.02 : 0.35; // доля скорости, остающаяся за секунду
-    vel = vel * math.pow(drag, dt).toDouble();
-    pos += vel * dt;
-
-    // Борта поля.
-    if (pos.dx < r) {
-      pos = Offset(r, pos.dy);
-      vel = Offset(-vel.dx * 0.8, vel.dy);
-    } else if (pos.dx > 1 - r) {
-      pos = Offset(1 - r, pos.dy);
-      vel = Offset(-vel.dx * 0.8, vel.dy);
-    }
-    if (pos.dy < r) {
-      pos = Offset(pos.dx, r);
-      vel = Offset(vel.dx, -vel.dy * 0.8);
-    } else if (pos.dy > hole.length - r) {
-      pos = Offset(pos.dx, hole.length - r);
-      vel = Offset(vel.dx, -vel.dy * 0.8);
-    }
-
-    // Стенки: отражаем по оси наименьшего проникновения.
-    for (final w in hole.walls) {
-      final grown = w.inflate(r);
-      if (!grown.contains(pos)) continue;
-      final dl = pos.dx - grown.left, dr = grown.right - pos.dx;
-      final dtp = pos.dy - grown.top, db = grown.bottom - pos.dy;
-      final m = [dl, dr, dtp, db].reduce(math.min);
-      if (m == dl) {
-        pos = Offset(grown.left, pos.dy);
-        vel = Offset(-vel.dx.abs() * 0.8, vel.dy);
-      } else if (m == dr) {
-        pos = Offset(grown.right, pos.dy);
-        vel = Offset(vel.dx.abs() * 0.8, vel.dy);
-      } else if (m == dtp) {
-        pos = Offset(pos.dx, grown.top);
-        vel = Offset(vel.dx, -vel.dy.abs() * 0.8);
+    final sand = hole.sand.any((s) => s.contains(pos));
+    // Сопротивление качению останавливает мяч за конечное время.
+    final v = vel.distance;
+    final next = math.max(0.0, v - (sand ? 1.48 + 2.55 * v : .41 + .49 * v) * dt);
+    pos += vel * (dt * (1 + next / v) * .5);
+    vel *= next / v;
+    if (pos.dx < r) _bounce(const Offset(1, 0), r - pos.dx);
+    if (pos.dx > 1 - r) _bounce(const Offset(-1, 0), pos.dx - 1 + r);
+    if (pos.dy < r) _bounce(const Offset(0, 1), r - pos.dy);
+    if (pos.dy > hole.length - r) _bounce(const Offset(0, -1), pos.dy - hole.length + r);
+    for (final wall in hole.walls) {
+      // Ближайшая точка прямоугольника даёт плавную нормаль на углах.
+      final contact = Offset(pos.dx.clamp(wall.left, wall.right), pos.dy.clamp(wall.top, wall.bottom));
+      final d = pos - contact;
+      if (d.distanceSquared >= r * r) continue;
+      if (d.distanceSquared > 1e-15) {
+        _bounce(d / d.distance, r - d.distance);
       } else {
-        pos = Offset(pos.dx, grown.bottom);
-        vel = Offset(vel.dx, vel.dy.abs() * 0.8);
+        final faces = [
+          (pos.dx - wall.left, const Offset(-1, 0)),
+          (wall.right - pos.dx, const Offset(1, 0)),
+          (pos.dy - wall.top, const Offset(0, -1)),
+          (wall.bottom - pos.dy, const Offset(0, 1)),
+        ];
+        final nearest = faces.reduce((a, b) => a.$1 < b.$1 ? a : b);
+        _bounce(nearest.$2, r + nearest.$1);
       }
     }
-
-    // Лунка: мяч падает, если достаточно медленный; быстрый перескакивает.
-    if ((pos - hole.cup).distance < cupR && vel.distance < 1.1) {
-      sunk = true;
-      pos = hole.cup;
-      vel = Offset.zero;
+    final delta = hole.cup - pos;
+    final gap = delta.distance;
+    if (gap < cupR) {
+      // Касательный удар о край при большой скорости не засчитывается.
+      final capture = 1.1 * math.sqrt(1 - gap * gap / (cupR * cupR));
+      if (vel.distance < capture) {
+        pos = hole.cup;
+        vel = Offset.zero;
+        sunk = true;
+      } else {
+        vel += delta * (dt * 48);
+      }
     }
   }
 }
@@ -505,7 +591,10 @@ class GolfMatch {
 
   List<int> get leaders {
     final best = [for (var p = 0; p < players; p++) total(p)].reduce(math.min);
-    return [for (var p = 0; p < players; p++) if (total(p) == best) p];
+    return [
+      for (var p = 0; p < players; p++)
+        if (total(p) == best) p,
+    ];
   }
 }
 
@@ -522,7 +611,11 @@ class Penalty {
     return row * 3 + col;
   }
 
-  static ({bool goal, String label}) resolve({required double x, required double y, required int keeperZone}) {
+  static ({bool goal, String label}) resolve({
+    required double x,
+    required double y,
+    required int keeperZone,
+  }) {
     if (x.abs() > 1 || y > 1 || y < 0) return (goal: false, label: 'Мимо!');
     if (zoneOf(x, y) == keeperZone) return (goal: false, label: 'Вратарь взял!');
     return (goal: true, label: 'ГОЛ!');

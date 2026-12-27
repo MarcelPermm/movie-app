@@ -121,7 +121,7 @@ class MoreScreen extends StatelessWidget {
         // неудобно.
         _Feature(
           emoji: '🎲',
-          title: 'Игры на одном телефоне · 2–4 игрока',
+          title: 'Игры · одному или в компании',
           colors: const [Color(0xFF3E8BFF), Color(0xFF8E7CFF)],
           onTap: () => Navigator.of(context).push(sectionRoute(const GamesScreen())),
         ),

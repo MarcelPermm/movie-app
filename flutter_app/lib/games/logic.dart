@@ -19,13 +19,18 @@ class TicTacToe {
   bool get isOver => winner != -1 || isDraw;
 
   static const _lines = [
-    [0, 1, 2], [3, 4, 5], [6, 7, 8],
-    [0, 3, 6], [1, 4, 7], [2, 5, 8],
-    [0, 4, 8], [2, 4, 6],
+    [0, 1, 2],
+    [3, 4, 5],
+    [6, 7, 8],
+    [0, 3, 6],
+    [1, 4, 7],
+    [2, 5, 8],
+    [0, 4, 8],
+    [2, 4, 6],
   ];
 
   bool play(int index) {
-    if (isOver || cells[index] != -1) return false;
+    if (isOver || index < 0 || index >= cells.length || cells[index] != -1) return false;
     cells[index] = turn;
     for (final line in _lines) {
       if (line.every((i) => cells[i] == turn)) {
@@ -36,6 +41,34 @@ class TicTacToe {
     }
     turn = 1 - turn;
     return true;
+  }
+
+  /// Prefer a fast win or a delayed loss. Work on a copy so hints cannot
+  /// advance the real match while the opponent is thinking.
+  int? botMove() {
+    if (isOver) return null;
+    final board = [...cells];
+    const order = [4, 0, 2, 6, 8, 1, 3, 5, 7];
+    (int, int?) search(int player, int depth, int alpha, int beta) {
+      var best = -100;
+      int? move;
+      for (final i in order) {
+        if (board[i] != -1) continue;
+        board[i] = player;
+        final won = _lines.any((line) => line.every((p) => board[p] == player));
+        final value = won ? 10 - depth : -search(1 - player, depth + 1, -beta, -alpha).$1;
+        board[i] = -1;
+        if (value > best) {
+          best = value;
+          move = i;
+        }
+        alpha = math.max(alpha, best);
+        if (alpha >= beta) break;
+      }
+      return (move == null ? 0 : best, move);
+    }
+
+    return search(turn, 0, -100, 100).$2;
   }
 }
 
@@ -55,7 +88,63 @@ class ConnectFour {
   bool get isDraw => winner == -1 && moves == rows * cols;
   bool get isOver => winner != -1 || isDraw;
 
-  bool canDrop(int col) => !isOver && grid[0][col] == -1;
+  bool canDrop(int col) => col >= 0 && col < cols && !isOver && grid[0][col] == -1;
+
+  /// Check both attack and defence, centre first. Bound the search to
+  /// four plies and update only the column being explored.
+  int? botMove() {
+    if (isOver) return null;
+    final board = [
+      for (final row in grid) [...row],
+    ];
+    final empty = [for (var c = 0; c < cols; c++) board.where((r) => r[c] == -1).length];
+    const order = [3, 2, 4, 1, 5, 0, 6];
+    const directions = [(1, 0), (0, 1), (1, 1), (1, -1)];
+    int chain(int r, int c, int who) {
+      var best = 1;
+      for (final (dr, dc) in directions) {
+        var length = 1;
+        for (final sign in [-1, 1]) {
+          var y = r + dr * sign, x = c + dc * sign;
+          while (y >= 0 && y < rows && x >= 0 && x < cols && board[y][x] == who) {
+            length++;
+            y += dr * sign;
+            x += dc * sign;
+          }
+        }
+        best = math.max(best, length);
+      }
+      return best;
+    }
+
+    (int, int?) search(int player, int depth, int alpha, int beta) {
+      int? move;
+      var best = -100000;
+      for (final c in order) {
+        if (empty[c] == 0) continue;
+        final r = --empty[c];
+        board[r][c] = player;
+        final run = chain(r, c, player);
+        var value = run * run + 3 - (c - 3).abs();
+        if (run >= 4) {
+          value = 10000 + depth * 100;
+        } else if (depth > 1) {
+          value -= search(1 - player, depth - 1, value - beta, value - alpha).$1;
+        }
+        board[r][c] = -1;
+        empty[c]++;
+        if (value > best) {
+          best = value;
+          move = c;
+        }
+        alpha = math.max(best, alpha);
+        if (alpha >= beta || run >= 4) break;
+      }
+      return (move == null ? 0 : best, move);
+    }
+
+    return search(turn, 4, -100000, 100000).$2;
+  }
 
   /// Бросить фишку в столбец. Возвращает строку, куда она упала, или null.
   int? drop(int col) {
@@ -103,12 +192,10 @@ class DotsAndBoxes {
   final int players;
 
   /// Горизонтальные линии: (size+1) рядов по size отрезков.
-  late final List<List<int>> horizontal =
-      List.generate(size + 1, (_) => List.filled(size, -1));
+  late final List<List<int>> horizontal = List.generate(size + 1, (_) => List.filled(size, -1));
 
   /// Вертикальные линии: size рядов по (size+1) отрезков.
-  late final List<List<int>> vertical =
-      List.generate(size, (_) => List.filled(size + 1, -1));
+  late final List<List<int>> vertical = List.generate(size, (_) => List.filled(size + 1, -1));
 
   /// Владелец квадрата или -1.
   late final List<List<int>> boxes = List.generate(size, (_) => List.filled(size, -1));
@@ -125,7 +212,10 @@ class DotsAndBoxes {
   /// Лидеры (может быть ничья между несколькими).
   List<int> get leaders {
     final best = scores.reduce(math.max);
-    return [for (var i = 0; i < players; i++) if (scores[i] == best) i];
+    return [
+      for (var i = 0; i < players; i++)
+        if (scores[i] == best) i,
+    ];
   }
 
   bool _complete(int r, int c) =>
@@ -142,9 +232,7 @@ class DotsAndBoxes {
     lines[r][c] = turn;
 
     // Линия может замкнуть один или два соседних квадрата.
-    final touched = isHorizontal
-        ? [(r - 1, c), (r, c)]
-        : [(r, c - 1), (r, c)];
+    final touched = isHorizontal ? [(r - 1, c), (r, c)] : [(r, c - 1), (r, c)];
     var closed = 0;
     for (final (br, bc) in touched) {
       if (br < 0 || bc < 0 || br >= size || bc >= size) continue;
@@ -178,8 +266,7 @@ class ReactionMatch {
   ReactionMatch({this.players = 2, this.target = 5});
 
   /// Сколько ждать сигнала: от 1,5 до 5 секунд.
-  static Duration randomDelay(math.Random rng) =>
-      Duration(milliseconds: 1500 + rng.nextInt(3500));
+  static Duration randomDelay(math.Random rng) => Duration(milliseconds: 1500 + rng.nextInt(3500));
 
   void startRound() {
     roundWinner = -1;
@@ -239,8 +326,7 @@ class WordsMatch {
 
   String get current => _deck[_next % _deck.length];
 
-  int get roundScore =>
-      roundLog.fold(0, (sum, e) => sum + (e.$2 ? 1 : (skipPenalty ? -1 : 0)));
+  int get roundScore => roundLog.fold(0, (sum, e) => sum + (e.$2 ? 1 : (skipPenalty ? -1 : 0)));
 
   void guessed() {
     roundLog.add((current, true));
@@ -272,7 +358,10 @@ class WordsMatch {
     if (team != 0) return -1;
     final best = scores.reduce(math.max);
     if (best < target) return -1;
-    final leaders = [for (var i = 0; i < teams; i++) if (scores[i] == best) i];
+    final leaders = [
+      for (var i = 0; i < teams; i++)
+        if (scores[i] == best) i,
+    ];
     return leaders.length == 1 ? leaders.first : -1;
   }
 }
