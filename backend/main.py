@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from passlib.context import CryptContext
 
 import database
+import budget_cloud
 import recommender
 import imdb_loader
 import wrapped
@@ -141,6 +142,7 @@ async def ai_complete(prompt: str, max_tokens: int = 2500, temperature: float = 
 
 
 app = FastAPI(title="Movie Recommender API")
+app.include_router(budget_cloud.routes)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # Общий HTTP-клиент с переиспользуемым пулом соединений (избегаем нового
@@ -255,6 +257,7 @@ async def startup():
     global http_client
     http_client = httpx.AsyncClient(timeout=15, limits=httpx.Limits(max_keepalive_connections=20, max_connections=100))
     database.init_db()
+    budget_cloud.init_schema()
     database.init_imdb_map_table()
     database.init_books_tables()
     database.init_tasks_table()
@@ -483,11 +486,13 @@ def normalize_tv(item: dict) -> dict:
 # ─── Авторизация ──────────────────────────────────────────────────────────────
 
 class RegisterRequest(BaseModel):
+    budget_sync: bool = False
     username:     str
     display_name: str
     password:     str
 
 class LoginRequest(BaseModel):
+    budget_sync: bool = False
     username: str
     password: str = ""
 
@@ -504,6 +509,8 @@ def register(req: RegisterRequest):
     user = database.create_user(username, display_name, hashed)
     if not user:
         raise HTTPException(409, "Такой логин уже занят")
+    if req.budget_sync:
+        user["budget_session"] = budget_cloud.start_session(user["id"])
     return user
 
 @app.post("/auth/login")
@@ -515,7 +522,10 @@ def login(req: LoginRequest):
     if user.get("password_hash"):
         if not pwd_context.verify(req.password, user["password_hash"]):
             raise HTTPException(401, "Неверный пароль")
-    return {"id": user["id"], "username": user["username"], "display_name": user["display_name"]}
+    result = {"id": user["id"], "username": user["username"], "display_name": user["display_name"]}
+    if req.budget_sync:
+        result["budget_session"] = budget_cloud.start_session(user["id"])
+    return result
 
 @app.get("/auth/user/{user_id}")
 def get_user(user_id: int):
