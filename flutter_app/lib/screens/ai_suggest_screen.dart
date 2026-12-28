@@ -19,12 +19,14 @@ class AiSuggestTab<T> extends StatefulWidget {
 
   final String hint;
   final String emptyEmoji;
+  final String prompt;
 
   const AiSuggestTab({
     super.key,
     required this.fetch,
     required this.cardBuilder,
     this.examples = const [],
+    this.prompt = 'Опиши настроение или жанр — и получишь подборку\nпод то, что ты уже смотрел.',
     this.hint = 'Например: что-нибудь медленное и осеннее',
     this.emptyEmoji = '✦',
   });
@@ -41,8 +43,10 @@ class _AiSuggestTabState<T> extends State<AiSuggestTab<T>> {
   /// Успел ли пользователь хоть раз нажать кнопку — от этого зависит,
   /// что показывать вместо результатов: приглашение или «ничего не нашлось».
   bool _ran = false;
+  String _lastQuery = '';
 
   Future<void> _run(String query) async {
+    _lastQuery = query;
     setState(() {
       _busy = true;
       _error = null;
@@ -67,12 +71,7 @@ class _AiSuggestTabState<T> extends State<AiSuggestTab<T>> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        AiQueryBar(
-          hint: widget.hint,
-          busy: _busy,
-          examples: widget.examples,
-          onSubmit: _run,
-        ),
+        AiQueryBar(hint: widget.hint, busy: _busy, examples: widget.examples, onSubmit: _run),
         const Divider(height: 1),
         Expanded(child: _buildBody()),
       ],
@@ -87,7 +86,7 @@ class _AiSuggestTabState<T> extends State<AiSuggestTab<T>> {
         emoji: '⚠',
         text: _error!,
         color: AppColors.red,
-        action: TextButton(onPressed: () => _run(''), child: const Text('Попробовать ещё раз')),
+        action: TextButton(onPressed: () => _run(_lastQuery), child: const Text('Попробовать ещё раз')),
       );
     }
 
@@ -96,7 +95,7 @@ class _AiSuggestTabState<T> extends State<AiSuggestTab<T>> {
         emoji: widget.emptyEmoji,
         text: _ran
             ? 'Ничего не подобралось. Попробуй сформулировать иначе —\nобезьянка каждый раз предлагает разное.'
-            : 'Опиши настроение или жанр — и получишь подборку\nпод то, что ты уже смотрел.',
+            : widget.prompt,
       );
     }
 
@@ -126,12 +125,7 @@ class _Message extends StatelessWidget {
   final Color? color;
   final Widget? action;
 
-  const _Message({
-    required this.emoji,
-    required this.text,
-    this.color,
-    this.action,
-  });
+  const _Message({required this.emoji, required this.text, this.color, this.action});
 
   @override
   Widget build(BuildContext context) {

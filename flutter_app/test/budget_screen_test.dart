@@ -119,6 +119,27 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('На телефоне три последние операции, повтор заполняет магазин, аналитику можно раскрыть', (
+    tester,
+  ) async {
+    await render(tester, width: 390);
+    expect(find.text('Последние траты'), findsOneWidget);
+    expect(find.byTooltip('Повторить трату'), findsNWidgets(3));
+    expect(find.text('Лента'), findsNothing);
+    await tester.tap(find.byTooltip('Повторить трату').first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text, isEmpty);
+    expect(find.text('ВкусВилл'), findsWidgets);
+    expect(api.saved, isNull);
+    await tester.tapAt(const Offset(7, 8));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Аналитика'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Аналитика'));
+    await tester.pumpAndSettle();
+    expect(find.text('Скрыть аналитику'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('Вход в разбор из бюджета и возврат к исходному месяцу', (tester) async {
     await render(tester);
     await tester.tap(find.byTooltip('Разобрать бюджет с ИИ'));

@@ -31,6 +31,19 @@ void main() {
       await files.root.delete(recursive: true);
     });
 
+    test('Проверка перед поездкой отличает рабочую пару, повреждённые субтитры и один VTT', () async {
+      final item=await MovieTransfer().save(files,title:'Серия',video:XFile.fromData(media),
+          subtitles:XFile.fromData(subtitles));
+      expect(await checkLocalMovie(item),TripReadiness.ready);
+      await item.subs.writeAsString('WEBVTT');
+      expect(await checkLocalMovie(item),TripReadiness.badCaptions);
+      await item.subs.writeAsString(asVtt(utf8.decode(subtitles)));
+      await item.video.delete();
+      expect(await checkLocalMovie(item),TripReadiness.badVideo);
+      final videoOnly=await MovieTransfer().save(files,title:'Видео',video:XFile.fromData(media));
+      expect(await checkLocalMovie(videoOnly),TripReadiness.noCaptions);
+    });
+
     test('local import with SRT and local offline player, seeking and isolation', () async {
       final saved = await MovieTransfer().save(
         files,

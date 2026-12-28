@@ -205,9 +205,7 @@ class _BudgetPlanScreenState extends State<BudgetPlanScreen> {
       if (target != nextBudgetMonth(DateTime.now())) throw StateError('Date changed');
       await repo.confirmLimits(user: uid, target: target, changes: changes);
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('${planTitle(target)} сохранён')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${planTitle(target)} сохранён')));
       Navigator.pop(context);
     } on Object {
       if (mounted) {
@@ -397,13 +395,18 @@ class _BudgetPlanScreenState extends State<BudgetPlanScreen> {
   }
 
   Widget _overview(PlanDraft d) {
-    final free = d.remaining;
+    final free = _afterConfirmation(d);
+    final limits = d.committed(selected) - d.plan.trips;
     return PlannerPanel(
       accent: free < 0 ? AppColors.red : AppColors.green,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _note(free < 0 ? 'В черновике не хватает' : 'Свободно в черновике'),
+          _note('После подтверждения'),
+          Text(
+            free < 0 ? 'Не хватает' : 'Свободно',
+            style: TextStyle(color: free < 0 ? AppColors.red : AppColors.green),
+          ),
           const SizedBox(height: 6),
           Align(
             alignment: Alignment.centerLeft,
@@ -426,7 +429,7 @@ class _BudgetPlanScreenState extends State<BudgetPlanScreen> {
                     for (final part in [
                       (d.savings, AppColors.blue),
                       (d.plan.trips, AppColors.textDim),
-                      (d.total - d.plan.trips, AppColors.gold),
+                      (limits, AppColors.gold),
                       (free, AppColors.green),
                     ])
                       if (part.$1 > 0)
@@ -443,7 +446,21 @@ class _BudgetPlanScreenState extends State<BudgetPlanScreen> {
           _pair('Доход', formatMoney(d.income)),
           _pair('Накопления', formatMoney(d.savings), color: AppColors.blue),
           _pair('Поездки', formatMoney(d.plan.trips), color: AppColors.textDim),
-          _pair('Все предложенные лимиты', formatMoney(d.total - d.plan.trips), color: AppColors.gold),
+          _pair('Лимиты с учётом выбора', formatMoney(limits), color: AppColors.gold),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Сравнить'),
+            children: [
+              _pair('Если ничего не менять', formatMoney(d.income - d.savings - d.plan.existingTotal)),
+              _pair('Если принять весь черновик', formatMoney(d.remaining)),
+              _pair('После подтверждения выбранного', formatMoney(free)),
+              const Divider(),
+              for (final c in d.plan.categories.where(
+                (c) => !selected.contains(c.id) && c.existing != d.caps[c.id],
+              ))
+                _pair('${c.name} · без изменений', formatMoney(c.existing)),
+            ],
+          ),
           if (free < 0)
             _note(
               'Проверьте обязательные суммы и цель. Автоматически они не уменьшаются.',
@@ -585,7 +602,7 @@ class _BudgetPlanScreenState extends State<BudgetPlanScreen> {
                       const SizedBox(height: 4),
                       _note(
                         [
-                          'Сейчас ${formatMoney(c.existing)}',
+                          '${checked ? 'Сейчас' : 'Останется'} ${formatMoney(c.existing)}',
                           if (c.occurrences > 0) 'По истории ${formatMoney(c.reference)}',
                           if (source.isNotEmpty) source,
                           if (c.ids.length > 1) 'Общий лимит для ${c.ids.length} категорий',
@@ -607,8 +624,10 @@ class _BudgetPlanScreenState extends State<BudgetPlanScreen> {
     );
   }
 
+  int _afterConfirmation(PlanDraft d) => d.income - d.savings - d.committed(selected);
+
   Widget _footer(PlanDraft d) {
-    final balance = d.income - d.savings - d.committed(selected);
+    final balance = _afterConfirmation(d);
     final canSave = balance >= 0 && selected.isNotEmpty && !saving && user != null;
     return Material(
       color: AppColors.surface,
@@ -627,18 +646,15 @@ class _BudgetPlanScreenState extends State<BudgetPlanScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (selected.isEmpty)
-                          _note('Отметьте лимиты для сохранения')
-                        else ...[
-                          _note('Выбрано · ${selected.length}'),
-                          Text(
-                            '${balance < 0 ? 'Не хватает' : 'Свободно'} ${formatMoney(balance.abs()).replaceAll(' ', '\u00a0')}',
-                            style: TextStyle(
-                              color: balance < 0 ? AppColors.red : AppColors.green,
-                              fontWeight: FontWeight.w600,
-                            ),
+                        _note('После подтверждения'),
+                        Text(
+                          '${balance < 0 ? 'Не хватает' : 'Свободно'} ${formatMoney(balance.abs()).replaceAll(' ', '\u00a0')}',
+                          style: TextStyle(
+                            color: balance < 0 ? AppColors.red : AppColors.green,
+                            fontWeight: FontWeight.w600,
                           ),
-                        ],
+                        ),
+                        _note(selected.isEmpty ? 'Выберите лимиты' : 'Выбрано · ${selected.length}'),
                       ],
                     ),
                   ),

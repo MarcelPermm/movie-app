@@ -18,11 +18,23 @@ class _TopicTestState extends State<_TopicTest> {
   String? selected;
   bool busy = false;
   final scroll = ScrollController();
+  final input = TextEditingController();
+  bool writing = false, checkpoint = false;
+  int get approach => ((scores.length - (selected == null ? 0 : 1)) ~/ 10 + 1).clamp(1, 10);
+  int get inBlock => (scores.length - (approach - 1) * 10).clamp(0, 10);
+
+  void checkWritten() {
+    final value = normalAnswer(input.text);
+    if (value.isEmpty || index < 0) return;
+    final current = words[index];
+    respond(value == normalAnswer(current.word(a.language)) ? current.ru : '');
+  }
 
   @override
   void dispose() {
     unawaited(stopSpeech());
     scroll.dispose();
+    input.dispose();
     super.dispose();
   }
 
@@ -45,7 +57,13 @@ class _TopicTestState extends State<_TopicTest> {
   void next() {
     unawaited(stopSpeech());
     if (scroll.hasClients) scroll.jumpTo(0);
+    if (selected != null && scores.length % 10 == 0 && scores.length < 100 && !checkpoint) {
+      setState(() => checkpoint = true);
+      return;
+    }
     setState(() {
+      checkpoint = false;
+      input.clear();
       index = words.indexWhere((w) => !scores.containsKey(w.id));
       choices = null;
       selected = null;
@@ -58,6 +76,10 @@ class _TopicTestState extends State<_TopicTest> {
     final known = scores.values.where((s) => s).length;
     final checked = selected != null;
     final right = word != null && selected == word.ru;
+    final step = approach;
+    final block = words.skip((step - 1) * 10).take(10);
+    final wrong = block.where((w) => scores[w.id] == false).map((w) => 'topic/${w.id}').toSet();
+    final missed = a.deck.where((e) => wrong.contains(e.id)).toList();
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: AppBar(title: Text(chapterTitles[chapter], style: AppText.display(21, height: 1.3))),
@@ -74,7 +96,7 @@ class _TopicTestState extends State<_TopicTest> {
                   children: [
                     Expanded(
                       child: Text(
-                        'Тест слов  ·  ${scores.length} из 100',
+                        'Подход $step из 10  ·  $inBlock/10',
                         style: AppText.display(18, height: 1.3),
                       ),
                     ),
@@ -84,14 +106,35 @@ class _TopicTestState extends State<_TopicTest> {
                 ),
                 const SizedBox(height: 12),
                 LinearProgressIndicator(
-                  value: scores.length / 100,
+                  value: inBlock / 10,
                   color: AppColors.gold,
                   backgroundColor: AppColors.surfaceHigh,
                   minHeight: 6,
                   borderRadius: BorderRadius.circular(5),
                 ),
                 _gutter,
-                if (word == null) ...[
+                if (checkpoint) ...[
+                  MonkeyBuddy(size: 86, happy: true, accessory: a.accessory),
+                  _gutter,
+                  Text(
+                    'Готово ${scores.length} из 100',
+                    textAlign: TextAlign.center,
+                    style: AppText.display(24),
+                  ),
+                  _gutter,
+                  Text(
+                    'За этот подход верно ${10 - wrong.length} из 10. Можно сделать перерыв, ответы сохранены.',
+                    style: _sub(16),
+                  ),
+                  _gutter,
+                  FilledButton(onPressed: next, child: const Text('Ещё 10 слов')),
+                  if (missed.isNotEmpty)
+                    OutlinedButton(
+                      onPressed: () => _practice(context, a, missed),
+                      child: Text('Повторить ошибки · ${math.min(5, missed.length)}'),
+                    ),
+                  TextButton(onPressed: () => Navigator.pop(context), child: const Text('На сегодня хватит')),
+                ] else if (word == null) ...[
                   MonkeyBuddy(size: 90, happy: true, accessory: a.accessory),
                   Text(
                     '$known из 100 подтверждено',
@@ -106,6 +149,11 @@ class _TopicTestState extends State<_TopicTest> {
                     style: _sub(16),
                   ),
                   _gutter,
+                  if (missed.isNotEmpty)
+                    OutlinedButton(
+                      onPressed: () => _practice(context, a, missed),
+                      child: const Text('Повторить ошибки последнего подхода'),
+                    ),
                   FilledButton(onPressed: () => Navigator.pop(context), child: const Text('К курсу')),
                   TextButton(
                     onPressed: busy
@@ -146,23 +194,24 @@ class _TopicTestState extends State<_TopicTest> {
                                       style: const TextStyle(color: _amber, fontWeight: FontWeight.w600),
                                     ),
                                   ),
-                                  IconButton(
-                                    onPressed: () async {
-                                      if (!await speakLine(a.language, word.word(a.language)) &&
-                                          context.mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          const SnackBar(content: Text('Голос для этого языка недоступен')),
-                                        );
-                                      }
-                                    },
-                                    tooltip: 'Послушать слово',
-                                    icon: const Icon(Icons.volume_up_outlined, color: Colors.white),
-                                  ),
+                                  if (!writing || checked)
+                                    IconButton(
+                                      onPressed: () async {
+                                        if (!await speakLine(a.language, word.word(a.language)) &&
+                                            context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('Голос для этого языка недоступен')),
+                                          );
+                                        }
+                                      },
+                                      tooltip: 'Послушать слово',
+                                      icon: const Icon(Icons.volume_up_outlined, color: Colors.white),
+                                    ),
                                 ],
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                word.word(a.language),
+                                writing ? word.ru : word.word(a.language),
                                 style: AppText.display(30, height: 1.24, color: Colors.white),
                               ),
                               const SizedBox(height: 8),
@@ -173,7 +222,37 @@ class _TopicTestState extends State<_TopicTest> {
                     ),
                   ),
                   _gutter,
-                  if (choices == null && !checked) ...[
+                  if (!checked && a.level != SkillLevel.basic && choices == null)
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final mode in [false, true])
+                          ChoiceChip(
+                            label: Text(mode ? 'Вписать слово' : 'Выбрать перевод'),
+                            selected: mode == writing,
+                            onSelected: (_) => setState(() {
+                              input.clear();
+                              writing = mode;
+                            }),
+                          ),
+                      ],
+                    ),
+                  if (writing && !checked) ...[
+                    _gutter,
+                    TextField(
+                      controller: input,
+                      autofocus: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: InputDecoration(
+                        labelText: a.language == StudyLanguage.en ? 'По-английски' : 'По-испански',
+                      ),
+                      onSubmitted: (_) => checkWritten(),
+                    ),
+                    _gutter,
+                    FilledButton(onPressed: checkWritten, child: const Text('Проверить')),
+                    TextButton(onPressed: () => respond(''), child: const Text('Не помню')),
+                  ] else if (choices == null && !checked) ...[
                     Text('Вспомните перевод', style: AppText.display(20, height: 1.3)),
                     const SizedBox(height: 8),
                     Text(
@@ -237,6 +316,8 @@ class _TopicTestState extends State<_TopicTest> {
                             ),
                           ),
                           const SizedBox(height: 6),
+                          if (writing && !right && input.text.trim().isNotEmpty)
+                            Text('Твой ответ — ${input.text.trim()}', style: _sub()),
                           Text('${word.word(a.language)} — ${word.ru}', style: const TextStyle(fontSize: 17)),
                         ],
                       ),
@@ -245,7 +326,13 @@ class _TopicTestState extends State<_TopicTest> {
                     _gutter,
                     FilledButton(
                       onPressed: busy ? null : next,
-                      child: Text(scores.length == 100 ? 'Результат' : 'Дальше'),
+                      child: Text(
+                        scores.length == 100
+                            ? 'Результат'
+                            : scores.length % 10 == 0
+                            ? 'Итог подхода'
+                            : 'Дальше',
+                      ),
                     ),
                   ],
                 ],

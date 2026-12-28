@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:provider/provider.dart';
 import '../data/trip_repository.dart';
+import '../core/config.dart';
+import '../screens/player_screen.dart';
 import '../learning/lesson.dart' show questions;
 import '../models/trip.dart';
 import '../theme.dart';
@@ -67,6 +70,27 @@ Future<void> _launch(BuildContext context, Academy academy, int index, {List<int
   }
 }
 
+Future<void> openQuickReview(BuildContext context, {bool fromMovie = false, bool mistakes = false}) async {
+  final a = context.read<Academy>();
+  final list = fromMovie
+      ? a.movieReview
+      : mistakes
+      ? a.deck.where((e) => e.missed).toList()
+      : a.deck;
+  if (list.isEmpty) {
+    if (!fromMovie && !mistakes) return _launch(context, a, a.position);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(fromMovie ? _Shelf.movie.hint : _Shelf.errors.hint)));
+    return;
+  }
+  await _practice(context, a, list);
+}
+
+void openTravelCourse(BuildContext context, Trip trip) {
+  _travelPlan(context, context.read<Academy>(), trip);
+}
+
 class AcademyToday extends StatelessWidget {
   const AcademyToday({super.key});
 
@@ -76,46 +100,70 @@ class AcademyToday extends StatelessWidget {
     if (a == null) return const SizedBox.shrink();
     final done = a.activity(a.today) > 0;
     final due = a.dueCount;
-    final status = done
-        ? 'Цель дня выполнена'
-        : due > 0
+    final movie = due == 0 ? a.movieReview.length : 0;
+    final status = due > 0
         ? 'На повторение · $due'
+        : done
+        ? 'Цель дня выполнена'
         : 'Урок дня · 3–5 мин';
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Material(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.medium),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppRadius.medium),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => Scaffold(appBar: AppBar(), body: const AcademyScreen()),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                Icon(
-                  done ? Icons.check_circle_rounded : Icons.translate_rounded,
-                  color: done ? AppColors.green : AppColors.gold,
-                  size: 22,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.medium),
+              onTap: due > 0
+                  ? () => openQuickReview(context)
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => Scaffold(appBar: AppBar(), body: const AcademyScreen()),
+                      ),
+                    ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    Icon(
+                      done ? Icons.check_circle_rounded : Icons.translate_rounded,
+                      color: done ? AppColors.green : AppColors.gold,
+                      size: 22,
+                    ),
+                    _space,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${a.language.title} · ${a.level.code}',
+                            style: AppText.display(16, height: 1.25),
+                          ),
+                          Text(status, style: _sub(13)),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.arrow_forward_rounded, color: AppColors.textDim, size: 19),
+                  ],
                 ),
-                _space,
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${a.language.title} · ${a.level.code}', style: AppText.display(16, height: 1.25)),
-                      Text(status, style: _sub(13)),
-                    ],
-                  ),
-                ),
-                Icon(Icons.arrow_forward_rounded, color: AppColors.textDim, size: 19),
-              ],
+              ),
             ),
-          ),
+            if (movie > 0)
+              TextButton.icon(
+                icon: const Icon(Icons.movie_filter_outlined, size: 18),
+                label: Text(
+                  'Из кино · $movie ${movie == 1
+                      ? 'слово'
+                      : movie < 5
+                      ? 'слова'
+                      : 'слов'}',
+                ),
+                onPressed: () => openQuickReview(context, fromMovie: true),
+              ),
+          ],
         ),
       ),
     );

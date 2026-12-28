@@ -1,3 +1,5 @@
+import 'trip_tools.dart';
+import '../core/organizer.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -19,7 +21,8 @@ import '../widgets/trip_postcard.dart';
 class TripDetailScreen extends StatefulWidget {
   final int tripId;
 
-  const TripDetailScreen({super.key, required this.tripId});
+  final bool startExpense;
+  const TripDetailScreen({super.key, required this.tripId, this.startExpense = false});
 
   @override
   State<TripDetailScreen> createState() => _TripDetailScreenState();
@@ -27,6 +30,15 @@ class TripDetailScreen extends StatefulWidget {
 
 class _TripDetailScreenState extends State<TripDetailScreen> {
   bool _busy = false;
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    Organizer.watch.removeListener(_changed);
+    super.dispose();
+  }
 
   /// Свёрнутые города — их траты спрятаны, виден только заголовок.
   final Set<String> _collapsed = {};
@@ -34,8 +46,17 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.read<TripRepository>().loadTree(widget.tripId);
+    Organizer.watch.addListener(_changed);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final repo = context.read<TripRepository>();
+      final load = repo.loadTree(widget.tripId);
+      if (widget.startExpense) {
+        final trip = repo.tripById(widget.tripId);
+        if (trip == null) return;
+        if (trip.isGroup && repo.citiesOf(trip.id).isEmpty) await load;
+        if (mounted) await _addExpense(trip, trip.isGroup ? repo.citiesOf(trip.id) : []);
+      }
     });
   }
 
@@ -59,6 +80,8 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
       children: [
         TripPostcard(
           destination: trip.name,
+          tripId: trip.id,
+          compact: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -80,7 +103,16 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
             ],
           ),
         ),
-        if (expenses.any((e) => e.isPaid)) ...[const SizedBox(height: 16), _buildCategories(expenses)],
+        const SizedBox(height: 12),
+        TripTools(trip),
+        if (expenses.any((e) => e.isPaid)) ...[
+          const SizedBox(height: 12),
+          if (MediaQuery.sizeOf(context).width < 860 &&
+              expenses.where((e) => e.isPaid).map((e) => e.category).toSet().length > 3)
+            ExpansionTile(title: const Text('Структура расходов'), children: [_buildCategories(expenses)])
+          else
+            _buildCategories(expenses),
+        ],
       ],
     );
     final ledger = Column(
@@ -98,9 +130,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                 onPressed: () => _addExpense(trip, cities),
                 icon: const Icon(Icons.add_rounded, size: 20),
                 label: Text('Добавить трату', style: TextStyle(fontFamily: AppTheme.spec.bodyFont)),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-                ),
+                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13)),
               ),
           ],
         ),
@@ -317,14 +347,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
         ),
       // Траты, записанные на саму группу (так умеет сайт), не теряем.
       if (direct.isNotEmpty)
-        _buildCityBlock(
-          key: 'direct',
-          title: 'Без города',
-          emoji: '🧳',
-          dates: '',
-          plan: 0,
-          expenses: direct,
-        ),
+        _buildCityBlock(key: 'direct', title: 'Без города', emoji: '🧳', dates: '', plan: 0, expenses: direct),
     ];
   }
 
@@ -387,11 +410,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                 children: [
                   Row(
                     children: [
-                      Icon(
-                        collapsed ? Icons.chevron_right : Icons.expand_more,
-                        size: 20,
-                        color: AppColors.textDim,
-                      ),
+                      Icon(collapsed ? Icons.chevron_right : Icons.expand_more, size: 20, color: AppColors.textDim),
                       const SizedBox(width: 4),
                       TripSymbol(emoji, size: 18),
                       const SizedBox(width: 10),
@@ -401,11 +420,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                           children: [
                             Text(
                               title,
-                              style: TextStyle(
-                                color: AppColors.text,
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w700,
-                              ),
+                              style: TextStyle(color: AppColors.text, fontSize: 15.5, fontWeight: FontWeight.w700),
                             ),
                             if (subtitle.isNotEmpty)
                               Text(subtitle, style: TextStyle(color: AppColors.textDim, fontSize: 12)),
@@ -468,10 +483,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
           else if (expenses.isEmpty)
             Padding(
               padding: EdgeInsets.fromLTRB(4, 10, 4, 0),
-              child: Text(
-                'нет трат по этому городу',
-                style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-              ),
+              child: Text('нет трат по этому городу', style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
             )
           else
             ..._groupByDate(expenses).entries.map((e) => _buildDay(e.key, e.value)),
@@ -578,9 +590,8 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
   Future<void> _addCity(Trip trip) async {
     final result = await showDialog<_CityForm>(
       context: context,
-      builder: (_) => _CityDialog(
-        hint: trip.isGroup ? null : '«${trip.name}» станет первым городом, а поездка — многогородней',
-      ),
+      builder: (_) =>
+          _CityDialog(hint: trip.isGroup ? null : '«${trip.name}» станет первым городом, а поездка — многогородней'),
     );
     if (result == null || !mounted) return;
 
@@ -604,9 +615,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
     if (!mounted) return;
     // Обычная поездка превратилась в город новой группы — открываем группу.
     if (groupId != widget.tripId) {
-      Navigator.of(
-        context,
-      ).pushReplacement(MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: groupId)));
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: groupId)));
     }
   }
 
@@ -741,10 +750,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                       ),
                     ),
                     if (planned != null && planned > 0)
-                      Text(
-                        'план ${formatMoney(planned)}',
-                        style: TextStyle(color: AppColors.textDim, fontSize: 11),
-                      ),
+                      Text('план ${formatMoney(planned)}', style: TextStyle(color: AppColors.textDim, fontSize: 11)),
                   ],
                 ),
               ),
@@ -766,11 +772,8 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.sheet,
-      builder: (_) => _TripExpenseSheet(
-        initialDate: _defaultDate(trip),
-        cities: cities,
-        local: LocalLedger.owns(trip.id),
-      ),
+      builder: (_) =>
+          _TripExpenseSheet(initialDate: _defaultDate(trip), cities: cities, local: LocalLedger.owns(trip.id)),
     );
     if (result == null || !mounted) return;
 
@@ -951,12 +954,7 @@ class _TripExpenseSheetState extends State<_TripExpenseSheet> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 20,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 20,
-      ),
+      padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: MediaQuery.viewInsetsOf(context).bottom + 20),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1071,10 +1069,7 @@ class _TripExpenseSheetState extends State<_TripExpenseSheet> {
             ] else
               TextField(
                 controller: _city,
-                decoration: const InputDecoration(
-                  hintText: 'Город',
-                  prefixIcon: Icon(Icons.place_outlined, size: 19),
-                ),
+                decoration: const InputDecoration(hintText: 'Город', prefixIcon: Icon(Icons.place_outlined, size: 19)),
                 style: TextStyle(color: AppColors.text),
               ),
             const SizedBox(height: 10),
@@ -1093,10 +1088,7 @@ class _TripExpenseSheetState extends State<_TripExpenseSheet> {
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
-              child: FilledButton(
-                onPressed: _submit,
-                child: Text(widget.initial == null ? 'Добавить' : 'Сохранить'),
-              ),
+              child: FilledButton(onPressed: _submit, child: Text(widget.initial == null ? 'Добавить' : 'Сохранить')),
             ),
           ],
         ),
@@ -1219,9 +1211,7 @@ class _CityDialogState extends State<_CityDialog> {
               OutlinedButton.icon(
                 onPressed: _pickRange,
                 icon: const Icon(Icons.date_range_outlined, size: 18),
-                label: Text(
-                  _start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}',
-                ),
+                label: Text(_start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}'),
               ),
               const SizedBox(height: 14),
               TextField(

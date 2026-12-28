@@ -46,6 +46,8 @@ class _OfflineScreenState extends State<OfflineScreen> {
   MovieFiles? files;
   List<SavedMovie>? items;
   bool failed = false;
+  int? _checked;
+  final _verified = <SavedMovie, TripReadiness>{};
   int _revision = 0;
   @override
   void initState() {
@@ -64,6 +66,8 @@ class _OfflineScreenState extends State<OfflineScreen> {
 
   Future<void> _load({bool initial = false}) async {
     final revision = ++_revision;
+    _verified.clear();
+    _checked = null;
     try {
       if (widget.library == null) {
         final user = context.read<Session>().userId;
@@ -201,33 +205,122 @@ class _OfflineScreenState extends State<OfflineScreen> {
                       ],
                     ),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: visible.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) {
-                      final m = visible[i];
-                      return Material(
-                        color: AppColors.surfaceHigh,
-                        borderRadius: BorderRadius.circular(19),
-                        clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.fromLTRB(15, 9, 5, 9),
-                          leading: Icon(Icons.play_circle_fill_rounded, size: 42, color: AppColors.gold),
-                          title: Text(m.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          subtitle: Text([m.size, if (m.captions) m.languages].join('  ·  ')),
-                          onTap: () => playSavedMovie(context, m),
-                          trailing: IconButton(
-                            tooltip: 'Удалить загрузку',
-                            onPressed: () => _delete(m),
-                            icon: const Icon(Icons.delete_outline_rounded),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                : _shelf(visible),
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _check(List<SavedMovie> movies) async {
+    if (_checked != null) return;
+    final revision = _revision;
+    setState(() => _checked = 0);
+    for (final item in movies) {
+      final status = await checkLocalMovie(item);
+      if (!mounted || revision != _revision) return;
+      setState(() {
+        _verified[item] = status;
+        _checked = _checked! + 1;
+      });
+    }
+    if (mounted && revision == _revision) setState(() => _checked = null);
+  }
+
+  Widget _shelf(List<SavedMovie> visible) {
+    final groups = <Object, List<SavedMovie>>{};
+    for (final movie in visible) {
+      final parts = movie.mediaKey?.split('/');
+      final id = parts != null && parts.length == 4 && parts.first == 'tv'
+          ? 'tv/${parts[1]}/${parts[2]}'
+          : movie;
+      (groups[id] ??= []).add(movie);
+    }
+    final shelves = groups.values.toList();
+    int number(SavedMovie m) => int.tryParse(m.mediaKey?.split('/').last ?? '') ?? 0;
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
+      itemCount: shelves.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (_, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _checked == null ? () => _check(visible) : null,
+                icon: const Icon(Icons.offline_pin_outlined),
+                label: Text(_checked == null ? 'Проверить без сети' : 'Проверено · $_checked'),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                child: Text(
+                  'Проверим видео и субтитры на устройстве. Чтобы проверить звук и изображение, запустите видео.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textDim),
+                ),
+              ),
+            ],
+          );
+        }
+        final list = shelves[index - 1];
+        final many = list.length > 1;
+        if (many) list.sort((a, b) => number(a).compareTo(number(b)));
+        final first = list.first;
+        return Material(
+          color: AppColors.surfaceHigh,
+          borderRadius: BorderRadius.circular(19),
+          clipBehavior: Clip.antiAlias,
+          child: many
+              ? ExpansionTile(
+                  leading: Icon(Icons.video_library_outlined, color: AppColors.gold),
+                  title: Text(
+                    first.title.split(' · Сезон ').first,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text('Сезон ${first.mediaKey!.split('/')[2]} · ${list.length} сер.'),
+                  initiallyExpanded: true,
+                  children: [for (final m in list) _item(m, short: true)],
+                )
+              : _item(first),
+        );
+      },
+    );
+  }
+
+  Widget _item(SavedMovie m, {bool short = false}) {
+    final state = _verified[m];
+    return ListTile(
+      contentPadding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+      leading: Icon(Icons.play_circle_fill_rounded, size: 39, color: AppColors.gold),
+      title: Text(
+        short ? 'Серия ${m.mediaKey!.split('/').last}' : m.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text([m.size, if (m.captions) m.languages].join('  ·  ')),
+          if (state != null)
+            Text(
+              state.label,
+              style: TextStyle(
+                fontSize: 13,
+                color: switch (state) {
+                  TripReadiness.ready => AppColors.green,
+                  TripReadiness.noCaptions => AppColors.textDim,
+                  _ => AppColors.red,
+                },
+              ),
+            ),
+        ],
+      ),
+      onTap: () => playSavedMovie(context, m),
+      trailing: IconButton(
+        tooltip: 'Удалить загрузку',
+        onPressed: () => _delete(m),
+        icon: const Icon(Icons.delete_outline_rounded),
       ),
     );
   }

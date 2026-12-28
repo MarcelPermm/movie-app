@@ -33,6 +33,29 @@ class _Game {
   bool get bot => art == Cover.hockey || art == Cover.connect || art == Cover.crosses;
   bool get setup => art == Cover.spy || art == Cover.identity;
   bool get teams => art == Cover.words;
+  bool get quickDuel =>
+      const {Cover.reflex, Cover.sprint, Cover.crosses, Cover.goal, Cover.connect}.contains(art);
+  String get mode => bot
+      ? 'Бот или друг'
+      : teams
+      ? 'По командам'
+      : switch (art) {
+          Cover.spy || Cover.identity => 'Компания',
+          Cover.cycles || Cover.sprint || Cover.reflex => 'Одновременно',
+          Cover.fleet => 'Передача экрана',
+          Cover.daily => 'Каждый день',
+          Cover.ricochet => '12 трасс',
+          Cover.orbit ||
+          Cover.goal ||
+          Cover.pairs ||
+          Cover.squares ||
+          Cover.bowling ||
+          Cover.darts ||
+          Cover.golf ||
+          Cover.hoops => 'По очереди',
+          Cover.sudoku || Cover.circuit || Cover.mine || Cover.tiles => 'Головоломка',
+          _ => 'Аркада',
+        };
   String get count => teams
       ? '2–4 команды'
       : min == max
@@ -60,7 +83,7 @@ class _Game {
   }
 }
 
-enum _Filter { all, recent, solo, duo, party, liked }
+enum _Filter { all, recent, solo, duo, party, liked, quickDuel }
 
 const _recent = {
   Cover.ricochet,
@@ -297,6 +320,13 @@ class _GamesScreenState extends State<GamesScreen> {
   static const _key = 'games::stars';
   final _random = math.Random();
   final _stars = <String>{};
+  final _played = <String, int>{};
+  List<_Game> get _last {
+    final games = _catalog.where((g) => _played.containsKey(g.art.name) && g.art != Cover.daily).toList();
+    games.sort((a, b) => _played[b.art.name]!.compareTo(_played[a.art.name]!));
+    return games.take(3).toList();
+  }
+
   final _scroll = ScrollController();
 
   @override
@@ -332,6 +362,7 @@ class _GamesScreenState extends State<GamesScreen> {
           _Filter.duo => g.min <= 2 && g.max >= 2 && !g.teams,
           _Filter.party => g.max >= 3,
           _Filter.liked => _stars.contains(g.art.name),
+          _Filter.quickDuel => g.quickDuel,
         },
       )
       .toList();
@@ -349,6 +380,15 @@ class _GamesScreenState extends State<GamesScreen> {
 
   void _loadStars() {
     try {
+      final uid = LocalStore.activeOwner;
+      final history = uid == null ? null : LocalStore.readMap('practice::u$uid')?['played'];
+      _played.clear();
+      if (history is Map) {
+        for (final g in _catalog) {
+          final value = history[g.art.name];
+          if (value is int) _played[g.art.name] = value;
+        }
+      }
       final names = LocalStore.readMap(_key)?['titles'];
       _stars.clear();
       if (names is List) _stars.addAll(names.whereType<String>());
@@ -380,7 +420,7 @@ class _GamesScreenState extends State<GamesScreen> {
         n = game.min;
       } else if (_filter == _Filter.solo) {
         n = 1;
-      } else if (_filter == _Filter.duo) {
+      } else if (_filter == _Filter.duo || _filter == _Filter.quickDuel) {
         n = 2;
       } else {
         n = await pickPlayers(
@@ -401,6 +441,16 @@ class _GamesScreenState extends State<GamesScreen> {
       if (mode == null || !mounted) return;
       screen = DartsScreen(players: n, mode: mode);
     }
+    if (!mounted) return;
+    final uid = LocalStore.activeOwner;
+    _played[game.art.name] = DateTime.now().millisecondsSinceEpoch;
+    if (uid != null) {
+      final key = 'practice::u$uid';
+      final data = LocalStore.readMap(key) ?? <String, dynamic>{};
+      data['played'] = Map.of(_played);
+      await LocalStore.writeMap(key, data);
+    }
+    if (!mounted) return;
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
     if (mounted) setState(() {});
   }
@@ -429,7 +479,7 @@ class _GamesScreenState extends State<GamesScreen> {
       final cover = (cell * .55).clamp(94.0, 166.0);
       final fontScale = MediaQuery.textScalerOf(context).scale(16) / 16;
       final lines = cell < 232 * fontScale ? 2 : 1;
-      final cardHeight = cover + 24 + fontScale * (lines * 21 + 21);
+      final cardHeight = cover + 24 + fontScale * (lines * 21 + 38);
       final featured = _spotlight;
       final heading = Row(
         children: [
@@ -461,6 +511,8 @@ class _GamesScreenState extends State<GamesScreen> {
                   heading,
                   SizedBox(height: small ? 14 : 20),
                   if (hero) ...[
+                    _quickPicks(),
+                    const SizedBox(height: 14),
                     _Feature(
                       game: featured,
                       index: _featured,
@@ -473,6 +525,19 @@ class _GamesScreenState extends State<GamesScreen> {
                     SizedBox(height: small ? 16 : 22),
                   ],
                   _Filters(current: _filter, onChanged: _select),
+                  if (_filter == _Filter.quickDuel) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(child: Text('Короткий раунд на двоих', style: AppText.display(17))),
+                        IconButton(
+                          tooltip: 'Сбросить подбор',
+                          onPressed: () => _select(_Filter.all),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                  ],
                   SizedBox(height: small ? 14 : 18),
                 ],
               ),
@@ -529,6 +594,36 @@ class _GamesScreenState extends State<GamesScreen> {
       );
     },
   );
+
+  Widget _quickPicks() {
+    final last = _last;
+    final daily = _catalog.firstWhere((g) => g.art == Cover.daily);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ActionChip(
+          avatar: Icon(Icons.calendar_today_outlined, size: 17, color: AppColors.gold),
+          label: Text(daily.title),
+          onPressed: () => _open(daily),
+        ),
+        ActionChip(
+          avatar: Icon(Icons.bolt_rounded, size: 19, color: AppColors.gold),
+          label: const Text('Быстро вдвоём'),
+          tooltip: 'Короткие раунды для двух игроков',
+          onPressed: () => _select(_Filter.quickDuel),
+        ),
+        if (last.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Text('Недавно играли', style: TextStyle(color: AppColors.textDim, fontSize: 13)),
+          ),
+          for (final g in last) ActionChip(label: Text(g.title), onPressed: () => _open(g)),
+        ],
+      ],
+    );
+  }
 }
 
 class _Filters extends StatelessWidget {
@@ -814,6 +909,7 @@ class _CardState extends State<_Card> {
   @override
   Widget build(BuildContext context) {
     final g = widget.game;
+    final record = g.record;
     final radius = BorderRadius.circular(AppRadius.medium.clamp(13.0, 21.0));
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
@@ -891,13 +987,20 @@ class _CardState extends State<_Card> {
                                   const SizedBox(width: 5),
                                   Expanded(
                                     child: Text(
-                                      g.record ?? g.count,
+                                      g.count,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
                                     ),
                                   ),
                                 ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                g.mode,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
                               ),
                             ],
                           ),
@@ -908,6 +1011,37 @@ class _CardState extends State<_Card> {
                 ),
               ),
             ),
+            if (record != null)
+              Positioned(
+                left: 8,
+                right: 8,
+                top: widget.height - 31,
+                child: IgnorePointer(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xe6121420),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            record,
+                            style: const TextStyle(
+                              color: Color(0xffffcf82),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               right: 5,
               top: 5,

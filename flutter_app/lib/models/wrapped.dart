@@ -22,14 +22,39 @@ class Wrapped {
   });
 
   factory Wrapped.fromJson(Map<String, dynamic> j) => Wrapped(
-        year: asInt(j['year']),
-        title: asString(j['title']),
-        hasData: asBool(j['has_data']),
-        cinema: WrappedCinema.fromJson(_map(j['cinema'])),
-        reading: WrappedReading.fromJson(_map(j['reading'])),
-        travel: WrappedTravel.fromJson(_map(j['travel'])),
-        money: WrappedMoney.fromJson(_map(j['money'])),
-      );
+    year: asInt(j['year']),
+    title: asString(j['title']),
+    hasData: asBool(j['has_data']),
+    cinema: WrappedCinema.fromJson(_map(j['cinema'])),
+    reading: WrappedReading.fromJson(_map(j['reading'])),
+    travel: WrappedTravel.fromJson(_map(j['travel'])),
+    money: WrappedMoney.fromJson(_map(j['money'])),
+  );
+
+  /// Project private values out before constructing any screen or clipboard
+  /// text. Off-screen pages and accessibility labels receive the same view.
+  Wrapped withoutFinances() => Wrapped(
+    year: year,
+    title: 'Мой год',
+    cinema: cinema,
+    reading: reading,
+    hasData: cinema.total > 0 || reading.count > 0 || travel.count > 0,
+    money: const WrappedMoney(),
+    travel: WrappedTravel(
+      count: travel.count,
+      days: travel.days,
+      places: [
+        for (final p in travel.places)
+          WrappedPlace(
+            name: p.name,
+            emoji: p.emoji,
+            trip: p.trip,
+            startDate: p.startDate,
+            endDate: p.endDate,
+          ),
+      ],
+    ),
+  );
 
   /// Итоги одним текстом — чтобы отправить другу в мессенджер.
   String toShareText() {
@@ -57,14 +82,12 @@ class Wrapped {
   }
 }
 
-Map<String, dynamic> _map(dynamic v) =>
-    v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
+Map<String, dynamic> _map(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
 
 List<Map<String, dynamic>> _list(dynamic v) =>
     v is List ? v.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const [];
 
-List<int> _ints(dynamic v) =>
-    v is List ? v.map(asInt).toList() : List.filled(12, 0);
+List<int> _ints(dynamic v) => v is List ? v.map(asInt).toList() : List.filled(12, 0);
 
 /// Имя и сколько раз встретилось: жанр, актёр, автор.
 class WrappedCount {
@@ -75,13 +98,12 @@ class WrappedCount {
   const WrappedCount({required this.name, required this.count, this.imagePath});
 
   factory WrappedCount.fromJson(Map<String, dynamic> j) => WrappedCount(
-        name: asString(j['name']),
-        count: asInt(j['count']),
-        imagePath: asStringOrNull(j['profile_path']),
-      );
+    name: asString(j['name']),
+    count: asInt(j['count']),
+    imagePath: asStringOrNull(j['profile_path']),
+  );
 
-  String? get imageUrl =>
-      imagePath == null || imagePath!.isEmpty ? null : '${Config.tmdbProfile}$imagePath';
+  String? get imageUrl => imagePath == null || imagePath!.isEmpty ? null : '${Config.tmdbProfile}$imagePath';
 }
 
 /// Месяц-рекорд: «в марте — 14 фильмов».
@@ -94,11 +116,7 @@ class WrappedMonth {
 
   static WrappedMonth? fromJson(dynamic v, String valueKey) {
     if (v is! Map) return null;
-    return WrappedMonth(
-      month: asInt(v['month']),
-      name: asString(v['name']),
-      value: asInt(v[valueKey]),
-    );
+    return WrappedMonth(month: asInt(v['month']), name: asString(v['name']), value: asInt(v[valueKey]));
   }
 }
 
@@ -118,12 +136,12 @@ class WrappedTitle {
   });
 
   factory WrappedTitle.fromJson(Map<String, dynamic> j) => WrappedTitle(
-        id: asIntOrNull(j['id']),
-        title: asString(j['title']),
-        rating: asInt(j['rating']),
-        posterPath: asStringOrNull(j['poster_path']),
-        mediaType: asString(j['media_type'], 'movie'),
-      );
+    id: asIntOrNull(j['id']),
+    title: asString(j['title']),
+    rating: asInt(j['rating']),
+    posterPath: asStringOrNull(j['poster_path']),
+    mediaType: asString(j['media_type'], 'movie'),
+  );
 
   String? get posterUrl =>
       posterPath == null || posterPath!.isEmpty ? null : '${Config.tmdbPoster}$posterPath';
@@ -155,16 +173,16 @@ class WrappedCinema {
   int get total => movies + shows;
 
   factory WrappedCinema.fromJson(Map<String, dynamic> j) => WrappedCinema(
-        movies: asInt(j['movies']),
-        shows: asInt(j['shows']),
-        avgRating: j['avg_rating'] == null ? null : asDouble(j['avg_rating']),
-        topGenres: _list(j['top_genres']).map(WrappedCount.fromJson).toList(),
-        topActors: _list(j['top_actors']).map(WrappedCount.fromJson).toList(),
-        topDirectors: _list(j['top_directors']).map(WrappedCount.fromJson).toList(),
-        topRated: _list(j['top_rated']).map(WrappedTitle.fromJson).toList(),
-        busiestMonth: WrappedMonth.fromJson(j['busiest_month'], 'count'),
-        monthly: _ints(j['monthly']),
-      );
+    movies: asInt(j['movies']),
+    shows: asInt(j['shows']),
+    avgRating: j['avg_rating'] == null ? null : asDouble(j['avg_rating']),
+    topGenres: _list(j['top_genres']).map(WrappedCount.fromJson).toList(),
+    topActors: _list(j['top_actors']).map(WrappedCount.fromJson).toList(),
+    topDirectors: _list(j['top_directors']).map(WrappedCount.fromJson).toList(),
+    topRated: _list(j['top_rated']).map(WrappedTitle.fromJson).toList(),
+    busiestMonth: WrappedMonth.fromJson(j['busiest_month'], 'count'),
+    monthly: _ints(j['monthly']),
+  );
 }
 
 class WrappedBook {
@@ -176,11 +194,11 @@ class WrappedBook {
   const WrappedBook({required this.title, this.author, this.cover, required this.rating});
 
   factory WrappedBook.fromJson(Map<String, dynamic> j) => WrappedBook(
-        title: asString(j['title']),
-        author: asStringOrNull(j['author']),
-        cover: asStringOrNull(j['cover']),
-        rating: asInt(j['rating']),
-      );
+    title: asString(j['title']),
+    author: asStringOrNull(j['author']),
+    cover: asStringOrNull(j['cover']),
+    rating: asInt(j['rating']),
+  );
 }
 
 class WrappedReading {
@@ -199,12 +217,12 @@ class WrappedReading {
   });
 
   factory WrappedReading.fromJson(Map<String, dynamic> j) => WrappedReading(
-        count: asInt(j['count']),
-        pages: asInt(j['pages']),
-        topAuthors: _list(j['top_authors']).map(WrappedCount.fromJson).toList(),
-        topGenres: _list(j['top_genres']).map(WrappedCount.fromJson).toList(),
-        topRated: _list(j['top_rated']).map(WrappedBook.fromJson).toList(),
-      );
+    count: asInt(j['count']),
+    pages: asInt(j['pages']),
+    topAuthors: _list(j['top_authors']).map(WrappedCount.fromJson).toList(),
+    topGenres: _list(j['top_genres']).map(WrappedCount.fromJson).toList(),
+    topRated: _list(j['top_rated']).map(WrappedBook.fromJson).toList(),
+  );
 }
 
 class WrappedPlace {
@@ -227,13 +245,13 @@ class WrappedPlace {
   });
 
   factory WrappedPlace.fromJson(Map<String, dynamic> j) => WrappedPlace(
-        name: asString(j['name']),
-        emoji: asString(j['emoji'], '📍'),
-        trip: asStringOrNull(j['trip']),
-        startDate: asString(j['start_date']),
-        endDate: asString(j['end_date']),
-        spent: asInt(j['spent']),
-      );
+    name: asString(j['name']),
+    emoji: asString(j['emoji'], '📍'),
+    trip: asStringOrNull(j['trip']),
+    startDate: asString(j['start_date']),
+    endDate: asString(j['end_date']),
+    spent: asInt(j['spent']),
+  );
 }
 
 class WrappedTravel {
@@ -245,11 +263,11 @@ class WrappedTravel {
   const WrappedTravel({this.count = 0, this.days = 0, this.spent = 0, this.places = const []});
 
   factory WrappedTravel.fromJson(Map<String, dynamic> j) => WrappedTravel(
-        count: asInt(j['count']),
-        days: asInt(j['days']),
-        spent: asInt(j['spent']),
-        places: _list(j['places']).map(WrappedPlace.fromJson).toList(),
-      );
+    count: asInt(j['count']),
+    days: asInt(j['days']),
+    spent: asInt(j['spent']),
+    places: _list(j['places']).map(WrappedPlace.fromJson).toList(),
+  );
 }
 
 class WrappedSpend {
@@ -259,11 +277,8 @@ class WrappedSpend {
 
   const WrappedSpend({required this.name, this.emoji = '💸', required this.amount});
 
-  factory WrappedSpend.fromJson(Map<String, dynamic> j) => WrappedSpend(
-        name: asString(j['name']),
-        emoji: asString(j['emoji'], '💸'),
-        amount: asInt(j['amount']),
-      );
+  factory WrappedSpend.fromJson(Map<String, dynamic> j) =>
+      WrappedSpend(name: asString(j['name']), emoji: asString(j['emoji'], '💸'), amount: asInt(j['amount']));
 }
 
 class WrappedMoney {

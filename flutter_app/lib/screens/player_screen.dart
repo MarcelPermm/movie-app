@@ -33,6 +33,7 @@ class PlayerScreen extends StatefulWidget {
   final String? originalTitle, imdbId;
   final int? minutes;
   final bool findDownload;
+  final Duration? startAt;
 
   /// Для сериала: какую серию открыть.
   final int season;
@@ -62,6 +63,7 @@ class PlayerScreen extends StatefulWidget {
     this.imdbId,
     this.minutes,
     this.findDownload = false,
+    this.startAt,
     this.tmdbId = 0,
     this.mediaType = 'movie',
     this.season = 1,
@@ -100,6 +102,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       : Config.defaultWatchSource;
   int _blocked = 0;
   int _retry = 0;
+  late Duration? _position = widget.startAt;
   bool? _cinema;
   StudyLanguage? _language;
   final _study = GlobalKey<StudyBarState>();
@@ -232,6 +235,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         target: target,
         library: library,
         incoming: incoming,
+        playing: _playback[_source] == PlaybackStatus.playing,
         provider: _source,
         media: _media,
       );
@@ -286,6 +290,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() {
       if (season != _season || episode != _episode) {
         _finding = false;
+        _position = null;
         _playback.clear();
         _downloadStatus.clear();
       }
@@ -368,6 +373,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       child: PlayerVideo(
                         key: ValueKey((_embedUrl, _retry)),
                         embedUrl: _embedUrl,
+                        sourceName: widget.isSingleSource ? null : Config.watchSources[_source],
+                        startAt: _position,
+                        onPosition: widget.isSingleSource || kIsWeb ? null : (value) => _position = value,
                         compatibilityMode: _compatibilityMode,
                         onSources: widget.isSingleSource || kIsWeb ? null : _checkSources,
                         checkAddress:
@@ -411,6 +419,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           user: context.read<Session?>()?.userId ?? 0,
                           language: _language!,
                           episode: '$_season:$_episode',
+                          title: widget.title,
+                          movieId: widget.tmdbId,
+                          season: _series ? _season : null,
+                          episodeNumber: _series ? _episode : null,
                           source: '$_source:$_retry',
                           onHold: (hold) {
                             if (mounted && hold != _holding) setState(() => _holding = hold);
@@ -458,6 +470,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
         : (cinema ? 'О фильме' : 'Режим кино');
     Widget action(String label, IconData icon, VoidCallback onPressed) {
       if (!labels && (label != toggleLabel || width < math.max(970, 970 * scale))) {
+        if (_series && label == toggleLabel) {
+          return Tooltip(
+            message: label,
+            child: TextButton(
+              onPressed: onPressed,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                foregroundColor: Colors.white,
+              ),
+              child: Text(
+                cinema ? 'Серии' : 'Скрыть',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          );
+        }
         return IconButton(tooltip: label, icon: Icon(icon), onPressed: onPressed);
       }
       return Padding(
@@ -625,17 +653,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     padding: EdgeInsets.only(right: 8),
                     child: Icon(Icons.dns_outlined, size: 16),
                   ),
-                if (width >= 430)
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: wide ? 170 : 66),
-                    child: Text(
-                      source,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                  )
-                else
-                  const Icon(Icons.dns_outlined, size: 18),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: wide
+                        ? 170
+                        : width < 375
+                        ? 68
+                        : 88,
+                  ),
+                  child: Text(
+                    source,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
                 const Icon(Icons.expand_more_rounded, size: 18, color: Colors.white70),
               ],
             ),
@@ -673,7 +704,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 Expanded(child: Row(children: title)),
                 SizedBox(
                   height: 48,
-                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: controls),
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: controls),
+                    ),
+                  ),
                 ),
               ],
             )

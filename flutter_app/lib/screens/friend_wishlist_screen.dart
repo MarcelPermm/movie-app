@@ -53,10 +53,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          widget.friend.displayName,
-          style: TextStyle(color: AppColors.text, fontSize: 17),
-        ),
+        title: Text(widget.friend.displayName, style: TextStyle(color: AppColors.text, fontSize: 17)),
         actions: [
           if (_loading)
             Padding(
@@ -91,6 +88,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.red, fontSize: 14),
           ),
+          TextButton(onPressed: _load, child: const Text('Попробовать снова')),
         ],
       );
     }
@@ -116,9 +114,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        border: Border.all(
-          color: item.reservedByMe ? AppColors.green : AppColors.border,
-        ),
+        border: Border.all(color: item.reservedByMe ? AppColors.green : AppColors.border),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Opacity(
@@ -140,7 +136,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
                           ? Container(
                               color: AppColors.bg,
                               alignment: Alignment.center,
-                              child: const Text('🎁', style: TextStyle(fontSize: 22)),
+                              child: Icon(Icons.card_giftcard_rounded, color: AppColors.gold),
                             )
                           : CachedNetworkImage(
                               imageUrl: item.image!,
@@ -149,7 +145,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
                               errorWidget: (_, _, _) => Container(
                                 color: AppColors.bg,
                                 alignment: Alignment.center,
-                                child: const Text('🎁', style: TextStyle(fontSize: 22)),
+                                child: Icon(Icons.card_giftcard_rounded, color: AppColors.gold),
                               ),
                             ),
                     ),
@@ -161,33 +157,26 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
                       children: [
                         Text(
                           item.title,
-                          style: TextStyle(
-                            color: AppColors.text,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           [
                             item.priorityLabel,
-                            if (item.price != null) formatMoney(item.price!),
+                            if (item.price != null) formatCents((item.price! * 100).round()),
                           ].join('  ·  '),
                           style: TextStyle(color: AppColors.textDim, fontSize: 12),
                         ),
                         if (item.note != null && item.note!.isNotEmpty) ...[
                           const SizedBox(height: 6),
-                          Text(
-                            item.note!,
-                            style: TextStyle(color: AppColors.textDim, fontSize: 12),
-                          ),
+                          Text(item.note!, style: TextStyle(color: AppColors.textDim, fontSize: 12)),
                         ],
                       ],
                     ),
                   ),
                 ],
               ),
-              if (item.price != null && item.contributedTotal > 0) ...[
+              if ((item.price ?? 0) > 0 && item.contributedTotal > 0) ...[
                 const SizedBox(height: 10),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(3),
@@ -200,7 +189,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  'Собрано ${formatMoney(item.contributedTotal)} из ${formatMoney(item.price!)}',
+                  'Собрано ${formatCents((item.contributedTotal * 100).round())} из ${formatCents((item.price! * 100).round())}',
                   style: TextStyle(color: AppColors.textDim, fontSize: 11),
                 ),
               ],
@@ -245,7 +234,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
             child: Text(
               item.myContribution == null
                   ? 'Скинуться'
-                  : 'Мой вклад ${formatMoney(item.myContribution!)}',
+                  : 'Мой вклад ${formatCents((item.myContribution! * 100).round())}',
             ),
           ),
       ],
@@ -259,23 +248,86 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
   }
 
   Future<void> _contribute(WishItem item) async {
-    final amount = await promptText(
-      context,
-      title: 'Скинуться на «${item.title}»',
-      hint: 'Сумма, ₽',
-      initial: item.myContribution == null ? '' : item.myContribution!.round().toString(),
-      keyboardType: TextInputType.number,
-      confirmLabel: 'Готово',
-    );
-    if (amount == null || !mounted) return;
-
     final repo = context.read<WishlistRepository>();
-    final value = double.tryParse(amount.replaceAll(',', '.'));
-    if (value == null || value <= 0) {
+    final owner = repo.session.userId;
+    final cents = await showDialog<int>(context: context, builder: (_) => _Pledge(item));
+    if (cents == null || !mounted || repo.session.userId != owner) return;
+    if (cents == 0) {
+      if (!await confirmDelete(context, 'Отменить свой вклад?') || !mounted || repo.session.userId != owner) {
+        return;
+      }
       await repo.removeContribution(item.id);
     } else {
-      await repo.contribute(item.id, value);
+      await repo.contribute(item.id, cents / 100);
     }
-    await _load();
+    if (mounted) await _load();
   }
+}
+
+class _Pledge extends StatefulWidget {
+  final WishItem item;
+  const _Pledge(this.item);
+  @override
+  State<_Pledge> createState() => _PledgeState();
+}
+
+class _PledgeState extends State<_Pledge> {
+  late final input = TextEditingController(
+    text: widget.item.myContribution == null
+        ? ''
+        : editableMoney((widget.item.myContribution! * 100).round()),
+  );
+  bool invalid = false;
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Вклад в подарок'),
+    scrollable: true,
+    content: SizedBox(
+      width: 400,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.item.title, maxLines: 3, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 12),
+          const Text(
+            'Друзья с доступом к списку могут увидеть ваше имя и сумму вклада. Владелец списка не видит сбор в своём списке.',
+          ),
+          const SizedBox(height: 8),
+          const Text('Деньги не переводятся. Личные накопления и бюджет в сбор не входят.'),
+          const SizedBox(height: 14),
+          TextField(
+            controller: input,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Мой вклад',
+              suffixText: '₽',
+              errorText: invalid ? 'Введите сумму больше нуля' : null,
+            ),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      if (widget.item.myContribution != null)
+        TextButton(onPressed: () => Navigator.pop(context, 0), child: const Text('Убрать вклад')),
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+      FilledButton(
+        onPressed: () {
+          final cents = parseMoneyCents(input.text);
+          if (cents == null || cents <= 0 || cents > 99999999900) {
+            setState(() => invalid = true);
+            return;
+          }
+          Navigator.pop(context, cents);
+        },
+        child: const Text('Подтвердить'),
+      ),
+    ],
+  );
 }

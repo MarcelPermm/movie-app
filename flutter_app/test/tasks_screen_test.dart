@@ -34,14 +34,7 @@ class _Api extends ApiClient {
       final day = query!['date']!;
       return [
         {'id': 1, 'date': day, 'title': 'Забрать посылку', 'time_str': '17:00'},
-        {
-          'id': 2,
-          'date': day,
-          'title': 'Согласовать смету',
-          'time_str': '11:30',
-          'priority': 'high',
-          'tag': 'работа',
-        },
+        {'id': 2, 'date': day, 'title': 'Согласовать смету', 'time_str': '11:30', 'priority': 'high', 'tag': 'работа'},
         {
           'id': 3,
           'date': day,
@@ -141,6 +134,12 @@ void main() {
     expect(find.text('Составить план поездки'), findsNothing);
     expect(find.text('50%'), findsOneWidget);
     await tester.tap(find.text('Согласовать смету'));
+    await tester.pumpAndSettle();
+    expect(find.text('Перенести на дату'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    final task = tasks.tasks.firstWhere((v) => v.title == 'Согласовать смету');
+    await tester.tap(find.byKey(ValueKey('check-${task.id}')));
     await tester.pumpAndSettle();
     expect(find.text('100%'), findsOneWidget);
     await tester.tap(find.text('Выполнено · 2'));

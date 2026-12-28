@@ -154,7 +154,8 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
         return;
       }
       if (!mounted) return;
-      final supportsDetection = !kIsWeb &&
+      final supportsDetection =
+          !kIsWeb &&
           (Theme.of(context).platform == TargetPlatform.windows ||
               Theme.of(context).platform == TargetPlatform.android);
       final result = await showMovieDownload(
@@ -166,9 +167,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
         findOriginal: supportsDetection
             ? (source) => _openPlayer(episode: episode, findDownload: true, provider: source)
             : null,
-        findInPlayer: supportsDetection
-            ? () => _openPlayer(episode: episode, findDownload: true)
-            : null,
+        findInPlayer: supportsDetection ? () => _openPlayer(episode: episode, findDownload: true) : null,
       );
       if (mounted && result != null) setState(() => _saved[target.key] = result);
     } finally {
@@ -607,7 +606,14 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
     final download = FilledButton.icon(
       onPressed: () => _download(),
       icon: Icon(saved ? Icons.offline_pin_rounded : Icons.download_rounded, size: 21),
-      label: Text(saved ? 'Смотреть офлайн' : 'Скачать', textAlign: TextAlign.center),
+      label: Text(
+        saved
+            ? 'Смотреть офлайн'
+            : target.series
+            ? 'Скачать S${target.season}E${target.episode}'
+            : 'Скачать',
+        textAlign: TextAlign.center,
+      ),
       style: FilledButton.styleFrom(
         foregroundColor: saved ? AppColors.green : AppColors.text,
         backgroundColor: AppColors.surfaceHigh,
@@ -656,7 +662,12 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                 ),
                 onPressed: action,
-                label: Text(title, style: const TextStyle(fontSize: 14)),
+                label: Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  style: const TextStyle(fontSize: 14),
+                ),
                 icon: Icon(icon, size: 18),
               ),
             );
@@ -666,7 +677,11 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
             children: [
               small(label, Icons.play_arrow_rounded, _openPlayer, primary: true),
               const SizedBox(width: 6),
-              small('Скачать', Icons.download_rounded, () => _download()),
+              small(
+                target.series ? 'Скачать\nS${target.season}E${target.episode}' : 'Скачать',
+                Icons.download_rounded,
+                () => _download(),
+              ),
               const SizedBox(width: 6),
               small('Трейлер', Icons.movie_creation_outlined, _loadingTrailer ? null : _openTrailer),
             ],

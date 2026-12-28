@@ -1586,7 +1586,57 @@ def init_tasks_table():
                 UNIQUE(task_id, date)
             )
         """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS moved_task_dates (
+                task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                original_day DATE NOT NULL,
+                PRIMARY KEY (task_id, original_day)
+            )
+        """)
         conn.commit()
+    finally:
+        conn.close()
+
+
+def move_task(task_id, user_id, original_day, new_day):
+    """Move a single occurrence without changing the rest of its series."""
+    import datetime
+    source = datetime.date.fromisoformat(original_day)
+    target = datetime.date.fromisoformat(new_day)
+    if source == target:
+        raise ValueError('Та же дата')
+    conn = _get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM tasks WHERE id=%s AND user_id=%s FOR UPDATE", (task_id,user_id))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError('Задача не найдена')
+        rule = row['recurrence']
+        if not rule:
+            cur.execute("UPDATE tasks SET date=%s WHERE user_id=%s AND id=%s AND date=%s RETURNING id",
+                        (target,user_id,task_id,source))
+        else:
+            if rule != 'daily' and (not rule.startswith('weekly:') or
+                    str(source.weekday()) not in rule.split(':',1)[1].split(',')):
+                raise ValueError('Нет задачи на эту дату')
+            cur.execute("""INSERT INTO moved_task_dates (task_id,original_day) VALUES (%s,%s)
+                           ON CONFLICT DO NOTHING RETURNING task_id""",(task_id,source))
+            if not cur.fetchone():
+                raise ValueError('Задача уже перенесена')
+            cur.execute("""INSERT INTO tasks(user_id, title, date, time_str, tag, priority, status)
+                        SELECT t.user_id,t.title,%s,t.time_str,t.tag,t.priority,
+                          CASE WHEN tc.task_id IS NULL THEN 'todo' ELSE 'done' END
+                        FROM tasks t LEFT JOIN task_completions tc ON tc.task_id=t.id AND tc.date=%s
+                        WHERE t.id=%s AND t.user_id=%s RETURNING id""", (target,source,task_id,user_id))
+        updated = cur.fetchone()
+        if not updated:
+            raise ValueError('Задача уже перенесена')
+        conn.commit()
+        return dict(updated)
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -1614,8 +1664,10 @@ def get_tasks(user_id: int, date: str) -> list:
         cur.execute(
             "SELECT t.*, (tc.task_id IS NOT NULL) as done_today FROM tasks t "
             "LEFT JOIN task_completions tc ON tc.task_id = t.id AND tc.date = %s "
-            "WHERE t.user_id=%s AND t.recurrence = 'daily' ORDER BY t.created_at ASC",
-            (date, user_id)
+            "WHERE t.user_id=%s AND t.recurrence = 'daily' "
+            "AND NOT EXISTS (SELECT 1 FROM moved_task_dates m WHERE m.task_id=t.id AND m.original_day=%s) "
+            "ORDER BY t.created_at ASC",
+            (date, user_id, date)
         )
         daily = [dict(r) for r in cur.fetchall()]
 
@@ -1623,8 +1675,10 @@ def get_tasks(user_id: int, date: str) -> list:
         cur.execute(
             "SELECT t.*, (tc.task_id IS NOT NULL) as done_today FROM tasks t "
             "LEFT JOIN task_completions tc ON tc.task_id = t.id AND tc.date = %s "
-            "WHERE t.user_id=%s AND t.recurrence LIKE 'weekly:%%' ORDER BY t.created_at ASC",
-            (date, user_id)
+            "WHERE t.user_id=%s AND t.recurrence LIKE 'weekly:%%' "
+            "AND NOT EXISTS (SELECT 1 FROM moved_task_dates m WHERE m.task_id=t.id AND m.original_day=%s) "
+            "ORDER BY t.created_at ASC",
+            (date, user_id, date)
         )
         weekly_all = [dict(r) for r in cur.fetchall()]
         weekly = [r for r in weekly_all if str(dow) in r['recurrence'].split(':', 1)[1].split(',')]

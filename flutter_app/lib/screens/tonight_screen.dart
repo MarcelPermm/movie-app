@@ -11,7 +11,8 @@ import 'movie_detail_screen.dart';
 /// «Что посмотреть вечером»: три вопроса — и подборка, которая влезает
 /// в свободное время. Длительность проверяет сервер по TMDB, а не модель.
 class TonightScreen extends StatefulWidget {
-  const TonightScreen({super.key});
+  final bool embedded;
+  const TonightScreen({super.key, this.embedded = false});
 
   @override
   State<TonightScreen> createState() => _TonightScreenState();
@@ -87,11 +88,11 @@ class _TonightScreenState extends State<TonightScreen> {
     ].join('; ');
     try {
       final picks = await context.read<ProfileRepository>().suggestTonight(
-            mood: mood,
-            maxMinutes: _time.minutes,
-            company: _with.value,
-            kind: _time.kind,
-          );
+        mood: mood,
+        maxMinutes: _time.minutes,
+        company: _with.value,
+        kind: _time.kind,
+      );
       if (!mounted) return;
       setState(() => _picks = picks);
     } on ApiException catch (e) {
@@ -105,22 +106,22 @@ class _TonightScreenState extends State<TonightScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Что посмотреть вечером'),
-        actions: [
-          if (_picks != null && !_busy)
-            TextButton(
-              onPressed: () => setState(() => _picks = null),
-              child: const Text('Изменить'),
+      appBar: widget.embedded && _picks == null
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: !widget.embedded,
+              title: const Text('Что посмотреть вечером'),
+              actions: [
+                if (_picks != null && !_busy)
+                  TextButton(onPressed: () => setState(() => _picks = null), child: const Text('Изменить')),
+                const SizedBox(width: 6),
+              ],
             ),
-          const SizedBox(width: 6),
-        ],
-      ),
       body: _busy
           ? const AiThinking()
           : _picks == null
-              ? _buildForm()
-              : _buildResults(_picks!),
+          ? _buildForm()
+          : _buildResults(_picks!),
     );
   }
 
@@ -136,11 +137,13 @@ class _TonightScreenState extends State<TonightScreen> {
           spacing: 8,
           runSpacing: 8,
           children: _moods
-              .map((o) => _Chip(
-                    text: '${o.emoji} ${o.label}',
-                    selected: _mood == o,
-                    onTap: () => setState(() => _mood = _mood == o ? null : o),
-                  ))
+              .map(
+                (o) => _Chip(
+                  text: '${o.emoji} ${o.label}',
+                  selected: _mood == o,
+                  onTap: () => setState(() => _mood = _mood == o ? null : o),
+                ),
+              )
               .toList(),
         ),
         const SizedBox(height: 12),
@@ -159,11 +162,7 @@ class _TonightScreenState extends State<TonightScreen> {
           spacing: 8,
           runSpacing: 8,
           children: _times
-              .map((t) => _Chip(
-                    text: t.label,
-                    selected: _time == t,
-                    onTap: () => setState(() => _time = t),
-                  ))
+              .map((t) => _Chip(text: t.label, selected: _time == t, onTap: () => setState(() => _time = t)))
               .toList(),
         ),
         const SizedBox(height: 24),
@@ -173,11 +172,13 @@ class _TonightScreenState extends State<TonightScreen> {
           spacing: 8,
           runSpacing: 8,
           children: _company
-              .map((o) => _Chip(
-                    text: '${o.emoji} ${o.label}',
-                    selected: _with == o,
-                    onTap: () => setState(() => _with = o),
-                  ))
+              .map(
+                (o) => _Chip(
+                  text: '${o.emoji} ${o.label}',
+                  selected: _with == o,
+                  onTap: () => setState(() => _with = o),
+                ),
+              )
               .toList(),
         ),
         if (_error != null) ...[
@@ -239,10 +240,7 @@ class _TonightScreenState extends State<TonightScreen> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        summary,
-                        style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-                      ),
+                      child: Text(summary, style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
                     ),
                     TextButton.icon(
                       onPressed: _run,
@@ -294,9 +292,9 @@ class _PickCard extends StatelessWidget {
               if (movie.shortMeta.isNotEmpty) movie.shortMeta,
             ].join('  ·  '),
             imageUrl: movie.posterUrl,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie)),
-            ),
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie))),
           ),
         ),
         if (movie.aiReason != null) AiReasonNote(movie.aiReason!),

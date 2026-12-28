@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/session.dart';
+import '../core/organizer.dart';
 import '../academy/academy_screen.dart';
 import '../data/book_repository.dart';
 import '../data/budget_repository.dart';
@@ -64,9 +65,10 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
-    _session=context.read<Session>();
-    _refresh=(groups)=>refreshSections(context,groups);
-    _session.refreshSections=_refresh;
+    _session = context.read<Session>();
+    Organizer.watch.addListener(_redraw);
+    _refresh = (groups) => refreshSections(context, groups);
+    _session.refreshSections = _refresh;
     // Первый кадр рисуется из кэша, а свежие данные подтягиваются следом.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) warmUp(context);
@@ -74,8 +76,9 @@ class _AppShellState extends State<AppShell> {
   }
 
   @override
-  void dispose(){
-    if(_session.refreshSections==_refresh)_session.refreshSections=null;
+  void dispose() {
+    Organizer.watch.removeListener(_redraw);
+    if (_session.refreshSections == _refresh) _session.refreshSections = null;
     super.dispose();
   }
 
@@ -84,48 +87,41 @@ class _AppShellState extends State<AppShell> {
   final _visitedSections = {0};
   bool _collapsed = false;
 
-  /// Выбранный пункт нижней панели (телефон).
-  int _tab = 0;
+  final _stackKey = GlobalKey();
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
 
-  /// Нижняя панель телефона. Индексы нужны «Сегодня», чтобы карточка
-  /// бюджета переключала на «Деньги».
   static const _moneyTab = 3;
-
-  late final _tabs = <_Section>[
-    _Section(
-      label: 'Сегодня',
-      icon: Icons.wb_sunny_outlined,
-      screen: TodayScreen(onOpenMoney: () => _selectTab(_moneyTab)),
-      repo: (c) => c.watch<TaskRepository>(),
-    ),
-    _Section(
-      label: 'Кино',
-      icon: Icons.movie_outlined,
-      screen: const MoviesScreen(),
-      repo: (c) => c.watch<MovieRepository>(),
-    ),
-    _Section(
-      label: 'Книги',
-      icon: Icons.menu_book_outlined,
-      screen: const BooksScreen(),
-      repo: (c) => c.watch<BookRepository>(),
-    ),
-    _Section(
-      label: 'Деньги',
-      icon: Icons.account_balance_wallet_outlined,
-      screen: const MoneyScreen(),
-      repo: (c) => c.watch<BudgetRepository>(),
-    ),
-    _Section(
-      label: 'Ещё',
-      icon: Icons.grid_view_outlined,
-      screen: const MoreScreen(),
-      repo: (c) => c.watch<NotebookRepository>(),
-    ),
+  final _money = _Section(
+    label: 'Деньги',
+    icon: Icons.account_balance_wallet_outlined,
+    screen: const MoneyScreen(),
+    repo: (c) => c.watch<BudgetRepository>(),
+  );
+  late final _more = _Section(
+    label: 'Ещё',
+    icon: Icons.grid_view_outlined,
+    screen: MoreScreen(onOpen: _openName),
+    repo: (c) => c.watch<NotebookRepository>(),
+  );
+  List<_Section> get _tabs => [
+    _sections.first,
+    for (final p in Organizer.pins(Organizer.data)) _sections.firstWhere((s) => s.label == p),
+    _money,
+    _more,
   ];
+  int get _tab {
+    if (_index == _budgetIndex || _index == _budgetIndex + 1) return _moneyTab;
+    if (_index >= _sections.length) return 4;
+    final i = _tabs.indexOf(_sections[_index]);
+    return i < 0 ? 4 : i;
+  }
 
-  /// Пункты нижней панели строятся лениво — как вкладки внутри разделов.
-  final Set<int> _visitedTabs = {0};
+  void _openName(String name) {
+    final i = _sections.indexWhere((s) => s.label == name);
+    if (i >= 0) _select(i);
+  }
 
   late final _sections = <_Section>[
     _Section(
@@ -213,40 +209,37 @@ class _AppShellState extends State<AppShell> {
   }
 
   void _selectTab(int index) {
-    setState(() {
-      _tab = index;
-      _visitedTabs.add(index);
-    });
+    if (index == 4) {
+      _select(_sections.length);
+      return;
+    }
+    if (index == _moneyTab) {
+      _select(_budgetIndex);
+      return;
+    }
+    _select(_sections.indexOf(_tabs[index]));
   }
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final extended = MediaQuery.sizeOf(context).width >= 1180;
-    final current = wide ? _sections[_index] : _tabs[_tab];
-
-    // IndexedStack сохраняет состояние разделов: вернувшись, ты видишь
-    // ту же прокрутку и тот же выбранный день.
-    final stack = wide
-        ? IndexedStack(
-            index: _index,
-            children: [
-              for (var i = 0; i < _sections.length; i++)
-                if (_visitedSections.contains(i))
-                  TickerMode(enabled: i == _index, child: _sections[i].screen)
-                else
-                  const SizedBox.shrink(),
-            ],
-          )
-        : IndexedStack(
-            index: _tab,
-            children: [
-              for (var i = 0; i < _tabs.length; i++)
-                _visitedTabs.contains(i) ? _tabs[i].screen : const SizedBox.shrink(),
-            ],
-          );
-
-    final content = _SectionTransition(index: wide ? _index : _tab, child: stack);
+    final all = [..._sections, _more];
+    final current = all[_index];
+    final content = _SectionTransition(
+      index: _index,
+      child: IndexedStack(
+        key: _stackKey,
+        index: _index,
+        children: [
+          for (var i = 0; i < all.length; i++)
+            if (_visitedSections.contains(i))
+              TickerMode(enabled: i == _index, child: all[i].screen)
+            else
+              const SizedBox.shrink(),
+        ],
+      ),
+    );
     if (!wide) {
       return Scaffold(
         appBar: _buildAppBar(current, wide: false),
@@ -278,12 +271,7 @@ class _AppShellState extends State<AppShell> {
         return Scaffold(
           body: Column(
             children: [
-              _PillsBar(
-                sections: _sections,
-                index: _index,
-                onSelect: _select,
-                sync: SyncBadge(current.repo(context)),
-              ),
+              _PillsBar(sections: _sections, index: _index, onSelect: _select, sync: SyncBadge(current.repo(context))),
               Expanded(child: content),
             ],
           ),
@@ -292,12 +280,7 @@ class _AppShellState extends State<AppShell> {
         return Scaffold(
           body: Column(
             children: [
-              _Masthead(
-                sections: _sections,
-                index: _index,
-                onSelect: _select,
-                sync: SyncBadge(current.repo(context)),
-              ),
+              _Masthead(sections: _sections, index: _index, onSelect: _select, sync: SyncBadge(current.repo(context))),
               Expanded(child: content),
             ],
           ),
@@ -311,14 +294,40 @@ class _AppShellState extends State<AppShell> {
       titleSpacing: wide ? 24 : 16,
       title: Row(
         children: [
-          Text(current.label, style: AppText.display(19, height: 1.2)),
+          if (_tab == _moneyTab)
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: SegmentedToggle<int>(
+                  value: _index,
+                  options: {_budgetIndex: 'Бюджет', _budgetIndex + 1: 'Поездки'},
+                  onChanged: _select,
+                ),
+              ),
+            )
+          else if (_index == 0 || current == _more)
+            Text(current.label, style: AppText.display(19, height: 1.2))
+          else ...[
+            const MonkeyMark(),
+            const SizedBox(width: 8),
+            Flexible(child: Text('Monkey', style: AppText.display(18))),
+          ],
           const SizedBox(width: 12),
           SyncBadge(current.repo(context)),
         ],
       ),
       // Тонкая линия вместо тени: тень на тёмном фоне читается как грязь.
       bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1)),
-      actions: [_ProfileMenu(), const SizedBox(width: 10)],
+      actions: [
+        if (_index == 0)
+          IconButton(
+            tooltip: Organizer.private ? 'Показать суммы' : 'Скрыть суммы',
+            onPressed: () => Organizer.set('privacy', !Organizer.private),
+            icon: Icon(Organizer.private ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+          ),
+        const _ProfileMenu(),
+        const SizedBox(width: 10),
+      ],
     );
   }
 
@@ -328,9 +337,7 @@ class _AppShellState extends State<AppShell> {
     return Container(
       decoration: BoxDecoration(
         // В «Стекле» поверхность полупрозрачная — панели нужна плотность.
-        color: AppTheme.spec.cardStyle == CardStyle.glass
-            ? AppColors.sheet.withValues(alpha: 0.92)
-            : AppColors.surface,
+        color: AppTheme.spec.cardStyle == CardStyle.glass ? AppColors.sheet.withValues(alpha: 0.92) : AppColors.surface,
         border: Border(top: BorderSide(color: AppColors.border)),
       ),
       child: SafeArea(
@@ -363,11 +370,7 @@ class _SectionTransition extends StatefulWidget {
 }
 
 class _SectionTransitionState extends State<_SectionTransition> with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
-    vsync: this,
-    value: 1,
-    duration: const Duration(milliseconds: 190),
-  );
+  late final _controller = AnimationController(vsync: this, value: 1, duration: const Duration(milliseconds: 190));
   double _direction = 1;
 
   @override
@@ -437,11 +440,7 @@ class _BottomItem extends StatelessWidget {
               child: Text(
                 section.label,
                 maxLines: 1,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 11,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                ),
+                style: TextStyle(color: color, fontSize: 11, fontWeight: active ? FontWeight.w700 : FontWeight.w500),
               ),
             ),
           ),
@@ -468,14 +467,15 @@ class _ProfileMenu extends StatelessWidget {
       offset: const Offset(0, 44),
       onSelected: (value) {
         if (value == 'syncAll') {
-          final messenger=ScaffoldMessenger.of(context);
-          final user=session.userId;
-          session.syncAll().then((_){
-            if(messenger.mounted && session.userId==user){
-              messenger.showSnackBar(SnackBar(content:Text(session.budgetStatus.value)));
+          final messenger = ScaffoldMessenger.of(context);
+          final user = session.userId;
+          session.syncAll().then((_) {
+            if (messenger.mounted && session.userId == user) {
+              messenger.showSnackBar(SnackBar(content: Text(session.budgetStatus.value)));
             }
           });
         }
+        if (value == 'organize') customizeHome(context);
         if (value == 'downloads') {
           Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const OfflineScreen()));
         }
@@ -494,18 +494,38 @@ class _ProfileMenu extends StatelessWidget {
         const PopupMenuDivider(),
         if (session.syncBudget != null)
           PopupMenuItem(
-            value:'syncAll',
-            child:ValueListenableBuilder<String>(
-              valueListenable:session.budgetStatus,
-              builder:(_,status,_)=>Row(children:[
-                const Icon(Icons.sync_rounded,size:19),
-                const SizedBox(width:10),
-                Flexible(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-                  const Text('Синхронизировать всё'),
-                  Text(status,style:TextStyle(color:AppColors.textDim,fontSize:12)),
-                ])),
-              ]),
+            value: 'syncAll',
+            child: ValueListenableBuilder<String>(
+              valueListenable: session.budgetStatus,
+              builder: (_, status, _) => Row(
+                children: [
+                  const Icon(Icons.sync_rounded, size: 19),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Синхронизировать всё'),
+                        ValueListenableBuilder<Set<String>>(
+                          valueListenable: session.syncProblems,
+                          builder: (_, issues, _) => Text(
+                            issues.isEmpty ? status : 'Повторить · ${issues.join(", ")}',
+                            style: TextStyle(color: issues.isEmpty ? AppColors.textDim : AppColors.gold, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
+          ),
+        const PopupMenuItem(value: 'organize', child: Text('Главная и меню телефона')),
+        if (!kIsWeb)
+          const PopupMenuItem(
+            enabled: false,
+            child: Text('Загрузки хранятся на этом устройстве', style: TextStyle(fontSize: 12)),
           ),
         PopupMenuItem(enabled: false, height: 30, child: Text('ТЕМА', style: kEyebrowStyle)),
         for (final spec in AppTheme.specs.values)
@@ -655,12 +675,7 @@ class _FloatingNav extends StatelessWidget {
                 if (extended) ...[
                   const SizedBox(width: 9),
                   Expanded(
-                    child: Text(
-                      'Monkey',
-                      style: AppText.display(21),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: Text('Monkey', style: AppText.display(21), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ],
                 if (toggle != null)
@@ -783,9 +798,7 @@ class _PillsBar extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: AppColors.surface,
                       borderRadius: BorderRadius.circular(AppRadius.pill),
-                      boxShadow: const [
-                        BoxShadow(color: Color(0x0F111318), blurRadius: 3, offset: Offset(0, 1)),
-                      ],
+                      boxShadow: const [BoxShadow(color: Color(0x0F111318), blurRadius: 3, offset: Offset(0, 1))],
                     ),
                     child: Row(
                       children: [
@@ -836,15 +849,7 @@ class _Masthead extends StatelessWidget {
 
   const _Masthead({required this.sections, required this.index, required this.onSelect, required this.sync});
 
-  static const _weekdays = [
-    'понедельник',
-    'вторник',
-    'среда',
-    'четверг',
-    'пятница',
-    'суббота',
-    'воскресенье',
-  ];
+  static const _weekdays = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
   static const _months = [
     'января',
     'февраля',
@@ -920,16 +925,11 @@ class _Masthead extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.only(bottom: 3),
                           decoration: BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(color: i == index ? AppColors.gold : Colors.transparent),
-                            ),
+                            border: Border(bottom: BorderSide(color: i == index ? AppColors.gold : Colors.transparent)),
                           ),
                           child: Text(
                             sections[i].label,
-                            style: TextStyle(
-                              color: i == index ? AppColors.gold : AppColors.textDim,
-                              fontSize: 14,
-                            ),
+                            style: TextStyle(color: i == index ? AppColors.gold : AppColors.textDim, fontSize: 14),
                           ),
                         ),
                       ),

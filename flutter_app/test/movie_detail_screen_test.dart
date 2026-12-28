@@ -290,7 +290,11 @@ void main() {
     expect(find.text('Смотреть онлайн'), findsOneWidget);
     expect(find.text('VK Видео'), findsOneWidget);
     expect(find.text('RUTUBE'), findsOneWidget);
-    await t.tap(find.text('На английском'));
+    expect(find.text('Язык звука'), findsOneWidget);
+    expect(find.text('Файл'), findsOneWidget);
+    await t.ensureVisible(find.text('Искать на английском'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Искать на английском'));
     await t.pumpAndSettle();
     expect(find.text('VidLink'), findsOneWidget);
     expect(find.text('2Embed'), findsOneWidget);

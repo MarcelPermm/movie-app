@@ -3,7 +3,10 @@ import 'dart:math' as math;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 
+import '../academy/speech.dart';
+import '../core/config.dart';
 import 'captions.dart';
 import 'lesson.dart';
 import 'study_dialogs.dart';
@@ -16,6 +19,8 @@ class StudyBar extends StatefulWidget {
   final VoidCallback onClose;
   final String episode;
   final String source;
+  final String? title;
+  final int? movieId, season, episodeNumber;
   const StudyBar({
     super.key,
     required this.user,
@@ -24,6 +29,10 @@ class StudyBar extends StatefulWidget {
     required this.source,
     required this.onHold,
     required this.onClose,
+    this.title,
+    this.movieId,
+    this.season,
+    this.episodeNumber,
   });
   @override
   State<StudyBar> createState() => StudyBarState();
@@ -47,6 +56,26 @@ class StudyBarState extends State<StudyBar> {
   @override
   void initState() {
     super.initState();
+    lesson.currentScene = (line) {
+      if (line.isEmpty || _manual.isNotEmpty || widget.title?.trim().isNotEmpty != true) return null;
+      final provider = widget.source.split(':').first;
+      return WordScene(
+        title: widget.title!,
+        seekSource: _synced && _video?.seekable == true && Config.watchSources.containsKey(provider)
+            ? provider
+            : null,
+        movieId: widget.movieId,
+        season: widget.season,
+        episode: widget.episodeNumber,
+        ms: _file == null && _video == null
+            ? null
+            : _holding
+            ? _heldMs
+            : _ms,
+        savedAt: DateTime.now().millisecondsSinceEpoch,
+        quote: line,
+      );
+    };
     _start();
   }
 
@@ -126,8 +155,10 @@ class StudyBarState extends State<StudyBar> {
     }
   }
 
+  int _heldMs = 0;
   void _hold(bool value) {
     if (value == _holding) return;
+    if (value) _heldMs = _ms;
     _holding = value;
     if (_file != null && !_synced) {
       if (value) {
@@ -142,14 +173,69 @@ class StudyBarState extends State<StudyBar> {
   }
 
   bool _resumeClock = false;
-  void _look(String token, {bool save = false}) {
+  void _look(String token) {
     final word = lesson.term(token, _line);
     if (word != null) {
       lesson.focus(word);
-      if (save) lesson.toggle(word);
     }
     setState(() => _selected = token);
   }
+
+  Future<void> _translate(String token) => _dialog(() async {
+    _look(token);
+    final item = lesson.term(token, _line);
+    if (item == null) {
+      await _ownTranslation();
+      return;
+    }
+    final saved = lesson.isSaved(token);
+    final save = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text(token, style: Theme.of(sheet).textTheme.headlineSmall)),
+                  IconButton(
+                    tooltip: 'Прослушать',
+                    icon: const Icon(Icons.volume_up_rounded),
+                    onPressed: () async {
+                      final ok = await speakLine(widget.language, token);
+                      if (!ok && sheet.mounted) {
+                        ScaffoldMessenger.of(
+                          sheet,
+                        ).showSnackBar(const SnackBar(content: Text('Голос недоступен')));
+                      }
+                    },
+                  ),
+                  const CloseButton(),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(item.meaning, style: Theme.of(sheet).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(item.example),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(sheet, !saved),
+                icon: Icon(saved ? Icons.bookmark_rounded : Icons.bookmark_add_outlined),
+                label: Text(saved ? 'В словаре · продолжить' : 'Сохранить слово'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (save == true && mounted && !lesson.isSaved(token)) setState(() => lesson.toggle(item));
+  });
 
   Future<void> _dialog(Future<void> Function() run) async {
     if (_busy) return;
@@ -502,7 +588,15 @@ class StudyBarState extends State<StudyBar> {
                     },
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () => _look(token, save: true),
+                      onTapUp: (details) {
+                        if (details.kind == PointerDeviceKind.mouse) {
+                          _look(token);
+                          final item = lesson.term(token, _line);
+                          if (item != null && !lesson.isSaved(token)) setState(() => lesson.toggle(item));
+                        } else {
+                          _translate(token);
+                        }
+                      },
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: _selected == token ? const Color(0xff98e7c6) : Colors.transparent,
@@ -574,6 +668,9 @@ class StudyBarState extends State<StudyBar> {
                                 ? 'Ручная синхронизация · нажми на время для настройки'
                                 : _manual.isNotEmpty
                                 ? 'Своя фраза · нажми на слово, чтобы сохранить'
+                                : (defaultTargetPlatform == TargetPlatform.android ||
+                                      defaultTargetPlatform == TargetPlatform.iOS)
+                                ? 'Коснись слова, чтобы узнать перевод'
                                 : 'Наведи для перевода · нажми для сохранения',
                             style: const TextStyle(color: Color(0xffafb2c0), fontSize: 12),
                             textAlign: TextAlign.center,

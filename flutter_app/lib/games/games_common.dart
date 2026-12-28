@@ -21,7 +21,63 @@ class GameScaffold extends StatelessWidget {
   final String title;
   final Widget body;
   final VoidCallback? onRestart;
-  const GameScaffold({super.key, required this.title, required this.body, this.onRestart});
+  final VoidCallback? beforeRestart;
+  final bool canPause, confirmRestart;
+  const GameScaffold({
+    super.key,
+    required this.title,
+    required this.body,
+    this.onRestart,
+    this.canPause = false,
+    this.confirmRestart = true,
+    this.beforeRestart,
+  });
+
+  Future<void> _restart(BuildContext context) async {
+    if (!confirmRestart) {
+      onRestart?.call();
+      return;
+    }
+    beforeRestart?.call();
+    final reset = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Начать заново?'),
+        content: Text('Текущая партия «$title» будет сброшена. Рекорды сохранятся.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Начать заново')),
+        ],
+      ),
+    );
+    if (reset == true && context.mounted) onRestart?.call();
+  }
+
+  Future<void> _pause(BuildContext context) async {
+    final restart = await showDialog<bool>(
+      context: context,
+      barrierColor: AppColors.bg,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(Icons.pause_circle_outline_rounded, color: AppColors.gold, size: 36),
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, false),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: const Text('Продолжить'),
+            ),
+            if (onRestart != null)
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Заново')),
+          ],
+        ),
+      ),
+    );
+    if (restart == true && context.mounted) await _restart(context);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,6 +95,12 @@ class GameScaffold extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          if (canPause)
+            IconButton(
+              tooltip: 'Пауза',
+              onPressed: () => _pause(context),
+              icon: const Icon(Icons.pause_rounded),
+            ),
           if (onRestart != null)
             IconButton.filledTonal(
               tooltip: 'Заново',
@@ -47,7 +109,7 @@ class GameScaffold extends StatelessWidget {
                 backgroundColor: AppColors.surfaceHigh,
                 foregroundColor: AppColors.text,
               ),
-              onPressed: onRestart,
+              onPressed: () => _restart(context),
             ),
           const SizedBox(width: 10),
         ],

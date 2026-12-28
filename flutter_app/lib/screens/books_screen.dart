@@ -9,6 +9,7 @@ import '../widgets/ai_panel.dart';
 import '../widgets/common.dart';
 import '../widgets/poster_card.dart';
 import '../widgets/rating_sheet.dart';
+import '../widgets/reading_card.dart';
 import '../widgets/sub_tabs.dart';
 import 'ai_suggest_screen.dart';
 import 'book_detail_screen.dart';
@@ -28,7 +29,7 @@ class _BooksScreenState extends State<BooksScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<BookRepository>().load();
+      if (mounted) context.read<BookRepository>().load();
     });
   }
 
@@ -49,11 +50,7 @@ class _BooksScreenState extends State<BooksScreen> {
       ),
       tabs: [
         SubTab(label: 'Открытие', builder: (_) => const BooksDiscoverTab()),
-        SubTab(
-          label: 'Дневник',
-          count: repo.read.length,
-          builder: (_) => const BookListTab(showRead: true),
-        ),
+        SubTab(label: 'Дневник', count: repo.read.length, builder: (_) => const BookListTab(showRead: true)),
         SubTab(
           label: 'Хочу прочесть',
           count: repo.wishlist.length,
@@ -70,6 +67,7 @@ class _BooksScreenState extends State<BooksScreen> {
               'русская проза XX века',
             ],
             emptyEmoji: '📚',
+            prompt: 'Расскажи, что хочется почитать. Учту твои любимые книги и прочитанное.',
             fetch: (query) => context.read<ProfileRepository>().suggestBooks(query: query),
             cardBuilder: (context, book) => _SuggestedBookCard(book: book),
           ),
@@ -81,30 +79,32 @@ class _BooksScreenState extends State<BooksScreen> {
 
   void _openSearch() {
     final repo = context.read<BookRepository>();
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => SearchScreen(
-        hint: 'Название книги или автор',
-        onSearch: (query) async {
-          final found = await repo.search(query);
-          return found
-              .map((b) => SearchResult(
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SearchScreen(
+          hint: 'Название книги или автор',
+          onSearch: (query) async {
+            final found = await repo.search(query);
+            return found
+                .map(
+                  (b) => SearchResult(
                     title: b.title,
                     subtitle: b.author,
                     imageUrl: b.coverUrl,
                     fallbackEmoji: '📖',
                     payload: b,
-                  ))
-              .toList();
-        },
-        // Открываем карточку — как в кино. Раньше поиск молча добавлял книгу
-        // в список, и посмотреть описание перед этим было негде.
-        onPick: (searchContext, result) => Navigator.of(searchContext).push(
-          MaterialPageRoute(
-            builder: (_) => BookDetailScreen(book: result.payload as Book),
-          ),
+                  ),
+                )
+                .toList();
+          },
+          // Открываем карточку — как в кино. Раньше поиск молча добавлял книгу
+          // в список, и посмотреть описание перед этим было негде.
+          onPick: (searchContext, result) => Navigator.of(
+            searchContext,
+          ).push(MaterialPageRoute(builder: (_) => BookDetailScreen(book: result.payload as Book))),
         ),
       ),
-    ));
+    );
   }
 }
 
@@ -121,7 +121,7 @@ class _BooksDiscoverTabState extends State<BooksDiscoverTab> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<BookRepository>().loadPopular();
+      if (mounted) context.read<BookRepository>().loadPopular();
     });
   }
 
@@ -130,41 +130,83 @@ class _BooksDiscoverTabState extends State<BooksDiscoverTab> {
     final repo = context.watch<BookRepository>();
     final books = repo.popular;
 
-    if (books.isEmpty) {
-      return repo.loadingPopular
-          ? Center(child: CircularProgressIndicator(color: AppColors.gold))
-          : RefreshIndicator(
-              color: AppColors.gold,
-              backgroundColor: AppColors.sheet,
-              onRefresh: () => context.read<BookRepository>().loadPopular(forceRefresh: true),
-              child: const EmptyHint(
-                emoji: '📚',
-                text: 'Подборка не загрузилась.\nПотяни вниз, чтобы повторить',
-              ),
-            );
-    }
-
+    Future<void> reload() => repo.loadPopular(forceRefresh: true);
     return RefreshIndicator(
+      onRefresh: reload,
       color: AppColors.gold,
       backgroundColor: AppColors.sheet,
-      onRefresh: () => context.read<BookRepository>().loadPopular(forceRefresh: true),
-      child: PosterGrid(
-        itemCount: books.length,
-        itemBuilder: (context, i) {
-          final book = books[i];
-          return PosterCard(
-            title: book.title,
-            subtitle: book.author,
-            imageUrl: book.coverUrl,
-            fallbackEmoji: '📖',
-            // Отметка «уже читал» приходит с сервера вместе с подборкой,
-            // но локальные списки свежее — сверяемся с ними.
-            badge: repo.ratingOf(book.bookId),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => BookDetailScreen(book: book)),
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: ReadingCard(
+              onOpen: (book) => Navigator.of(
+                context,
+              ).push(MaterialPageRoute<void>(builder: (_) => BookDetailScreen(book: book))),
             ),
-          );
-        },
+          ),
+          if (books.isEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 20),
+                child: Center(
+                  child: repo.loadingPopular
+                      ? CircularProgressIndicator(color: AppColors.gold)
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.menu_book_outlined, size: 38, color: AppColors.textDim),
+                            const SizedBox(height: 10),
+                            const Text('Подборка пока недоступна'),
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              onPressed: reload,
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('Повторить'),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            )
+          else ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(22, 20, 22, 14),
+                child: Text('Популярные книги', style: Theme.of(context).textTheme.titleMedium),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 22, 28),
+              sliver: SliverLayoutBuilder(
+                builder: (context, c) => SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: ((c.crossAxisExtent + 44) / 190).floor().clamp(2, 10),
+                    childAspectRatio: .54,
+                    crossAxisSpacing: 18,
+                    mainAxisSpacing: 24,
+                  ),
+                  itemCount: books.length,
+                  itemBuilder: (context, i) {
+                    final book = books[i];
+                    return PosterCard(
+                      title: book.title,
+                      subtitle: book.author,
+                      imageUrl: book.coverUrl,
+                      fallbackEmoji: '📖',
+                      // Отметка «уже читал» приходит с сервера вместе с подборкой,
+                      // но локальные списки свежее — сверяемся с ними.
+                      badge: repo.ratingOf(book.bookId),
+                      onTap: () => Navigator.of(
+                        context,
+                      ).push(MaterialPageRoute(builder: (_) => BookDetailScreen(book: book))),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -188,9 +230,7 @@ class BookListTab extends StatelessWidget {
       child: books.isEmpty
           ? EmptyHint(
               emoji: '📚',
-              text: showRead
-                  ? 'Здесь появятся прочитанные книги'
-                  : 'Список «хочу прочесть» пуст',
+              text: showRead ? 'Здесь появятся прочитанные книги' : 'Список «хочу прочесть» пуст',
             )
           : PosterGrid(
               itemCount: books.length,
@@ -200,9 +240,9 @@ class BookListTab extends StatelessWidget {
                 imageUrl: books[i].coverUrl,
                 badge: books[i].rating,
                 fallbackEmoji: '📖',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => BookDetailScreen(book: books[i])),
-                ),
+                onTap: () => Navigator.of(
+                  context,
+                ).push(MaterialPageRoute(builder: (_) => BookDetailScreen(book: books[i]))),
                 onLongPress: () => _showActions(context, books[i]),
               ),
             ),
@@ -239,9 +279,7 @@ class BookListTab extends StatelessWidget {
           title: const Text('Удалить'),
           onTap: () {
             Navigator.pop(sheetContext);
-            showRead
-                ? repo.removeFromRead(book.bookId)
-                : repo.removeFromWishlist(book.bookId);
+            showRead ? repo.removeFromRead(book.bookId) : repo.removeFromWishlist(book.bookId);
           },
         ),
       ],
@@ -266,9 +304,8 @@ class _SuggestedBookCard extends StatelessWidget {
             subtitle: book.author,
             imageUrl: book.coverUrl,
             fallbackEmoji: '📖',
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => BookDetailScreen(book: book)),
-            ),
+            onTap: () =>
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => BookDetailScreen(book: book))),
           ),
         ),
         if (book.aiReason != null) AiReasonNote(book.aiReason!),

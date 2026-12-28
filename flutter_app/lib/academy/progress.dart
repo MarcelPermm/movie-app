@@ -27,7 +27,7 @@ class Recall {
   const Recall(this.id, this.term, this.due, this.stage, this.missed, this.lesson);
   bool get film => id.startsWith('movie/');
   String get origin => film
-      ? 'Из плеера'
+      ? term.scene?.label ?? 'Из плеера'
       : lesson == null
       ? 'Тест слов'
       : chapterTitles[lesson! ~/ 5];
@@ -57,6 +57,13 @@ class Academy extends ChangeNotifier {
   bool failed = false;
   List<StudyWord> _saved = [];
   int get savedCount => _saved.length;
+  List<Recall> get movieReview {
+    final all = deck.where((e) => e.film).toList()
+      ..sort((a, b) => (b.term.scene?.savedAt ?? 0).compareTo(a.term.scene?.savedAt ?? 0));
+    final latest = all.firstOrNull?.term.scene;
+    return all.where((e) => latest == null || e.term.scene?.source == latest.source).take(5).toList();
+  }
+
   List<Recall>? _deck;
   int? _deckDay;
   int _due = 0;
@@ -93,10 +100,12 @@ class Academy extends ChangeNotifier {
     _missed.clear();
     _saved = [];
     if (_user != null) {
+      final contextByWord = Lesson.scenes(_user!, language);
       for (final row in Lesson.bank(_user!, language).reversed) {
         final word = row['word'], meaning = row['meaning'];
         if (word is! String || meaning is! String || word.trim().isEmpty || meaning.trim().isEmpty) continue;
-        _saved.add(StudyWord(word, meaning));
+        final scene = contextByWord[word];
+        _saved.add(StudyWord(word, meaning, scene?.quote ?? '', scene));
         if (row['missed'] == true) _missed.add(word);
       }
     }

@@ -80,6 +80,12 @@ void main() {
     await t.pump();
     expect(find.text('Бот думает…'), findsOneWidget);
     await t.tap(find.byTooltip('Заново'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 190));
+    expect(find.text('Начать заново?'), findsOneWidget);
+    await t.tap(find.text('Начать заново'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 230));
     await t.pump(const Duration(milliseconds: 650));
     expect(find.textContaining('Ваш ход'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
@@ -129,6 +135,12 @@ void main() {
     await t.pump();
     expect(find.text('9'), findsOneWidget);
     await t.tap(find.byTooltip('Заново'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 190));
+    expect(find.text('Начать заново?'), findsOneWidget);
+    await t.tap(find.text('Начать заново'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 230));
     await t.pump();
     await t.tap(find.byType(GridView));
     await t.pump(const Duration(seconds: 1));

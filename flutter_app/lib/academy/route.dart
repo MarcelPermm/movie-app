@@ -9,7 +9,29 @@ class _RoutePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final trip = context.watch<TripRepository?>()?.upcoming.where((t) => t.eventType != 'event').firstOrNull;
-    final film = a.savedCount;
+    final film = a.movieReview;
+    final mistakes = a.deck.where((item) => item.missed).length;
+    final title = film.firstOrNull?.term.scene?.source;
+    final practice = [
+      (
+        Icons.history_rounded,
+        'Повторение',
+        due > 0 ? 'Сегодня · ${math.min(5, due)}' : 'До 5 слов',
+        () => a.deck.isEmpty ? go(1, _Shelf.all) : openQuickReview(context),
+      ),
+      (
+        Icons.movie_filter_outlined,
+        'Из кино',
+        film.isEmpty ? 'Из субтитров' : 'Слов · ${film.length}',
+        () => film.isEmpty ? go(1, _Shelf.movie) : openQuickReview(context, fromMovie: true),
+      ),
+      (
+        Icons.auto_fix_high_rounded,
+        'Мои ошибки',
+        mistakes > 0 ? 'Повторить · $mistakes' : 'Нет ошибок',
+        () => mistakes == 0 ? go(1, _Shelf.errors) : openQuickReview(context, mistakes: true),
+      ),
+    ];
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 948;
@@ -24,26 +46,15 @@ class _RoutePage extends StatelessWidget {
                 children: [
                   Text('Практика', style: AppText.display(21, height: 1.3)),
                   const SizedBox(height: 8),
-                  _link(
-                    Icons.history_rounded,
-                    'Повторение',
-                    due > 0 ? 'На сегодня · $due' : 'Вспомнить изученное',
-                    () => go(1, due > 0 ? _Shelf.due : _Shelf.all),
-                  ),
-                  const Divider(height: 1),
-                  _link(
-                    Icons.movie_filter_outlined,
-                    'Из плеера',
-                    film == 0 ? 'Слова из субтитров' : 'Сохранено · $film',
-                    () => go(1, _Shelf.movie),
-                  ),
-                  const Divider(height: 1),
-                  _link(
-                    Icons.auto_fix_high_rounded,
-                    'Мои ошибки',
-                    'Повторить трудные слова',
-                    () => go(1, _Shelf.errors),
-                  ),
+                  for (final (i, entry) in practice.indexed) ...[
+                    if (i > 0) const Divider(height: 1),
+                    _link(
+                      entry.$1,
+                      entry.$2,
+                      i == 1 && title != null ? '$title · ${film.length}' : entry.$3,
+                      entry.$4,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -55,7 +66,62 @@ class _RoutePage extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Hero(a: a),
-            if (!wide) ...[_gutter, _Week(a: a, onTap: () => go(2), compact: true)],
+            if (!wide) ...[
+              const SizedBox(height: 12),
+              _panel(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (box.maxWidth < 316 || MediaQuery.textScalerOf(context).scale(13) > 15)
+                      for (final entry in practice) _link(entry.$1, entry.$2, entry.$3, entry.$4)
+                    else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final entry in practice)
+                            Expanded(
+                              child: InkWell(
+                                onTap: entry.$4,
+                                borderRadius: BorderRadius.circular(12),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+                                  child: Column(
+                                    children: [
+                                      Icon(entry.$1, color: AppColors.gold, size: 22),
+                                      const SizedBox(height: 7),
+                                      Text(
+                                        entry.$2,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: AppColors.text,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(entry.$3, textAlign: TextAlign.center, style: _sub(12)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    if (title != null) ...[
+                      const Divider(height: 1),
+                      TextButton.icon(
+                        onPressed: () => openQuickReview(context, fromMovie: true),
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: Text('$title · ${film.length}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                      ),
+                    ],
+                  ],
+                ),
+                pad: 8,
+              ),
+              _gutter,
+              _Week(a: a, onTap: () => go(2), compact: true),
+            ],
             const SizedBox(height: 25),
             Row(
               children: [
@@ -65,28 +131,7 @@ class _RoutePage extends StatelessWidget {
             ),
             _gutter,
             _topics(context),
-            if (!wide) ...[
-              _gutter,
-              _panel(
-                Column(
-                  children: [
-                    _link(
-                      Icons.history_rounded,
-                      'Повторение',
-                      due == 0 ? 'Вспомнить изученное' : 'На сегодня · $due',
-                      () => go(1, due > 0 ? _Shelf.due : _Shelf.all),
-                    ),
-                    _link(
-                      Icons.movie_filter_outlined,
-                      'Из плеера',
-                      'Сохранено · $film',
-                      () => go(1, _Shelf.movie),
-                    ),
-                    _travelLink(context, trip),
-                  ],
-                ),
-              ),
-            ],
+            if (!wide) ...[_gutter, _panel(_travelLink(context, trip), pad: 16)],
           ],
         );
         return wide
@@ -372,7 +417,7 @@ Future<void> _choose(BuildContext context, Academy a, int ch) async {
                 leading: Icon(Icons.style_outlined, color: AppColors.gold),
                 title: const Text('Тест на 100 слов'),
                 subtitle: Text(
-                  tested == 0 ? 'Начать с ${a.level.code} · можно пройти частями' : 'Готово $tested из 100',
+                  tested == 0 ? '${a.level.code} · 10 подходов по 10 слов' : 'Готово $tested из 100',
                   style: _sub(13),
                 ),
                 trailing: const Icon(Icons.chevron_right_rounded),

@@ -103,16 +103,28 @@ class _PosterCardState extends State<PosterCard> {
                         AnimatedOpacity(
                           opacity: _hover && widget.hoverAction != null ? 1 : 0,
                           duration: const Duration(milliseconds: 200),
-                          child: const DecoratedBox(
-                            decoration: BoxDecoration(color: Color(0x66000000)),
-                          ),
+                          child: const DecoratedBox(decoration: BoxDecoration(color: Color(0x66000000))),
                         ),
 
                         if (widget.badge != null)
                           Positioned(top: 8, right: 8, child: _Badge(value: widget.badge!)),
 
-                        if (widget.seen)
-                          const Positioned(top: 8, left: 8, child: _SeenMark()),
+                        if (widget.onLongPress != null)
+                          Positioned(
+                            bottom: 4,
+                            right: 4,
+                            child: IconButton(
+                              tooltip: 'Действия',
+                              onPressed: widget.onLongPress,
+                              style: IconButton.styleFrom(
+                                backgroundColor: const Color(0xBF101016),
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(38, 38),
+                              ),
+                              icon: const Icon(Icons.more_horiz_rounded, size: 21),
+                            ),
+                          ),
+                        if (widget.seen) const Positioned(top: 8, left: 8, child: _SeenMark()),
 
                         if (widget.hoverAction != null)
                           Center(
@@ -255,7 +267,16 @@ class _Fallback extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      child: Text(emoji, style: const TextStyle(fontSize: 30)),
+      child: Icon(
+        switch (emoji) {
+          '📖' || '📚' => Icons.menu_book_rounded,
+          '🎭' || '👤' => Icons.person_outline_rounded,
+          '📺' => Icons.tv_rounded,
+          _ => Icons.movie_outlined,
+        },
+        size: 30,
+        color: AppColors.textDim,
+      ),
     );
   }
 }
@@ -271,17 +292,11 @@ class _Badge extends StatelessWidget {
       decoration: BoxDecoration(
         gradient: AppColors.goldGradient,
         borderRadius: BorderRadius.circular(AppRadius.pill),
-        boxShadow: const [
-          BoxShadow(color: Color(0x77000000), blurRadius: 8, offset: Offset(0, 3)),
-        ],
+        boxShadow: const [BoxShadow(color: Color(0x77000000), blurRadius: 8, offset: Offset(0, 3))],
       ),
       child: Text(
         '$value',
-        style: TextStyle(
-          color: AppColors.bg,
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
-        ),
+        style: TextStyle(color: AppColors.bg, fontSize: 12, fontWeight: FontWeight.w800),
       ),
     );
   }
@@ -298,9 +313,7 @@ class _SeenMark extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.green,
         shape: BoxShape.circle,
-        boxShadow: const [
-          BoxShadow(color: Color(0x77000000), blurRadius: 8, offset: Offset(0, 3)),
-        ],
+        boxShadow: const [BoxShadow(color: Color(0x77000000), blurRadius: 8, offset: Offset(0, 3))],
       ),
       child: Icon(Icons.check, size: 15, color: AppColors.bg),
     );

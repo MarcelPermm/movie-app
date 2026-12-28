@@ -138,8 +138,12 @@ def save(cursor, uid, revision, document):
     else:
         cursor.execute("""
             UPDATE private_budgets SET document=%s, revision=revision+1, updated_at=now()
-            WHERE user_id=%s AND revision=%s RETURNING revision
-        """, (Json(document), uid, revision))
+            WHERE user_id=%s AND revision=%s
+              AND NOT EXISTS (
+                SELECT 1 FROM jsonb_array_elements(document->'review') WITH ORDINALITY AS r(item, pos)
+                WHERE item ? 'decision' AND NOT COALESCE((%s::jsonb->((pos-1)::int)) ? 'decision', false)
+              ) RETURNING revision
+        """, (Json(document), uid, revision, Json(document['review'])))
     result = cursor.fetchone()
     if not result:
         raise HTTPException(409, "Бюджет изменился на другом устройстве")
@@ -189,9 +193,12 @@ async def observe_changes(request: Request, call_next):
     return result
 
 
+EXTRA_PROGRESS = {'reading', 'practice', 'organizer'}
+
+
 def validate_progress(doc):
     if not isinstance(doc, dict) or not set(doc).issubset(
-        {'academy', 'en', 'es', 'stars', 'daily', 'best', 'theme'}
+        {'academy', 'en', 'es', 'stars', 'daily', 'best', 'theme'} | EXTRA_PROGRESS
     ) or not all(isinstance(v,dict) for v in doc.values()):
         raise HTTPException(422, "Некорректные данные прогресса")
     if len(json.dumps(doc, ensure_ascii=False).encode('utf8')) > MAX_BYTES:
@@ -221,8 +228,12 @@ def write_progress(payload: dict, authorization: str = Header(default="")):
         validate_progress(doc)
         if rev == 0:
             cur.execute("INSERT INTO account_progress (user_id) VALUES (%s) ON CONFLICT DO NOTHING", (uid,))
-        cur.execute("""UPDATE account_progress SET revision=revision+1,document=%s
-                        WHERE user_id=%s AND revision=%s RETURNING revision""", (Json(doc), uid, rev))
+        # Older clients only know the original progress keys.
+        cur.execute("""UPDATE account_progress SET revision=revision+1,
+                   document=(CASE WHEN %s THEN '{}'::jsonb ELSE COALESCE(document, '{}'::jsonb)
+                      - ARRAY['academy','en','es','stars','daily','best','theme']::text[] END) || %s::jsonb
+                   WHERE user_id=%s AND revision=%s RETURNING revision""",
+                    (payload.get('extended') is True, Json(doc), uid, rev))
         row = cur.fetchone()
         if row is None:
             raise HTTPException(409, "Прогресс изменён на другом устройстве")
@@ -231,7 +242,7 @@ def write_progress(payload: dict, authorization: str = Header(default="")):
 
 @routes.get("")
 def read_budget(authorization: str = Header(default=""), include_progress: bool = False,
-                known_budget: int = -1, known_progress: int = -1):
+                known_budget: int = -1, known_progress: int = -1, extended: bool = False):
     with transaction() as cur:
         uid, _ = identify(cur, authorization)
         if include_progress:
@@ -245,7 +256,10 @@ def read_budget(authorization: str = Header(default=""), include_progress: bool 
                 LEFT JOIN private_budgets b USING(user_id)
                 LEFT JOIN account_progress p USING(user_id)
             """, (known_budget,known_progress,uid))
-            return private_json(dict(user=uid, **cur.fetchone()))
+            result = dict(user=uid, **cur.fetchone())
+            if not extended and result.get('progress'):
+                result['progress'] = {k: v for k, v in result['progress'].items() if k not in EXTRA_PROGRESS}
+            return private_json(result)
         cur.execute("SELECT revision, document FROM private_budgets WHERE user_id=%s", (uid,))
         result = cur.fetchone() or {"revision": 0, "document": None}
         return private_json({"user": uid, **result})

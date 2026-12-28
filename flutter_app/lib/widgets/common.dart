@@ -28,16 +28,13 @@ class SyncBadge extends StatelessWidget {
   }
 
   Widget _pill(String text, Color color, String tooltip) => Tooltip(
-        message: tooltip,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(text, style: TextStyle(color: color, fontSize: 11)),
-        ),
-      );
+    message: tooltip,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+      child: Text(text, style: TextStyle(color: color, fontSize: 11)),
+    ),
+  );
 }
 
 /// Заголовок раздела с кнопками справа.
@@ -46,12 +43,7 @@ class SectionHeader extends StatelessWidget {
   final String? subtitle;
   final List<Widget> actions;
 
-  const SectionHeader({
-    super.key,
-    required this.title,
-    this.subtitle,
-    this.actions = const [],
-  });
+  const SectionHeader({super.key, required this.title, this.subtitle, this.actions = const []});
 
   @override
   Widget build(BuildContext context) {
@@ -68,10 +60,7 @@ class SectionHeader extends StatelessWidget {
                 if (subtitle != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      subtitle!,
-                      style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-                    ),
+                    child: Text(subtitle!, style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
                   ),
               ],
             ),
@@ -96,8 +85,7 @@ class EmptyHint extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(top: 90),
       children: [
-        // Эмодзи в круге на подложке: одиночный значок посреди пустого
-        // экрана выглядит как недогруженная страница.
+        // Встроенные значки работают и без загрузки шрифтов из сети.
         Center(
           child: Container(
             height: 76,
@@ -109,7 +97,26 @@ class EmptyHint extends StatelessWidget {
               boxShadow: AppShadow.card,
             ),
             alignment: Alignment.center,
-            child: Text(emoji, style: const TextStyle(fontSize: 32)),
+            child: Icon(
+              switch (emoji) {
+                '💸' => Icons.account_balance_wallet_outlined,
+                '⚠' => Icons.error_outline_rounded,
+                '🎭' => Icons.theater_comedy_outlined,
+                '📚' => Icons.menu_book_rounded,
+                '🎁' => Icons.card_giftcard_rounded,
+                '🎯' => Icons.track_changes_rounded,
+                '📝' => Icons.edit_note_rounded,
+                '📋' => Icons.checklist_rounded,
+                '🔍' => Icons.search_rounded,
+                '📊' => Icons.bar_chart_rounded,
+                '🎬' || '🍿' => Icons.movie_outlined,
+                '📺' => Icons.tv_rounded,
+                '✈️' => Icons.flight_takeoff_rounded,
+                _ => Icons.auto_awesome_outlined,
+              },
+              size: 32,
+              color: AppColors.gold,
+            ),
           ),
         ),
         const SizedBox(height: 18),
@@ -129,12 +136,7 @@ class SegmentedToggle<T> extends StatelessWidget {
   final Map<T, String> options;
   final ValueChanged<T> onChanged;
 
-  const SegmentedToggle({
-    super.key,
-    required this.value,
-    required this.options,
-    required this.onChanged,
-  });
+  const SegmentedToggle({super.key, required this.value, required this.options, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -161,13 +163,7 @@ class SegmentedToggle<T> extends StatelessWidget {
                   gradient: active ? AppColors.goldGradient : null,
                   borderRadius: BorderRadius.circular(AppRadius.pill),
                   boxShadow: active
-                      ? const [
-                          BoxShadow(
-                            color: Color(0x55000000),
-                            blurRadius: 10,
-                            offset: Offset(0, 3),
-                          ),
-                        ]
+                      ? const [BoxShadow(color: Color(0x55000000), blurRadius: 10, offset: Offset(0, 3))]
                       : null,
                 ),
                 child: Text(
@@ -193,12 +189,7 @@ class PeriodStepper extends StatelessWidget {
   final VoidCallback onPrev;
   final VoidCallback onNext;
 
-  const PeriodStepper({
-    super.key,
-    required this.label,
-    required this.onPrev,
-    required this.onNext,
-  });
+  const PeriodStepper({super.key, required this.label, required this.onPrev, required this.onNext});
 
   @override
   Widget build(BuildContext context) {
@@ -275,10 +266,7 @@ Future<String?> promptText(
           onPressed: () => Navigator.pop(dialogContext),
           child: Text('Отмена', style: TextStyle(color: AppColors.textDim)),
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
-          child: Text(confirmLabel),
-        ),
+        FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: Text(confirmLabel)),
       ],
     ),
   );
@@ -338,6 +326,16 @@ String formatMoney(num value) {
 }
 
 const monthNames = [
-  'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
-  'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
+  'Январь',
+  'Февраль',
+  'Март',
+  'Апрель',
+  'Май',
+  'Июнь',
+  'Июль',
+  'Август',
+  'Сентябрь',
+  'Октябрь',
+  'Ноябрь',
+  'Декабрь',
 ];

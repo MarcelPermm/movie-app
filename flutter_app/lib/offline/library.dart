@@ -68,6 +68,64 @@ class SavedMovie {
       : '${(bytes / 1048576).toStringAsFixed(1)} МБ';
 }
 
+/// Checks exact lengths, container signatures, seek support and local caption
+/// files. No Internet access. Codec support still depends on the device.
+enum TripReadiness {
+  ready('Готово к поездке'),
+  noCaptions('Видео готово · без субтитров'),
+  badCaptions('Проверьте субтитры'),
+  badVideo('Видео не читается');
+
+  const TripReadiness(this.label);
+  final String label;
+}
+
+Future<TripReadiness> checkLocalMovie(SavedMovie movie) async {
+  OfflineHost? host;
+  HttpClient? client;
+  try {
+    if (movie.bytes < 32 || await movie.video.length() != movie.bytes) return TripReadiness.badVideo;
+    final local = await OfflineHost.start(movie);
+    host = local;
+    final http = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 3)
+      ..findProxy = (_) => 'DIRECT';
+    client = http;
+    Future<List<int>> range(int start, int end) async {
+      final request = await http.getUrl(Uri.parse('${local.url}video'));
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
+      final response = await request.close();
+      if (response.statusCode != 206 || response.contentLength != end - start + 1) {
+        throw const FormatException();
+      }
+      return response.expand((part) => part).toList();
+    }
+
+    final header = await range(0, 11).timeout(const Duration(seconds: 4));
+    if (header.length != 12 || _videoType(header) != movie.mime) return TripReadiness.badVideo;
+    final tail = await range(movie.bytes - 16, movie.bytes - 1).timeout(const Duration(seconds: 4));
+    if (tail.length != 16) return TripReadiness.badVideo;
+    if (!movie.captions) return TripReadiness.noCaptions;
+    try {
+      for (var i = 0; i < movie.availableTracks.length; i++) {
+        final file = movie.trackFile(i);
+        if (await file.length() > 5000000 || SubtitleFile.parse(await file.readAsString()).lines.isEmpty) {
+          return TripReadiness.badCaptions;
+        }
+      }
+    } catch (_) {
+      return TripReadiness.badCaptions;
+    }
+    return TripReadiness.ready;
+  } catch (_) {
+    return TripReadiness.badVideo;
+  } finally {
+    client?.close(force: true);
+    await host?.close();
+  }
+}
+
 String _captionFile(int i) => i == 0 ? 'subtitles.vtt' : 'subtitles-$i.vtt';
 
 class MovieFiles {

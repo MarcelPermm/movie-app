@@ -6,7 +6,8 @@ class VideoCaption {
   final int ms;
   final bool ended;
   final String line;
-  const VideoCaption(this.ms, this.ended, this.line);
+  final bool seekable;
+  const VideoCaption(this.ms, this.ended, this.line, {this.seekable = false});
   static VideoCaption? read(dynamic data) {
     if (data is String && data.length < 4096) {
       try {
@@ -19,7 +20,7 @@ class VideoCaption {
     final ms = data['ms'] as int;
     final line = data['text'] as String;
     if (ms < 0 || ms > 86400000 || line.length > 600) return null;
-    return VideoCaption(ms, data['ended'] == true, cleanCaption(line));
+    return VideoCaption(ms, data['ended'] == true, cleanCaption(line), seekable: data['seekable'] == true);
   }
 }
 
@@ -59,7 +60,13 @@ const captionScript = r'''
        if(text)break;
      }
    }
-   return {ms:Math.round(v.currentTime*1000),ended:v.ended===true,text:text.slice(0,600)};
+   let seekable=false;
+   if(Number.isFinite(v.duration)&&v.duration>=60&&v.currentTime>1&&v.currentTime<v.duration-2){
+     for(let i=0;i<v.seekable.length;i++){
+       if(v.currentTime>=v.seekable.start(i)&&v.currentTime<=v.seekable.end(i)){seekable=true;break;}
+     }
+   }
+   return {ms:Math.round(v.currentTime*1000),ended:v.ended===true,text:text.slice(0,600),seekable};
  }
  function poll(language,hold){
    if(lang!==language){lang=language;latest=null;}
@@ -86,7 +93,7 @@ const captionScript = r'''
    if(!lang||lang!==d.language||!d.result||!children().some(f=>f.contentWindow===e.source))return;
    const r=d.result;
    if(!Number.isSafeInteger(r.ms)||typeof r.text!=='string'||r.text.length>600)return;
-   latest={ms:r.ms,text:r.text,ended:r.ended===true};
+   latest={ms:r.ms,text:r.text,ended:r.ended===true,seekable:r.seekable===true};
    until=Date.now()+1200;
    if(!root)send(latest);
  });

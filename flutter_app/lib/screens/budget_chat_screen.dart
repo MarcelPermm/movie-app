@@ -12,10 +12,16 @@ import '../widgets/common.dart' show formatCents, formatMoney;
 import '../widgets/planner.dart';
 
 class BudgetChatScreen extends StatefulWidget {
-  const BudgetChatScreen({super.key, required BudgetScenario this.scenario, this.transport = http.Client.new})
-    : plan = null;
+  const BudgetChatScreen({
+    super.key,
+    required BudgetScenario this.scenario,
+    this.transport = http.Client.new,
+    this.question = '',
+  }) : plan = null;
   const BudgetChatScreen.planning({super.key, required PlanDraft this.plan, this.transport = http.Client.new})
-    : scenario = null;
+    : scenario = null,
+      question = '';
+  final String question;
   final BudgetScenario? scenario;
   final PlanDraft? plan;
   final ChatTransport transport;
@@ -27,7 +33,7 @@ class _BudgetChatScreenState extends State<BudgetChatScreen> {
   late final BudgetConversation chat = widget.plan == null
       ? BudgetChat(widget.scenario!, transport: widget.transport)
       : PlanChat(widget.plan!, transport: widget.transport);
-  final input = TextEditingController();
+  late final input = TextEditingController(text: widget.question);
   final scroll = ScrollController();
   final focus = FocusNode();
   bool consent = false, sending = false;

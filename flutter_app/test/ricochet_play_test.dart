@@ -147,6 +147,12 @@ void main() {
       await t.dragFrom(p, const Offset(-60, 80));
       await t.pump();
       await t.tap(find.byTooltip('Заново'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 190));
+      expect(find.text('Начать заново?'), findsOneWidget);
+      await t.tap(find.text('Начать заново'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 230));
       await t.pumpAndSettle();
       expect(find.textContaining('Ударов  0'), findsOneWidget);
       expect(t.takeException(), isNull);

@@ -179,6 +179,12 @@ void main() {
     await t.pump(const Duration(milliseconds: 250));
     expect(find.text('ГОЛ!'), findsOneWidget);
     await t.tap(find.byTooltip('Заново'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 190));
+    expect(find.text('Начать заново?'), findsOneWidget);
+    await t.tap(find.text('Начать заново'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 230));
     await t.pump(const Duration(milliseconds: 1200));
     await t.pumpAndSettle();
     expect(find.byIcon(Icons.check_circle_rounded), findsNothing);

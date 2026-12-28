@@ -17,15 +17,16 @@ class LocalLedger extends ChangeNotifier {
       _write = write;
 
   int? _user;
-  Map<String,dynamic>? _base;
-  Map<String,dynamic>? get base => _base;
-  int generation=0;
+  Map<String, dynamic>? _base;
+  Map<String, dynamic>? get base => _base;
+  int generation = 0;
   List<Expense> _regular = const [];
   List<Trip> _trips = const [];
   List<TripExpense> _travel = const [];
   bool readError = false;
   List<ReviewRow> _review = const [];
   List<ReviewRow> get review => _review;
+  int get pendingReviewCount => _review.where((r) => !r.resolved).length;
 
   List<Expense> get regular => _regular;
   List<Trip> get trips => _trips;
@@ -33,7 +34,7 @@ class LocalLedger extends ChangeNotifier {
 
   void open(int? user) {
     generation++;
-    _base=null;
+    _base = null;
     _user = user;
     _regular = const [];
     _trips = const [];
@@ -55,10 +56,8 @@ class LocalLedger extends ChangeNotifier {
           travel.any((e) => !trips.any((t) => t.id == e.tripId))) {
         throw const FormatException();
       }
-      _review = List.unmodifiable(
-        (data['review'] as List? ?? const []).cast<Map<String, dynamic>>().map(ReviewRow.fromJson),
-      );
-      _base=data['cloudBase'] as Map<String,dynamic>?;
+      _review = ReviewRow.readAll(data['review'] as List? ?? const []);
+      _base = data['cloudBase'] as Map<String, dynamic>?;
       _set(regular, trips, travel);
     } on Object {
       readError = true;
@@ -78,31 +77,47 @@ class LocalLedger extends ChangeNotifier {
     );
   }
 
-  Map<String,dynamic> snapshot(Map<String,dynamic> plans) => jsonDecode(jsonEncode({
-    'version':1,'user':_user,'expenses':regular,'travel':travel,'trips':trips,
-    'review':review,'plans':plans,
-  })) as Map<String,dynamic>;
+  Map<String, dynamic> snapshot(Map<String, dynamic> plans) =>
+      jsonDecode(
+            jsonEncode({
+              'version': 1,
+              'user': _user,
+              'expenses': regular,
+              'travel': travel,
+              'trips': trips,
+              'review': review,
+              'plans': plans,
+            }),
+          )
+          as Map<String, dynamic>;
 
-  static Map<String,dynamic> normalize(int user,Map<String,dynamic> doc){
-    final parsed=LocalLedger(read:(_)=>jsonEncode(doc))..open(user);
-    if(parsed.readError)throw const FormatException('Invalid account ledger');
-    return parsed.snapshot(doc['plans'] as Map<String,dynamic>);
+  static Map<String, dynamic> normalize(int user, Map<String, dynamic> doc) {
+    final parsed = LocalLedger(read: (_) => jsonEncode(doc))..open(user);
+    if (parsed.readError) throw const FormatException('Invalid account ledger');
+    return parsed.snapshot(doc['plans'] as Map<String, dynamic>);
   }
 
-  void install(int user,Map<String,dynamic> doc){
-    if(readError||_user!=user)throw StateError('Account changed');
-    final normalized=normalize(user,doc);
-    _write(user,jsonEncode({...normalized,'cloudBase':normalized}));
-    _base=normalized;
-    _set((normalized['expenses'] as List).cast<Map<String,dynamic>>().map(Expense.fromJson).toList(),
-      (normalized['trips'] as List).cast<Map<String,dynamic>>().map(Trip.fromJson).toList(),
-      (normalized['travel'] as List).cast<Map<String,dynamic>>().map(TripExpense.fromJson).toList());
-    _review=List.unmodifiable((normalized['review'] as List).cast<Map<String,dynamic>>().map(ReviewRow.fromJson));
+  void install(int user, Map<String, dynamic> doc) {
+    if (readError || _user != user) throw StateError('Account changed');
+    final normalized = normalize(user, doc);
+    _write(user, jsonEncode({...normalized, 'cloudBase': normalized}));
+    _base = normalized;
+    _set(
+      (normalized['expenses'] as List).cast<Map<String, dynamic>>().map(Expense.fromJson).toList(),
+      (normalized['trips'] as List).cast<Map<String, dynamic>>().map(Trip.fromJson).toList(),
+      (normalized['travel'] as List).cast<Map<String, dynamic>>().map(TripExpense.fromJson).toList(),
+    );
+    _review = ReviewRow.readAll(normalized['review'] as List);
     generation++;
     notifyListeners();
   }
 
-  void _save({List<Expense>? regular, List<Trip>? trips, List<TripExpense>? travel}) {
+  void _save({
+    List<Expense>? regular,
+    List<Trip>? trips,
+    List<TripExpense>? travel,
+    List<ReviewRow>? review,
+  }) {
     if (readError || _user == null) throw StateError('Локальные данные недоступны');
     final nextRegular = regular ?? _regular;
     final nextTrips = trips ?? _trips;
@@ -115,10 +130,11 @@ class LocalLedger extends ChangeNotifier {
         'expenses': nextRegular,
         'trips': nextTrips,
         'travel': nextTravel,
-        'review': _review,
-        if(_base!=null)'cloudBase':_base,
+        'review': review ?? _review,
+        if (_base != null) 'cloudBase': _base,
       }),
     );
+    if (review != null) _review = List.unmodifiable(review);
     _set(nextRegular, nextTrips, nextTravel);
     generation++;
     notifyListeners();
@@ -141,6 +157,94 @@ class LocalLedger extends ChangeNotifier {
   void updateTravel(TripExpense value) =>
       _save(travel: [for (final e in _travel) e.id == value.id ? value : e]);
   void removeTravel(int id) => _save(travel: _travel.where((e) => e.id != id).toList());
+
+  /// Re-reading the same statement preserves decisions, including repeated
+  /// equal-amount payments. Never post transactions as a side effect of import.
+  void appendReview(int user, List<Map<String, dynamic>> rows) {
+    if (_user != user) throw StateError('Сменился аккаунт');
+    final seen = _review.map((e) => e.identity).toSet();
+    final more = ReviewRow.readAll(rows).where((e) => seen.add(e.identity)).toList();
+    if (more.isNotEmpty) _save(review: [..._review, ...more]);
+  }
+
+  /// The review decision and the expense share one atomic ledger write.
+  /// Stale dialogs may not decide a second time after another device syncs.
+  void decideReview(
+    int user,
+    ReviewRow row,
+    ReviewAction action, {
+    String reason = '',
+    int? categoryId,
+    int? matchedId,
+    bool matchedTrip = false,
+  }) {
+    final index = _review.indexOf(row);
+    if (_user != user || index < 0) throw StateError('Запись изменилась. Откройте её снова.');
+    if (action == ReviewAction.pending ? row.action == action : row.resolved) {
+      throw StateError('Решение уже сохранено.');
+    }
+    if (row.action == ReviewAction.deferred && action == ReviewAction.deferred) return;
+    final expenses = [..._regular];
+    int? newId;
+    if (action == ReviewAction.added) {
+      final date = DateTime.tryParse(row.date);
+      if (row.cents <= 0 || date == null || date.toIso8601String().split('T').first != row.date) {
+        throw StateError('Проверьте дату и сумму операции.');
+      }
+      newId = _unusedId();
+      expenses.insert(
+        0,
+        Expense(
+          id: newId,
+          date: row.date,
+          amount: (row.cents / 100).round(),
+          amountCents: row.cents,
+          categoryId: categoryId,
+          merchant: row.label,
+        ),
+      );
+    } else if (action == ReviewAction.pending && row.action == ReviewAction.added) {
+      final id = row.decision?['expense_id'];
+      final expense = expenses.where((e) => e.id == id).firstOrNull;
+      if (id is! int ||
+          !owns(id) ||
+          _travel.any((e) => e.id == id) ||
+          (expense != null &&
+              (expense.date != row.date ||
+                  expense.cents != row.cents ||
+                  expense.merchant != row.label ||
+                  expense.categoryId != row.decision?['category_id'] ||
+                  (expense.note ?? '').isNotEmpty))) {
+        throw StateError('После сверки трата была изменена или перенесена. Она сохранена.');
+      }
+      if (expense != null) expenses.remove(expense);
+    }
+    final decision = <String, dynamic>{
+      'action': action.name,
+      'at': DateTime.now().toUtc().toIso8601String(),
+      'reason': reason.trim().isEmpty ? action.title : reason.trim(),
+      'expense_id': ?newId,
+      if (newId != null && categoryId != null) 'category_id': categoryId,
+      if (action == ReviewAction.matched && matchedId != null) ...{
+        'matched_id': matchedId,
+        'matched_trip': matchedTrip,
+      },
+      if (row.decision != null) 'previous_action': row.action.name,
+    };
+    final rows = [..._review];
+    rows[index] = ReviewRow.fromJson({...row.toJson(), 'review_id': row.identity, 'decision': decision});
+    _save(regular: expenses, review: rows);
+  }
+
+  int _unusedId() {
+    final ids = {...regular.map((x) => x.id), ...trips.map((x) => x.id), ...travel.map((x) => x.id)};
+    final rng = Random.secure();
+    int id;
+    do {
+      id = -100000000 - rng.nextInt(900000000);
+    } while (ids.contains(id));
+    return id;
+  }
 
   /// Перенос между личным бюджетом и поездкой — одна запись на диск.
   void move(
@@ -209,11 +313,7 @@ class LocalLedger extends ChangeNotifier {
     String day = '',
   }) {
     if (!trips.any((t) => t.id == tripId)) throw StateError('Поездка не найдена');
-    final ids = {...regular.map((x) => x.id), ...trips.map((x) => x.id), ...travel.map((x) => x.id)};
-    // Multiple devices may add expenses offline at the same time.
-    final rng=Random.secure();
-    int id;
-    do {id= -100000000-rng.nextInt(900000000);} while(ids.contains(id));
+    final id = _unusedId();
     _save(
       travel: [
         ..._travel,
@@ -234,15 +334,60 @@ class LocalLedger extends ChangeNotifier {
   }
 }
 
-/// Неразобранные операции никогда не участвуют в подсчёте расходов.
+enum ReviewAction {
+  pending('На сверке'),
+  matched('Уже учтено'),
+  added('Добавлено'),
+  excluded('Не моя трата'),
+  deferred('Отложено');
+
+  const ReviewAction(this.title);
+  final String title;
+}
+
+/// Only the independently persisted, explicitly accepted expense counts.
 class ReviewRow {
   final String date;
   final String label;
   final String group;
   final int cents;
   final int page;
-  ReviewRow.fromJson(Map<String, dynamic> row)
-    : date = row['date'] as String,
+  final String identity;
+  final bool _explicit;
+  final Map<String, dynamic>? decision;
+  ReviewAction get action => ReviewAction.values.firstWhere(
+    (a) => a.name == decision?['action'],
+    orElse: () => ReviewAction.pending,
+  );
+  bool get resolved => action != ReviewAction.pending && action != ReviewAction.deferred;
+
+  // Legacy PDFs had no bank operation id. Retain multiplicity, never dedupe
+  // solely on value or page number (pagination can change between statements).
+  static String _fingerprint(Map<String, dynamic> row) => jsonEncode([
+    row['date'],
+    row['cents'],
+    (row['label'] as String).trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+  ]);
+  static List<ReviewRow> readAll(List rows) {
+    final counts = <String, int>{};
+    final seen = <String>{};
+    final result = <ReviewRow>[];
+    for (final raw in rows) {
+      final row = raw as Map<String, dynamic>;
+      final key = _fingerprint(row);
+      final ordinal = counts.update(key, (n) => n + 1, ifAbsent: () => 0);
+      final value = ReviewRow.fromJson(row, ordinal: ordinal);
+      if (!seen.add(value.identity)) throw const FormatException('Повтор номера операции');
+      result.add(value);
+    }
+    return List.unmodifiable(result);
+  }
+
+  ReviewRow.fromJson(Map<String, dynamic> row, {int ordinal = 0})
+    : identity = row['review_id'] as String? ?? '${_fingerprint(row)}#$ordinal',
+      _explicit = row['review_id'] != null,
+      decision = row['decision'] == null ? null : Map.unmodifiable(row['decision'] as Map),
+      date = row['date'] as String,
       label = row['label'] as String,
       group = row['group'] as String,
       cents = row['cents'] as int,
@@ -254,5 +399,7 @@ class ReviewRow {
     'group': group,
     'cents': cents,
     'page': page,
+    if (_explicit) 'review_id': identity,
+    if (decision != null) 'decision': decision,
   };
 }

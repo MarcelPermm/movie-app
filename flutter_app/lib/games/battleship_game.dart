@@ -129,6 +129,8 @@ class _BattleshipScreenState extends State<BattleshipScreen> {
   @override
   Widget build(BuildContext context) => GameScaffold(
     title: 'Морской бой',
+    canPause: !locked && game.winner < 0,
+    confirmRestart: game.winner < 0,
     onRestart: _restart,
     body: TableControls(
       handle: _key,

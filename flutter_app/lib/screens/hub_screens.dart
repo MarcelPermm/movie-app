@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import '../games/games_screen.dart';
 import '../academy/academy_screen.dart';
 import '../theme.dart';
+import '../core/organizer.dart';
+import 'movies_screen.dart';
+import 'books_screen.dart';
 import '../widgets/sub_tabs.dart';
 import 'budget_screen.dart';
 import 'goals_screen.dart';
@@ -52,9 +55,12 @@ class _MoreItem {
 
 /// «Ещё»: всё, что не поместилось в нижнюю панель.
 class MoreScreen extends StatelessWidget {
-  const MoreScreen({super.key});
+  final ValueChanged<String>? onOpen;
+  const MoreScreen({super.key, this.onOpen});
 
   static final _items = [
+    _MoreItem(Icons.movie_outlined, 'Кино', 'Просмотр и списки', () => sectionRoute(const MoviesScreen())),
+    _MoreItem(Icons.menu_book_outlined, 'Книги', 'Чтение и дневник', () => sectionRoute(const BooksScreen())),
     if (!kIsWeb)
       _MoreItem(
         Icons.download_for_offline_outlined,
@@ -62,12 +68,7 @@ class MoreScreen extends StatelessWidget {
         'Кино и сериалы без интернета',
         () => MaterialPageRoute<void>(builder: (_) => const OfflineScreen()),
       ),
-    _MoreItem(
-      Icons.translate_rounded,
-      'Языки',
-      'Английский и испанский',
-      () => sectionRoute(const AcademyScreen()),
-    ),
+    _MoreItem(Icons.translate_rounded, 'Языки', 'Английский и испанский', () => sectionRoute(const AcademyScreen())),
     _MoreItem(
       Icons.auto_awesome_outlined,
       'Обзор кино',
@@ -80,12 +81,7 @@ class MoreScreen extends StatelessWidget {
       'На день и цели недели, личное и работа',
       () => sectionRoute(const TasksScreen()),
     ),
-    _MoreItem(
-      Icons.menu_book_outlined,
-      'Тетрадь',
-      'Заметки и списки',
-      () => sectionRoute(const NotebookScreen()),
-    ),
+    _MoreItem(Icons.menu_book_outlined, 'Тетрадь', 'Заметки и списки', () => sectionRoute(const NotebookScreen())),
     _MoreItem(Icons.flag_outlined, 'Цели', 'На неделю, месяц и год', () => sectionRoute(const GoalsScreen())),
     _MoreItem(
       Icons.card_giftcard_outlined,
@@ -97,6 +93,8 @@ class MoreScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pins = Organizer.pins(Organizer.data);
+    final items = _items.where((i) => !pins.contains(i.title)).toList();
     final year = DateTime.now().month == 1 ? DateTime.now().year - 1 : DateTime.now().year;
 
     return ListView(
@@ -106,50 +104,65 @@ class MoreScreen extends StatelessWidget {
           children: [
             Expanded(
               child: _Feature(
-                emoji: '🍿',
+                icon: Icons.local_movies_outlined,
                 title: 'На вечер',
                 colors: featureColors(FeatureTone.tonight),
-                onTap: () =>
-                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TonightScreen())),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TonightScreen())),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: _Feature(
-                emoji: '✨',
+                icon: Icons.auto_awesome_rounded,
                 title: 'Итоги $year',
                 colors: featureColors(FeatureTone.wrapped),
-                onTap: () =>
-                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => WrappedScreen(year: year))),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WrappedScreen(year: year))),
               ),
             ),
           ],
         ),
         const SizedBox(height: 12),
-        // Игры — крупно: их открывают в дороге одной рукой, искать в списке
-        // неудобно.
-        _Feature(
-          emoji: '🎲',
-          title: 'Игры · одному или в компании',
-          colors: const [Color(0xFF3E8BFF), Color(0xFF8E7CFF)],
-          onTap: () => Navigator.of(context).push(sectionRoute(const GamesScreen())),
+        ListTile(
+          leading: const Icon(Icons.tune),
+          title: const Text('Главная и меню'),
+          subtitle: Text(pins.join(' · ')),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => customizeHome(context),
         ),
+        if (!pins.contains('Игры'))
+          // Игры — крупно: их открывают в дороге одной рукой, искать в списке
+          // неудобно.
+          _Feature(
+            icon: Icons.casino_outlined,
+            title: 'Игры · одному или в компании',
+            colors: const [Color(0xFF3E8BFF), Color(0xFF8E7CFF)],
+            onTap: () {
+              if (onOpen != null) {
+                onOpen!('Игры');
+              } else {
+                Navigator.of(context).push(sectionRoute(const GamesScreen()));
+              }
+            },
+          ),
         const SizedBox(height: 16),
         Ink(
           decoration: cardDecoration(),
           child: Column(
             children: [
-              for (var i = 0; i < _items.length; i++) ...[
+              for (var i = 0; i < items.length; i++) ...[
                 if (i > 0) const Divider(height: 1, indent: 56),
                 ListTile(
-                  leading: Icon(_items[i].icon, color: AppColors.gold),
-                  title: Text(_items[i].title, style: TextStyle(color: AppColors.text)),
-                  subtitle: Text(
-                    _items[i].subtitle,
-                    style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-                  ),
+                  leading: Icon(items[i].icon, color: AppColors.gold),
+                  title: Text(items[i].title, style: TextStyle(color: AppColors.text)),
+                  subtitle: Text(items[i].subtitle, style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
                   trailing: Icon(Icons.chevron_right, color: AppColors.textDim),
-                  onTap: () => Navigator.of(context).push(_items[i].route()),
+                  onTap: () {
+                    if (onOpen == null || items[i].title == 'Загрузки') {
+                      Navigator.of(context).push(items[i].route());
+                    } else {
+                      onOpen!(items[i].title == 'Обзор кино' ? 'Обзор' : items[i].title);
+                    }
+                  },
                 ),
               ],
             ],
@@ -273,12 +286,12 @@ Color featureForeground(List<Color> colors) {
 }
 
 class _Feature extends StatelessWidget {
-  final String emoji;
+  final IconData icon;
   final String title;
   final List<Color> colors;
   final VoidCallback onTap;
 
-  const _Feature({required this.emoji, required this.title, required this.colors, required this.onTap});
+  const _Feature({required this.icon, required this.title, required this.colors, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -298,7 +311,7 @@ class _Feature extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(emoji, style: const TextStyle(fontSize: 26)),
+              Icon(icon, size: 27, color: Colors.white),
               const SizedBox(height: 6),
               Text(title, style: AppText.display(16, color: featureForeground(colors))),
             ],

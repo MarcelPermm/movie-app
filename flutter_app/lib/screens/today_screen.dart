@@ -4,6 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/session.dart';
+import '../core/organizer.dart';
+import '../games/games_screen.dart';
+import 'statement_review.dart';
+import 'continue_watching.dart';
+import 'trip_tools.dart';
 import '../academy/academy_screen.dart';
 import '../data/budget_repository.dart';
 import '../data/discover_repository.dart';
@@ -42,61 +47,57 @@ class TodayScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // На широком экране у каждой темы своя раскладка: это её «лицо».
-    if (MediaQuery.sizeOf(context).width >= 900) {
-      final data = _TodayData.of(context);
-      final Widget layout = switch (AppTheme.spec.id) {
-        AppThemeId.bento => _BentoToday(data: data, onOpenMoney: onOpenMoney),
-        AppThemeId.glass => _GlassToday(data: data, onOpenMoney: onOpenMoney),
-        AppThemeId.paper => _PaperToday(data: data, onOpenMoney: onOpenMoney),
-        AppThemeId.classic => _ClassicWideToday(data: data, onOpenMoney: onOpenMoney),
-      };
-      return _refreshable(context, layout);
+    final data = _TodayData.of(context);
+    if (MediaQuery.sizeOf(context).width < 900 ||
+        AppTheme.spec.id == AppThemeId.classic ||
+        Organizer.mode != Organizer.modes.first) {
+      return _refreshable(context, _DayPlan(data: data, onOpenMoney: onOpenMoney));
     }
-
-    return _refreshable(
-      context,
-      ListView(
-        padding: const EdgeInsets.fromLTRB(18, 18, 18, 32),
-        children: [
-          const _Greeting(),
-          const SizedBox(height: 18),
-          const _TonightCard(),
-          const SizedBox(height: 14),
-          const SeriesToday(),
-          const _TasksCard(),
-          const AcademyToday(),
-          const SizedBox(height: 14),
-          _BudgetCard(onOpen: onOpenMoney),
-          const _TripCard(),
-          const _WatchlistRail(),
-          const _GoalsCard(),
-          const SizedBox(height: 14),
-          const _WrappedCard(),
-        ],
-      ),
-    );
+    final layout = switch (AppTheme.spec.id) {
+      AppThemeId.bento => _BentoToday(data: data, onOpenMoney: onOpenMoney),
+      AppThemeId.paper => _PaperToday(data: data, onOpenMoney: onOpenMoney),
+      _ => _GlassToday(data: data, onOpenMoney: onOpenMoney),
+    };
+    return _refreshable(context, layout);
   }
 }
 
+String budgetCaption(int planned, int spentCents, String month) => planned <= 0
+    ? 'Потрачено за $month'
+    : spentCents > planned * 100
+    ? 'Перерасход за $month'
+    : 'Осталось на $month';
+String _money(int n) => Organizer.private ? '•••• ₽' : formatMoney(n);
+String _cents(int n) => Organizer.private ? '•••• ₽' : formatCents(n);
+
 Widget _refreshable(BuildContext context, Widget child) => RefreshIndicator(
-      color: AppColors.gold,
-      backgroundColor: AppColors.sheet,
-      onRefresh: () => Future.wait([
-        context.read<TaskRepository>().refresh(),
-        context.read<WeekGoalRepository>().refresh(),
-        context.read<BudgetRepository>().refresh(),
-        context.read<TripRepository>().refresh(),
-        context.read<MovieRepository>().refresh(),
-        context.read<SeriesRepository>().refresh(),
-      ]),
-      child: child,
-    );
+  color: AppColors.gold,
+  backgroundColor: AppColors.sheet,
+  onRefresh: () => Future.wait([
+    context.read<TaskRepository>().refresh(),
+    context.read<WeekGoalRepository>().refresh(),
+    context.read<BudgetRepository>().refresh(),
+    context.read<TripRepository>().refresh(),
+    context.read<MovieRepository>().refresh(),
+    context.read<SeriesRepository>().refresh(),
+  ]),
+  child: child,
+);
 
 const _weekdays = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
 const _monthsGen = [
-  'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-  'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
+  'января',
+  'февраля',
+  'марта',
+  'апреля',
+  'мая',
+  'июня',
+  'июля',
+  'августа',
+  'сентября',
+  'октября',
+  'ноября',
+  'декабря',
 ];
 
 bool _isToday(DateTime d) {
@@ -146,10 +147,10 @@ class _Greeting extends StatelessWidget {
     final hello = now.hour < 5
         ? 'Доброй ночи'
         : now.hour < 12
-            ? 'Доброе утро'
-            : now.hour < 18
-                ? 'Добрый день'
-                : 'Добрый вечер';
+        ? 'Доброе утро'
+        : now.hour < 18
+        ? 'Добрый день'
+        : 'Добрый вечер';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,10 +160,7 @@ class _Greeting extends StatelessWidget {
           style: kEyebrowStyle,
         ),
         const SizedBox(height: 6),
-        Text(
-          name == null || name.isEmpty ? hello : '$hello, $name',
-          style: AppText.display(26),
-        ),
+        Text(name == null || name.isEmpty ? hello : '$hello, $name', style: AppText.display(26)),
       ],
     );
   }
@@ -179,17 +177,11 @@ class _TonightCard extends StatelessWidget {
     final fg = featureForeground(tones);
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadius.medium),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const TonightScreen()),
-      ),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TonightScreen())),
       child: Ink(
         padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: tones,
-          ),
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: tones),
           borderRadius: BorderRadius.circular(AppRadius.medium),
           border: AppTheme.spec.isDark ? Border.all(color: AppColors.goldWash(0.35)) : null,
         ),
@@ -225,16 +217,20 @@ class _TasksCard extends StatelessWidget {
   const _TasksCard();
 
   void _openAll(BuildContext context) => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => Scaffold(appBar: AppBar(), body: const TasksScreen()),
-        ),
-      );
+    MaterialPageRoute(
+      builder: (_) => Scaffold(appBar: AppBar(), body: const TasksScreen()),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final repo = context.watch<TaskRepository>();
     final today = _isToday(repo.day);
-    final pending = repo.pending;
+    final pending = repo.pending.toList()
+      ..sort((a, b) {
+        if (a.isHighPriority != b.isHighPriority) return a.isHighPriority ? -1 : 1;
+        return (a.timeStr ?? '99:99').compareTo(b.timeStr ?? '99:99');
+      });
     final all = repo.tasks.where((t) => !t.isCancelled).length;
     final done = repo.done.length;
 
@@ -250,12 +246,18 @@ class _TasksCard extends StatelessWidget {
             action: 'Все',
             onAction: () => _openAll(context),
           ),
+          if (today && all == 0)
+            TextButton.icon(
+              onPressed: () async {
+                final text = await promptText(context, title: 'Добавить задачу', confirmLabel: 'Добавить');
+                if (text != null && context.mounted) await repo.add(text);
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('Добавить задачу'),
+            ),
           if (!today)
             // Задачи сейчас открыты на другой день — не показываем чужие.
-            TextButton(
-              onPressed: () => _backToToday(context),
-              child: const Text('Показать задачи на сегодня'),
-            )
+            TextButton(onPressed: () => _backToToday(context), child: const Text('Показать задачи на сегодня'))
           else if (pending.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(26, 4, 8, 4),
@@ -269,10 +271,7 @@ class _TasksCard extends StatelessWidget {
             if (pending.length > 5)
               Padding(
                 padding: const EdgeInsets.only(left: 26, top: 2),
-                child: Text(
-                  'и ещё ${pending.length - 5}',
-                  style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-                ),
+                child: Text('и ещё ${pending.length - 5}', style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
               ),
           ],
           Padding(
@@ -335,7 +334,8 @@ class _BudgetCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = context.watch<BudgetRepository>();
     final planned = repo.plannedTotal;
-    if (planned == 0 && repo.totalCents == 0) return const SizedBox.shrink();
+    final pending = repo.session.ledger.pendingReviewCount;
+    if (planned == 0 && repo.totalCents == 0 && pending == 0) return const SizedBox.shrink();
 
     final left = planned * 100 - repo.totalCents;
     final over = planned > 0 && left < 0;
@@ -354,23 +354,33 @@ class _BudgetCard extends StatelessWidget {
               _CardTitle(
                 icon: Icons.account_balance_wallet_outlined,
                 title: 'Бюджет · ${monthNames[repo.month.month - 1].toLowerCase()}',
+                action: pending > 0 ? 'Сверка · $pending' : null,
+                onAction: pending > 0 ? () => showStatementReview(context, repo) : null,
               ),
               const SizedBox(height: 8),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    planned > 0 ? formatCents(left.abs()) : formatCents(repo.totalCents),
-                    style: AppText.number(28, color: over ? AppColors.red : AppColors.text),
+                  Flexible(
+                    flex: 2,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        planned > 0 ? _cents(left.abs()) : _cents(repo.totalCents),
+                        style: AppText.number(28, color: over ? AppColors.red : AppColors.text),
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 8),
-                  Flexible(child: Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      planned > 0 ? (over ? 'перерасход за месяц' : 'осталось на месяц') : 'потрачено за месяц',
-                      style: TextStyle(color: AppColors.textDim, fontSize: 13),
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        planned > 0 ? (over ? 'перерасход за месяц' : 'осталось на месяц') : 'потрачено за месяц',
+                        style: TextStyle(color: AppColors.textDim, fontSize: 13),
+                      ),
                     ),
-                  )),
+                  ),
                 ],
               ),
               if (planned > 0) ...[
@@ -386,7 +396,7 @@ class _BudgetCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'потрачено ${formatCents(repo.totalCents)} из ${formatMoney(planned)}',
+                  'потрачено ${_cents(repo.totalCents)} из ${_money(planned)}',
                   style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
                 ),
               ],
@@ -399,9 +409,7 @@ class _BudgetCard extends StatelessWidget {
 }
 
 /// Поездка, которая идёт сейчас, или ближайшая предстоящая.
-class _TripCard extends StatelessWidget {
-  const _TripCard();
-
+abstract final class _TripCard {
   static (Trip, int?, int?)? _pick(TripRepository repo) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -409,8 +417,8 @@ class _TripCard extends StatelessWidget {
     int? dayOf;
     int? totalDays;
     for (final t in repo.rootTrips) {
-      final a = parseDateOnly(t.startDate);
-      final b = parseDateOnly(t.endDate) ?? a;
+      final a = parseDate(t.startDate);
+      final b = parseDate(t.endDate) ?? a;
       if (a == null || b == null) continue;
       final lo = a.isBefore(b) ? a : b;
       final hi = a.isBefore(b) ? b : a;
@@ -425,104 +433,6 @@ class _TripCard extends StatelessWidget {
     final upcoming = repo.upcoming;
     return upcoming.isEmpty ? null : (upcoming.first, null, null);
   }
-
-  @override
-  Widget build(BuildContext context) {
-    final repo = context.watch<TripRepository>();
-    final picked = _pick(repo);
-    if (picked == null) return const SizedBox.shrink();
-
-    final (trip, dayOf, totalDays) = picked;
-    final spent = repo.actualCentsOf(trip);
-    final plan = repo.plannedOf(trip) * 100;
-    final cities = repo.citiesOf(trip.id);
-    final status = dayOf != null
-        ? 'идёт сейчас · день $dayOf из $totalDays'
-        : 'через ${trip.daysUntil} ${_days(trip.daysUntil ?? 0)}';
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.medium),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: trip.id)),
-        ),
-        child: Ink(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          decoration: cardDecoration(highlighted: true),
-          child: Row(
-            children: [
-              Text(trip.emoji, style: const TextStyle(fontSize: 32)),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      trip.name,
-                      style: TextStyle(color: AppColors.text, fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(status, style: TextStyle(color: AppColors.gold, fontSize: 12.5)),
-                    if (cities.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        cities.map((c) => c.name).join(' → '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-                      ),
-                    ],
-                    if (plan > 0) ...[
-                      const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: (spent / plan).clamp(0.0, 1.0),
-                          minHeight: 4,
-                          backgroundColor: AppColors.surfaceHigh,
-                          valueColor: AlwaysStoppedAnimation(
-                            spent > plan ? AppColors.red : AppColors.blue,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        '${formatCents(spent)} из ${formatCents(plan)}',
-                        style: TextStyle(color: AppColors.textDim, fontSize: 12),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  static String _days(int n) {
-    final mod100 = n % 100;
-    if (mod100 >= 11 && mod100 <= 14) return 'дней';
-    switch (n % 10) {
-      case 1:
-        return 'день';
-      case 2:
-      case 3:
-      case 4:
-        return 'дня';
-      default:
-        return 'дней';
-    }
-  }
-}
-
-/// Дата без времени — чтобы «сегодня» сравнивалось с днями поездки честно.
-DateTime? parseDateOnly(String? raw) {
-  if (raw == null || raw.isEmpty) return null;
-  final d = DateTime.tryParse(raw);
-  return d == null ? null : DateTime(d.year, d.month, d.day);
 }
 
 class _WatchlistRail extends StatelessWidget {
@@ -554,9 +464,9 @@ class _WatchlistRail extends StatelessWidget {
                   title: movies[i].title,
                   subtitle: movies[i].shortMeta,
                   imageUrl: movies[i].posterUrl,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movies[i])),
-                  ),
+                  onTap: () => Navigator.of(
+                    context,
+                  ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movies[i]))),
                 ),
               ),
             ),
@@ -616,17 +526,11 @@ class _WrappedCard extends StatelessWidget {
 
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadius.medium),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => WrappedScreen(year: year)),
-      ),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WrappedScreen(year: year))),
       child: Ink(
         padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: tones,
-          ),
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: tones),
           borderRadius: BorderRadius.circular(AppRadius.medium),
           border: AppTheme.spec.isDark ? Border.all(color: AppColors.border) : null,
         ),
@@ -638,10 +542,7 @@ class _WrappedCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Итоги $year',
-                    style: AppText.display(17, color: fg, height: 1.2),
-                  ),
+                  Text('Итоги $year', style: AppText.display(17, color: fg, height: 1.2)),
                   const SizedBox(height: 3),
                   Text(
                     'Фильмы, книги, поездки и деньги за год',
@@ -663,10 +564,10 @@ class _WrappedCard extends StatelessWidget {
 String _hello(DateTime now) => now.hour < 5
     ? 'Доброй ночи'
     : now.hour < 12
-        ? 'Доброе утро'
-        : now.hour < 18
-            ? 'Добрый день'
-            : 'Добрый вечер';
+    ? 'Доброе утро'
+    : now.hour < 18
+    ? 'Добрый день'
+    : 'Добрый вечер';
 
 String _daysWord(int n) {
   final mod100 = n % 100;
@@ -802,8 +703,10 @@ class _TodayData {
   }
 
   void openTasks(BuildContext context) => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => Scaffold(appBar: AppBar(), body: const TasksScreen())),
-      );
+    MaterialPageRoute(
+      builder: (_) => Scaffold(appBar: AppBar(), body: const TasksScreen()),
+    ),
+  );
 }
 
 /// Кадр фильма во всю площадь блока; без кадра — мягкая заливка.
@@ -855,11 +758,7 @@ class _PickButtons extends StatelessWidget {
         if (data.pick != null)
           FilledButton.icon(
             onPressed: () => data.openPick(context),
-            style: FilledButton.styleFrom(
-              backgroundColor: bg,
-              foregroundColor: fg,
-              shape: shape,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: bg, foregroundColor: fg, shape: shape),
             icon: const Icon(Icons.play_arrow_rounded, size: 20),
             label: const Text('Смотреть'),
           ),
@@ -932,7 +831,10 @@ class _BentoToday extends StatelessWidget {
           children: [
             Text(d.greeting, style: AppText.display(34)),
             const SizedBox(width: 16),
-            Text(d.dateLine, style: TextStyle(color: AppColors.textDim, fontSize: 16, fontWeight: FontWeight.w500)),
+            Text(
+              d.dateLine,
+              style: TextStyle(color: AppColors.textDim, fontSize: 16, fontWeight: FontWeight.w500),
+            ),
           ],
         ),
         const SizedBox(height: 18),
@@ -971,7 +873,11 @@ class _BentoToday extends StatelessWidget {
                           children: [
                             Text(
                               d.pick == null ? 'На вечер' : d.pickMeta,
-                              style: TextStyle(color: white.withValues(alpha: 0.8), fontSize: 14, fontWeight: FontWeight.w600),
+                              style: TextStyle(
+                                color: white.withValues(alpha: 0.8),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                             const SizedBox(height: 8),
                             Text(
@@ -1002,8 +908,10 @@ class _BentoToday extends StatelessWidget {
                         children: [
                           Expanded(child: Text('Задачи', style: AppText.display(20))),
                           if (d.tasksToday && d.tasksAll > 0)
-                            Text('${d.tasksDone} из ${d.tasksAll}',
-                                style: TextStyle(color: AppColors.textDim, fontWeight: FontWeight.w600)),
+                            Text(
+                              '${d.tasksDone} из ${d.tasksAll}',
+                              style: TextStyle(color: AppColors.textDim, fontWeight: FontWeight.w600),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -1040,7 +948,7 @@ class _BentoToday extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    d.overspent ? 'Перерасход за ${d.monthName}' : 'Осталось на ${d.monthName}',
+                                    budgetCaption(d.planned, d.spentCents, d.monthName),
                                     style: TextStyle(color: white.withValues(alpha: 0.8), fontWeight: FontWeight.w600),
                                   ),
                                   const Spacer(),
@@ -1048,13 +956,15 @@ class _BentoToday extends StatelessWidget {
                                     fit: BoxFit.scaleDown,
                                     alignment: Alignment.centerLeft,
                                     child: Text(
-                                      formatCents(d.planned > 0 ? d.left.abs() : d.spentCents),
+                                      _cents(d.planned > 0 ? d.left.abs() : d.spentCents),
                                       style: AppText.number(56, color: white),
                                     ),
                                   ),
                                   const Spacer(),
                                   Text(
-                                    'потрачено ${formatCents(d.spentCents)} из ${formatMoney(d.planned)}',
+                                    d.planned > 0
+                                        ? 'потрачено ${_cents(d.spentCents)} из ${_money(d.planned)}'
+                                        : 'Без лимита',
                                     style: TextStyle(color: white.withValues(alpha: 0.8), fontSize: 13),
                                   ),
                                 ],
@@ -1080,7 +990,10 @@ class _BentoToday extends StatelessWidget {
                                       children: [
                                         Text(
                                           d.trip!.$2 != null ? 'Сейчас в поездке' : 'Следующая поездка',
-                                          style: TextStyle(color: tripInk.withValues(alpha: 0.8), fontWeight: FontWeight.w600),
+                                          style: TextStyle(
+                                            color: tripInk.withValues(alpha: 0.8),
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                         ),
                                         const Spacer(),
                                         Text(
@@ -1090,8 +1003,10 @@ class _BentoToday extends StatelessWidget {
                                           style: AppText.display(36, color: tripInk),
                                         ),
                                         const Spacer(),
-                                        Text(d.tripStatus ?? '',
-                                            style: TextStyle(color: tripInk, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                                        Text(
+                                          d.tripStatus ?? '',
+                                          style: TextStyle(color: tripInk, fontSize: 13.5, fontWeight: FontWeight.w600),
+                                        ),
                                       ],
                                     ),
                             ),
@@ -1117,8 +1032,10 @@ class _BentoToday extends StatelessWidget {
                                   const SizedBox(height: 14),
                                   Expanded(
                                     child: cats.isEmpty
-                                        ? Text('Задай план категориям — здесь появятся столбики',
-                                            style: TextStyle(color: AppColors.textDim, fontSize: 13))
+                                        ? Text(
+                                            'Задай план категориям — здесь появятся столбики',
+                                            style: TextStyle(color: AppColors.textDim, fontSize: 13),
+                                          )
                                         : Row(
                                             crossAxisAlignment: CrossAxisAlignment.stretch,
                                             children: [
@@ -1146,17 +1063,22 @@ class _BentoToday extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('Итоги ${d.now.month == 1 ? d.now.year - 1 : d.now.year}',
-                                      style: const TextStyle(color: Color(0xFF24124F), fontWeight: FontWeight.w600)),
+                                  Text(
+                                    'Итоги ${d.now.month == 1 ? d.now.year - 1 : d.now.year}',
+                                    style: const TextStyle(color: Color(0xFF24124F), fontWeight: FontWeight.w600),
+                                  ),
                                   const Spacer(),
                                   FittedBox(
                                     fit: BoxFit.scaleDown,
                                     child: Text('Твой год', style: AppText.display(40, color: const Color(0xFF24124F))),
                                   ),
                                   const SizedBox(height: 4),
-                                  const Text('Кино, книги, поездки и бюджет',
-                                      maxLines: 3, overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: Color(0xFF24124F), fontWeight: FontWeight.w600)),
+                                  const Text(
+                                    'Кино, книги, поездки и бюджет',
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: Color(0xFF24124F), fontWeight: FontWeight.w600),
+                                  ),
                                 ],
                               ),
                             ),
@@ -1186,7 +1108,9 @@ class _BentoToday extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Expanded(child: Text('В списке к просмотру', style: AppText.display(19, color: white))),
+                          Expanded(
+                            child: Text('В списке к просмотру', style: AppText.display(19, color: white)),
+                          ),
                           Text('${d.watchlist.length}', style: TextStyle(color: white.withValues(alpha: 0.6))),
                         ],
                       ),
@@ -1204,7 +1128,10 @@ class _BentoToday extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Вечер свободен?', style: TextStyle(color: AppColors.textDim, fontWeight: FontWeight.w600)),
+                      Text(
+                        'Вечер свободен?',
+                        style: TextStyle(color: AppColors.textDim, fontWeight: FontWeight.w600),
+                      ),
                       const SizedBox(height: 8),
                       Text('Подобрать фильм за три вопроса', style: AppText.display(26)),
                       const Spacer(),
@@ -1322,7 +1249,11 @@ class _WeekGoalsMini extends StatelessWidget {
       padding: EdgeInsets.only(top: paper ? 22 : 14),
       child: Container(
         padding: divided ? const EdgeInsets.only(top: 12) : EdgeInsets.zero,
-        decoration: divided ? BoxDecoration(border: Border(top: BorderSide(color: AppColors.border))) : null,
+        decoration: divided
+            ? BoxDecoration(
+                border: Border(top: BorderSide(color: AppColors.border)),
+              )
+            : null,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1344,8 +1275,7 @@ class _WeekGoalsMini extends StatelessWidget {
               if (open.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text('Все цели недели выполнены 🎉',
-                      style: TextStyle(color: AppColors.textDim, fontSize: 13)),
+                  child: Text('Все цели недели выполнены 🎉', style: TextStyle(color: AppColors.textDim, fontSize: 13)),
                 ),
               for (final g in open.take(limit))
                 InkWell(
@@ -1372,8 +1302,10 @@ class _WeekGoalsMini extends StatelessWidget {
               if (open.length > limit)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Text('и ещё ${open.length - limit}',
-                      style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
+                  child: Text(
+                    'и ещё ${open.length - limit}',
+                    style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
+                  ),
                 ),
             ],
           ],
@@ -1396,10 +1328,7 @@ class _TaskList extends StatelessWidget {
     if (!d.tasksToday) {
       return Align(
         alignment: Alignment.topLeft,
-        child: TextButton(
-          onPressed: () => _backToToday(context),
-          child: const Text('Показать задачи на сегодня'),
-        ),
+        child: TextButton(onPressed: () => _backToToday(context), child: const Text('Показать задачи на сегодня')),
       );
     }
     final all = [...d.tasks.pending, ...d.tasks.done].take(limit).toList();
@@ -1417,7 +1346,9 @@ class _TaskList extends StatelessWidget {
             onTap: () => d.tasks.toggleDone(t),
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 11),
-              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.border))),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: AppColors.border)),
+              ),
               child: Row(
                 children: [
                   TaskCheck(done: t.isDone, important: t.isHighPriority),
@@ -1475,9 +1406,7 @@ class _PosterStrip extends StatelessWidget {
           itemBuilder: (context, i) {
             final m = movies[i];
             return InkWell(
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: m)),
-              ),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: m))),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(radius ?? AppRadius.small),
                 child: SizedBox(
@@ -1518,7 +1447,10 @@ class _GlassPanel extends StatelessWidget {
         side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(padding: padding, child: child),
+      ),
     );
   }
 }
@@ -1553,157 +1485,167 @@ class _GlassToday extends StatelessWidget {
           builder: (context, box) => SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 30, 36, 30),
             child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('${d.greeting} · ${d.dateLine}', style: TextStyle(color: dim, fontSize: 17)),
-                          // Название опускаем к низу первого экрана, как на афише.
-                          SizedBox(height: (box.maxHeight * 0.16).clamp(30.0, 200.0)),
-                          Text(d.pick == null ? 'На вечер' : d.pickMeta, style: TextStyle(color: dim, fontSize: 15)),
-                          const SizedBox(height: 10),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 780),
-                            child: Text(
-                              d.pick?.title ?? 'Что посмотреть сегодня?',
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppText.display(76, color: white, height: 1),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          if (d.pickReason.isNotEmpty)
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 560),
-                              child: Text(d.pickReason, style: TextStyle(color: dim, fontSize: 18, height: 1.45)),
-                            ),
-                          const SizedBox(height: 24),
-                          _PickButtons(data: d, bg: white, fg: const Color(0xFF1B1030)),
-                          const SizedBox(height: 40),
-                          Text('В списке к просмотру', style: TextStyle(color: dim, fontSize: 15)),
-                          const SizedBox(height: 12),
-                          SizedBox(height: 190, child: _PosterStrip(movies: d.watchlist, radius: 14)),
-                          const SizedBox(height: 28),
-                          const SeriesToday(),
-                        ],
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${d.greeting} · ${d.dateLine}', style: TextStyle(color: dim, fontSize: 17)),
+                      // Название опускаем к низу первого экрана, как на афише.
+                      SizedBox(height: (box.maxHeight * 0.16).clamp(30.0, 200.0)),
+                      Text(d.pick == null ? 'На вечер' : d.pickMeta, style: TextStyle(color: dim, fontSize: 15)),
+                      const SizedBox(height: 10),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 780),
+                        child: Text(
+                          d.pick?.title ?? 'Что посмотреть сегодня?',
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.display(76, color: white, height: 1),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 28),
-                    SizedBox(
-                      width: 380,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _GlassPanel(
-                            onTap: onOpenMoney,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  d.overspent ? 'Перерасход за ${d.monthName}' : 'Осталось на ${d.monthName}',
-                                  style: TextStyle(color: dim, fontSize: 15),
-                                ),
-                                const SizedBox(height: 8),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    formatCents(d.planned > 0 ? d.left.abs() : d.spentCents),
-                                    style: AppText.number(58, color: d.overspent ? AppColors.red : white),
-                                  ),
-                                ),
-                                if (d.planned > 0) ...[
-                                  const SizedBox(height: 14),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(3),
-                                    child: LinearProgressIndicator(
-                                      value: (d.spentCents / (d.planned * 100)).clamp(0.0, 1.0),
-                                      minHeight: 6,
-                                      backgroundColor: white.withValues(alpha: 0.18),
-                                      valueColor: AlwaysStoppedAnimation(d.overspent ? AppColors.red : white),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Text('потрачено ${formatCents(d.spentCents)} из ${formatMoney(d.planned)}',
-                                      style: TextStyle(color: dim, fontSize: 14)),
-                                ],
-                              ],
+                      const SizedBox(height: 16),
+                      if (d.pickReason.isNotEmpty)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 560),
+                          child: Text(d.pickReason, style: TextStyle(color: dim, fontSize: 18, height: 1.45)),
+                        ),
+                      const SizedBox(height: 24),
+                      _PickButtons(data: d, bg: white, fg: const Color(0xFF1B1030)),
+                      const SizedBox(height: 40),
+                      Text('В списке к просмотру', style: TextStyle(color: dim, fontSize: 15)),
+                      const SizedBox(height: 12),
+                      SizedBox(height: 190, child: _PosterStrip(movies: d.watchlist, radius: 14)),
+                      const SizedBox(height: 28),
+                      const SeriesToday(),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 28),
+                SizedBox(
+                  width: 380,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _GlassPanel(
+                        onTap: onOpenMoney,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              budgetCaption(d.planned, d.spentCents, d.monthName),
+                              style: TextStyle(color: dim, fontSize: 15),
                             ),
-                          ),
-                          if (d.trip != null) ...[
-                            const SizedBox(height: 14),
-                            _GlassPanel(
-                              onTap: () => d.openTrip(context),
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 46,
-                                    height: 46,
-                                    decoration: BoxDecoration(
-                                      color: white.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(16),
-                                    ),
-                                    child: const Icon(Icons.flight_takeoff, color: white, size: 22),
-                                  ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(d.trip!.$1.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: AppText.display(20, color: white)),
-                                        Text(d.tripStatus ?? '', style: TextStyle(color: dim, fontSize: 14)),
-                                      ],
-                                    ),
-                                  ),
-                                ],
+                            const SizedBox(height: 8),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _cents(d.planned > 0 ? d.left.abs() : d.spentCents),
+                                style: AppText.number(58, color: d.overspent ? AppColors.red : white),
                               ),
                             ),
+                            if (d.planned > 0) ...[
+                              const SizedBox(height: 14),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: LinearProgressIndicator(
+                                  value: (d.spentCents / (d.planned * 100)).clamp(0.0, 1.0),
+                                  minHeight: 6,
+                                  backgroundColor: white.withValues(alpha: 0.18),
+                                  valueColor: AlwaysStoppedAnimation(d.overspent ? AppColors.red : white),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                d.planned > 0
+                                    ? 'потрачено ${_cents(d.spentCents)} из ${_money(d.planned)}'
+                                    : 'Без лимита',
+                                style: TextStyle(color: dim, fontSize: 14),
+                              ),
+                            ],
                           ],
-                          const SizedBox(height: 14),
-                          _GlassPanel(
-                              onTap: () => d.openTasks(context),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Expanded(child: Text('Задачи', style: AppText.display(20, color: white))),
-                                      if (d.tasksToday && d.tasksAll > 0)
-                                        Text('${d.tasksDone} из ${d.tasksAll}', style: TextStyle(color: dim)),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  _TaskList(data: d, limit: 5),
-                                  _WeekGoalsMini(onOpen: () => d.openTasks(context)),
-                                ],
+                        ),
+                      ),
+                      if (d.trip != null) ...[
+                        const SizedBox(height: 14),
+                        _GlassPanel(
+                          onTap: () => d.openTrip(context),
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: white.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: const Icon(Icons.flight_takeoff, color: white, size: 22),
                               ),
-                            ),
-                          const AcademyToday(),
-                          const SizedBox(height: 14),
-                          _GlassPanel(
-                            onTap: () => d.openWrapped(context),
-                            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-                            child: Row(
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      d.trip!.$1.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppText.display(20, color: white),
+                                    ),
+                                    Text(d.tripStatus ?? '', style: TextStyle(color: dim, fontSize: 14)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      _GlassPanel(
+                        onTap: () => d.openTasks(context),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               children: [
                                 Expanded(
-                                  child: Text('Итоги ${d.now.month == 1 ? d.now.year - 1 : d.now.year}',
-                                      style: const TextStyle(color: white, fontSize: 17)),
+                                  child: Text('Задачи', style: AppText.display(20, color: white)),
                                 ),
-                                Icon(Icons.arrow_forward, color: dim, size: 20),
+                                if (d.tasksToday && d.tasksAll > 0)
+                                  Text('${d.tasksDone} из ${d.tasksAll}', style: TextStyle(color: dim)),
                               ],
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 4),
+                            _TaskList(data: d, limit: 5),
+                            _WeekGoalsMini(onOpen: () => d.openTasks(context)),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                      const AcademyToday(),
+                      const SizedBox(height: 14),
+                      _GlassPanel(
+                        onTap: () => d.openWrapped(context),
+                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Итоги ${d.now.month == 1 ? d.now.year - 1 : d.now.year}',
+                                style: const TextStyle(color: white, fontSize: 17),
+                              ),
+                            ),
+                            Icon(Icons.arrow_forward, color: dim, size: 20),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+              ],
+            ),
           ),
         ),
       ],
@@ -1720,9 +1662,9 @@ class _Kicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Text(text.toUpperCase(), style: kEyebrowStyle),
-      );
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Text(text.toUpperCase(), style: kEyebrowStyle),
+  );
 }
 
 /// Строка с точками-отточиями: «Продукты ........ 6 400 ₽».
@@ -1772,7 +1714,9 @@ class _PaperToday extends StatelessWidget {
     final d = data;
     final m = d.pick;
     // Колонки разделены линейками, как полосы газеты.
-    BoxDecoration ruled() => BoxDecoration(border: Border(left: BorderSide(color: AppColors.border)));
+    BoxDecoration ruled() => BoxDecoration(
+      border: Border(left: BorderSide(color: AppColors.border)),
+    );
     final cats = d.budget.plannedCategories.take(6).toList();
     final spentBy = d.budget.spentByCategory;
     final body = TextStyle(color: AppColors.text, fontSize: 15.5, height: 1.6);
@@ -1780,109 +1724,115 @@ class _PaperToday extends StatelessWidget {
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(40, 24, 40, 40),
       child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Колонка 1: фильм вечера и программа.
-            Expanded(
-              flex: 21,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _Kicker(m == null ? 'Фильм вечера' : (d.pickFromList ? 'Фильм вечера · из вашего списка' : 'Фильм вечера')),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 200,
-                        child: AspectRatio(
-                          aspectRatio: 2 / 3,
-                          child: m?.posterLargeUrl == null
-                              ? ColoredBox(color: AppColors.surface)
-                              : NetImage(imageUrl: m!.posterLargeUrl!),
-                        ),
-                      ),
-                      const SizedBox(width: 26),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(m?.title ?? 'Что посмотреть сегодня?', style: AppText.display(46, height: 1.04)),
-                            const SizedBox(height: 10),
-                            if (m != null)
-                              Text(
-                                [
-                                  if (m.director != null) m.director!,
-                                  if (m.releaseYear != null) '${m.releaseYear}',
-                                  if (m.genres.isNotEmpty) m.genres.take(2).join(', ').toLowerCase(),
-                                ].join(' · '),
-                                style: TextStyle(color: AppColors.textDim, fontSize: 14),
-                              ),
-                            const SizedBox(height: 14),
-                            if (m != null && m.overview.isNotEmpty)
-                              Text(m.overview, maxLines: 7, overflow: TextOverflow.ellipsis, style: body),
-                            const SizedBox(height: 18),
-                            _PickButtons(data: d, square: true),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 30),
-                  _Kicker('Программа · к просмотру'),
-                  for (final w in d.watchlist.take(6))
-                    InkWell(
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: w)),
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 9),
-                        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.border))),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(w.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppText.display(17, height: 1.3)),
-                            ),
-                            if (w.releaseYear != null)
-                              Text('${w.releaseYear}', style: TextStyle(color: AppColors.textDim, fontSize: 14)),
-                          ],
-                        ),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Колонка 1: фильм вечера и программа.
+          Expanded(
+            flex: 21,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _Kicker(
+                  m == null ? 'Фильм вечера' : (d.pickFromList ? 'Фильм вечера · из вашего списка' : 'Фильм вечера'),
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 200,
+                      child: AspectRatio(
+                        aspectRatio: 2 / 3,
+                        child: m?.posterLargeUrl == null
+                            ? ColoredBox(color: AppColors.surface)
+                            : NetImage(imageUrl: m!.posterLargeUrl!),
                       ),
                     ),
-                  if (d.watchlist.isEmpty)
-                    Text('Список пуст — добавляйте фильмы в разделе «Кино».',
-                        style: TextStyle(color: AppColors.textDim)),
-                  const SizedBox(height: 22),
-                  const SeriesToday(),
-                ],
-              ),
+                    const SizedBox(width: 26),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(m?.title ?? 'Что посмотреть сегодня?', style: AppText.display(46, height: 1.04)),
+                          const SizedBox(height: 10),
+                          if (m != null)
+                            Text(
+                              [
+                                if (m.director != null) m.director!,
+                                if (m.releaseYear != null) '${m.releaseYear}',
+                                if (m.genres.isNotEmpty) m.genres.take(2).join(', ').toLowerCase(),
+                              ].join(' · '),
+                              style: TextStyle(color: AppColors.textDim, fontSize: 14),
+                            ),
+                          const SizedBox(height: 14),
+                          if (m != null && m.overview.isNotEmpty)
+                            Text(m.overview, maxLines: 7, overflow: TextOverflow.ellipsis, style: body),
+                          const SizedBox(height: 18),
+                          _PickButtons(data: d, square: true),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 30),
+                _Kicker('Программа · к просмотру'),
+                for (final w in d.watchlist.take(6))
+                  InkWell(
+                    onTap: () =>
+                        Navigator.of(context).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: w))),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      decoration: BoxDecoration(
+                        border: Border(bottom: BorderSide(color: AppColors.border)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              w.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.display(17, height: 1.3),
+                            ),
+                          ),
+                          if (w.releaseYear != null)
+                            Text('${w.releaseYear}', style: TextStyle(color: AppColors.textDim, fontSize: 14)),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (d.watchlist.isEmpty)
+                  Text('Список пуст — добавляйте фильмы в разделе «Кино».', style: TextStyle(color: AppColors.textDim)),
+                const SizedBox(height: 22),
+                const SeriesToday(),
+              ],
             ),
-            const SizedBox(width: 26),
-            // Колонка 2: деньги и поездки.
-            Expanded(
-              flex: 10,
-              child: Container(
-                decoration: ruled(),
-                padding: const EdgeInsets.only(left: 26),
-                child: InkWell(
+          ),
+          const SizedBox(width: 26),
+          // Колонка 2: деньги и поездки.
+          Expanded(
+            flex: 10,
+            child: Container(
+              decoration: ruled(),
+              padding: const EdgeInsets.only(left: 26),
+              child: InkWell(
                 onTap: onOpenMoney,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _Kicker(d.overspent ? 'Перерасход за ${d.monthName}' : 'Осталось на ${d.monthName}'),
+                    _Kicker(budgetCaption(d.planned, d.spentCents, d.monthName)),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        formatCents(d.planned > 0 ? d.left.abs() : d.spentCents),
+                        _cents(d.planned > 0 ? d.left.abs() : d.spentCents),
                         style: AppText.number(60, color: d.overspent ? AppColors.red : AppColors.text),
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Потрачено ${formatCents(d.spentCents)} из ${formatMoney(d.planned)} по плану.',
+                      d.planned > 0
+                          ? 'Потрачено ${_cents(d.spentCents)} из ${_money(d.planned)} по плану.'
+                          : 'Без лимита',
                       style: TextStyle(color: AppColors.textDim, fontSize: 14.5, height: 1.5),
                     ),
                     const SizedBox(height: 18),
@@ -1890,7 +1840,7 @@ class _PaperToday extends StatelessWidget {
                       _Leader(
                         left: Text(c.name, style: TextStyle(color: AppColors.text, fontSize: 14.5)),
                         right: Text(
-                          '${formatMoney(spentBy[c.id] ?? 0)} / ${formatMoney(c.planMonthly)}',
+                          '${_money(spentBy[c.id] ?? 0)} / ${_money(c.planMonthly)}',
                           style: TextStyle(
                             color: (spentBy[c.id] ?? 0) > c.planMonthly ? AppColors.red : AppColors.text,
                             fontSize: 14,
@@ -1911,7 +1861,7 @@ class _PaperToday extends StatelessWidget {
                             Text(
                               [
                                 d.tripStatus ?? '',
-                                if (d.trips.plannedOf(d.trip!.$1) > 0) 'план ${formatMoney(d.trips.plannedOf(d.trip!.$1))}',
+                                if (d.trips.plannedOf(d.trip!.$1) > 0) 'план ${_money(d.trips.plannedOf(d.trip!.$1))}',
                               ].join(' · '),
                               style: TextStyle(color: AppColors.textDim, fontSize: 14),
                             ),
@@ -1922,16 +1872,16 @@ class _PaperToday extends StatelessWidget {
                   ],
                 ),
               ),
-              ),
             ),
-            const SizedBox(width: 26),
-            // Колонка 3: повестка дня и год.
-            Expanded(
-              flex: 10,
-              child: Container(
-                decoration: ruled(),
-                padding: const EdgeInsets.only(left: 26),
-                child: Column(
+          ),
+          const SizedBox(width: 26),
+          // Колонка 3: повестка дня и год.
+          Expanded(
+            flex: 10,
+            child: Container(
+              decoration: ruled(),
+              padding: const EdgeInsets.only(left: 26),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _Kicker('Повестка дня'),
@@ -1945,8 +1895,10 @@ class _PaperToday extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${d.watchlist.length} фильмов ждут вечера,\nа год пора подытожить',
-                            style: AppText.display(26, height: 1.2)),
+                        Text(
+                          '${d.watchlist.length} фильмов ждут вечера,\nа год пора подытожить',
+                          style: AppText.display(26, height: 1.2),
+                        ),
                         const SizedBox(height: 14),
                         OutlinedButton(
                           onPressed: () => d.openWrapped(context),
@@ -1957,10 +1909,10 @@ class _PaperToday extends StatelessWidget {
                   ),
                 ],
               ),
-              ),
             ),
-          ],
-        ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1968,171 +1920,184 @@ class _PaperToday extends StatelessWidget {
 // ─── Классика ─────────────────────────────────────────────────────────
 
 /// В классической теме маршрут и подборка соседствуют с планом дня.
-class _ClassicWideToday extends StatelessWidget {
-  final VoidCallback? onOpenMoney;
+class _DayPlan extends StatelessWidget {
   final _TodayData data;
-  const _ClassicWideToday({required this.data, this.onOpenMoney});
-
+  final VoidCallback? onOpenMoney;
+  const _DayPlan({required this.data, this.onOpenMoney});
   @override
   Widget build(BuildContext context) {
     final d = data;
-    final history =
-        d.trips.rootTrips
-            .where((t) => t.startDate != null && t.eventType != 'event')
-            .map((t) => TripSchedule(t, d.now))
-            .where((s) => s.phase == TripPhase.past)
-            .toList()
-          ..sort((a, b) => a.compareTo(b));
-    final trip = d.trip?.$1 ?? history.firstOrNull?.trip;
-    final movie = d.pick;
-    final focus = trip == null
-        ? null
-        : TripPostcard(
-            destination: trip.name,
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: trip.id))),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.flight_takeoff_rounded, size: 17, color: AppColors.gold),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        d.trip == null ? 'ПОСЛЕДНЯЯ ПОЕЗДКА' : TripSchedule(trip, d.now).status.toUpperCase(),
-                        style: kEyebrowStyle.copyWith(color: AppColors.gold),
-                      ),
-                    ),
-                  ],
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final pin = Organizer.mode;
+    final urgent = d.tasksToday && d.tasks.pending.any((t) => t.isHighPriority);
+    final active = d.trip?.$2 != null;
+    final evening = d.now.hour >= 17 && !urgent;
+    final first = pin == Organizer.modes.first
+        ? (active
+              ? 'Поездка'
+              : evening
+              ? 'Кино'
+              : 'План дня')
+        : pin;
+    final current = d.trip?.$1;
+    final agenda = <String, Widget>{
+      if (current != null)
+        'Поездка': TripPostcard(
+          destination: current.name,
+          tripId: current.id,
+          compact: true,
+          onTap: () => d.openTrip(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                TripSchedule(current, d.now).status.toUpperCase(),
+                style: kEyebrowStyle.copyWith(color: AppColors.gold),
+              ),
+              const SizedBox(height: 6),
+              Text(current.name, style: AppText.display(27), overflow: TextOverflow.ellipsis),
+              Text(TripSchedule(current, d.now).dates, style: TextStyle(color: AppColors.text)),
+              const SizedBox(height: 8),
+              Text(
+                nextStop(current) ?? 'План поездки →',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w600),
+              ),
+              if (active)
+                TextButton.icon(
+                  icon: const Icon(Icons.add),
+                  label: const Text('Добавить трату'),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => TripDetailScreen(tripId: current.id, startExpense: true)),
+                  ),
                 ),
-                const SizedBox(height: 9),
-                Text(
-                  trip.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.display(34, height: 1.13),
-                ),
-                const SizedBox(height: 6),
-                Text(TripSchedule(trip, d.now).dates, style: TextStyle(fontSize: 14, color: AppColors.text)),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(formatCents(d.trips.actualCentsOf(trip)), style: AppText.number(22)),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Icon(Icons.arrow_forward_rounded, size: 19, color: AppColors.gold),
-                  ],
-                ),
-              ],
-            ),
-          );
+            ],
+          ),
+        ),
+      'План дня': const _TasksCard(),
+      'Бюджет': Material(
+        type: MaterialType.transparency,
+        child: _BudgetCard(onOpen: onOpenMoney),
+      ),
+      'Урок': const AcademyToday(),
+      'Кино': const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ContinueWatchingCard(),
+          SeriesToday(),
+          Material(type: MaterialType.transparency, child: _TonightCard()),
+        ],
+      ),
+    };
+    final order = <String>{
+      if (agenda.containsKey(first)) first,
+      if (active || first == 'План дня') 'Поездка',
+      'План дня',
+      'Бюджет',
+      'Урок',
+      'Поездка',
+      'Кино',
+    };
+    final list = [
+      for (final key in order)
+        if (agenda[key] != null) KeyedSubtree(key: ValueKey(key), child: agenda[key]!),
+    ];
+    final eveningOptions = Material(
+      type: MaterialType.transparency,
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        tileColor: AppColors.surface,
+        leading: Icon(Icons.nights_stay_outlined, color: AppColors.gold),
+        title: const Text('Свободный вечер'),
+        subtitle: const Text('Подобрать занятие по времени'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _evening(context),
+      ),
+    );
+    Widget column(List<Widget> children) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [for (final child in children) Padding(padding: const EdgeInsets.only(bottom: 14), child: child)],
+    );
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1260),
+        constraints: const BoxConstraints(maxWidth: 1280),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(28, 32, 28, 40),
+          padding: EdgeInsets.fromLTRB(wide ? 28 : 16, wide ? 28 : 12, wide ? 28 : 16, 30),
           children: [
-            Text(
-              d.dateLine.toUpperCase(),
-              style: kEyebrowStyle.copyWith(color: AppColors.gold, fontSize: 12),
-            ),
-            const SizedBox(height: 7),
-            Text(d.greeting, style: AppText.display(38, height: 1.15)),
-            const SizedBox(height: 26),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  flex: 7,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (focus != null) ...[focus, const SizedBox(height: 18)],
-                      if (movie == null)
-                        const Material(type: MaterialType.transparency, child: _TonightCard())
-                      else
-                        Material(
-                          clipBehavior: Clip.antiAlias,
-                          borderRadius: BorderRadius.circular(AppRadius.medium),
-                          child: Stack(
-                            children: [
-                              Positioned.fill(child: _Still(movie: movie)),
-                              Positioned.fill(
-                                child: DecoratedBox(
-                                  decoration: const BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [Color(0xf2080c10), Color(0x9c101214), Color(0x2910151f)],
-                                      begin: Alignment.bottomLeft,
-                                      end: Alignment.topRight,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Container(
-                                constraints: const BoxConstraints(minHeight: 240),
-                                padding: const EdgeInsets.all(22),
-                                alignment: Alignment.bottomLeft,
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      d.pickMeta.toUpperCase(),
-                                      style: kEyebrowStyle.copyWith(color: AppColors.gold),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      movie.title,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppText.display(30, height: 1.15),
-                                    ),
-                                    const SizedBox(height: 18),
-                                    _PickButtons(data: d),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      const SizedBox(height: 18),
-                      const SeriesToday(),
-                      const _WatchlistRail(),
-                    ],
+                const Expanded(child: _Greeting()),
+                if (wide)
+                  IconButton(
+                    tooltip: Organizer.private ? 'Показать суммы' : 'Скрыть суммы',
+                    icon: Icon(Organizer.private ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                    onPressed: () => Organizer.set('privacy', !Organizer.private),
                   ),
-                ),
-                const SizedBox(width: 20),
-                Expanded(
-                  flex: 5,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const _TasksCard(),
-                      const AcademyToday(),
-                      const SizedBox(height: 16),
-                      Material(
-                        type: MaterialType.transparency,
-                        child: _BudgetCard(onOpen: onOpenMoney),
-                      ),
-                      const _GoalsCard(),
-                      const SizedBox(height: 16),
-                      const Material(type: MaterialType.transparency, child: _WrappedCard()),
-                    ],
-                  ),
+                IconButton(
+                  tooltip: 'Настроить главную',
+                  icon: const Icon(Icons.tune),
+                  onPressed: () => customizeHome(context),
                 ),
               ],
             ),
+            const SizedBox(height: 18),
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 6,
+                    child: column([
+                      for (int i = 0; i < list.length; i += 2) list[i],
+                      eveningOptions,
+                      const _WatchlistRail(),
+                    ]),
+                  ),
+                  const SizedBox(width: 20),
+                  Expanded(
+                    flex: 5,
+                    child: column([
+                      for (int i = 1; i < list.length; i += 2) list[i],
+                      const _GoalsCard(),
+                      const _WrappedCard(),
+                    ]),
+                  ),
+                ],
+              )
+            else ...[
+              column([...list, eveningOptions, const _WatchlistRail(), const _GoalsCard(), const _WrappedCard()]),
+            ],
           ],
         ),
       ),
     );
+  }
+
+  void _evening(BuildContext context) async {
+    final pick = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final (i, text, icon) in [
+              (0, '5 минут · повторить слова', Icons.translate),
+              (1, '15 минут · сыграть', Icons.sports_esports_outlined),
+              (2, 'Час или больше · выбрать кино', Icons.movie_outlined),
+            ])
+              ListTile(leading: Icon(icon), title: Text(text), onTap: () => Navigator.pop(ctx, i)),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    if (pick == 0) await openQuickReview(context);
+    if (pick == 1 && context.mounted) Navigator.push(context, sectionRoute(const GamesScreen()));
+    if (pick == 2 && context.mounted) data.openTonight(context);
   }
 }
 

@@ -45,10 +45,7 @@ class _ActorsTabState extends State<ActorsTab> {
             children: [
               SegmentedToggle<bool>(
                 value: _onlyFavorites,
-                options: {
-                  false: 'Все · ${all.length}',
-                  true: '★ Избранные · ${repo.favorites.length}',
-                },
+                options: {false: 'Все · ${all.length}', true: '★ Избранные · ${repo.favorites.length}'},
                 onChanged: (v) => setState(() => _onlyFavorites = v),
               ),
               const Spacer(),
@@ -71,8 +68,8 @@ class _ActorsTabState extends State<ActorsTab> {
                     text: _onlyFavorites
                         ? 'Отметь звёздочкой тех, за кем следишь'
                         : repo.syncing
-                            ? 'Считаем, кого ты смотришь чаще всего…'
-                            : 'Отметь несколько фильмов просмотренными —\nи здесь появятся их актёры',
+                        ? 'Считаем, кого ты смотришь чаще всего…'
+                        : 'Отметь несколько фильмов просмотренными —\nи здесь появятся их актёры',
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
@@ -90,9 +87,7 @@ class _ActorsTabState extends State<ActorsTab> {
   /// чьих фильмов ты ещё не отмечал.
   void _openPersonSearch() {
     final repo = context.read<ActorRepository>();
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => _PersonSearchScreen(repo: repo),
-    ));
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => _PersonSearchScreen(repo: repo)));
   }
 }
 
@@ -110,13 +105,12 @@ class _ActorRow extends StatelessWidget {
       // Без TMDB-id фильмографию не открыть — бэкенд ищет по id, не по имени.
       onTap: actor.id == null
           ? null
-          : () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => PersonScreen(
-                  personId: actor.id!,
-                  name: actor.name,
-                  profilePath: actor.profilePath,
-                ),
-              )),
+          : () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) =>
+                    PersonScreen(personId: actor.id!, name: actor.name, profilePath: actor.profilePath),
+              ),
+            ),
       child: Container(
         padding: const EdgeInsets.all(10),
         decoration: cardDecoration(highlighted: actor.isFavorite),
@@ -132,17 +126,10 @@ class _ActorRow extends StatelessWidget {
                     actor.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppColors.text,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: TextStyle(color: AppColors.text, fontSize: 14.5, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    actor.countLabel,
-                    style: TextStyle(color: AppColors.textDim, fontSize: 12),
-                  ),
+                  Text(actor.countLabel, style: TextStyle(color: AppColors.textDim, fontSize: 12)),
                 ],
               ),
             ),
@@ -153,11 +140,7 @@ class _ActorRow extends StatelessWidget {
                   message: 'Твоя средняя оценка фильмам с ним',
                   child: Text(
                     '★ ${avg.toStringAsFixed(1)}',
-                    style: TextStyle(
-                      color: AppColors.gold,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: TextStyle(color: AppColors.gold, fontSize: 13, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
@@ -186,12 +169,7 @@ class PersonScreen extends StatefulWidget {
   final String name;
   final String? profilePath;
 
-  const PersonScreen({
-    super.key,
-    required this.personId,
-    required this.name,
-    this.profilePath,
-  });
+  const PersonScreen({super.key, required this.personId, required this.name, this.profilePath});
 
   @override
   State<PersonScreen> createState() => _PersonScreenState();
@@ -233,7 +211,10 @@ class _PersonScreenState extends State<PersonScreen> {
     final favorite = context.watch<ActorRepository>().isFavorite(widget.personId);
     final watched = _watched;
     final filmography = _filmography;
-    final watchedIds = (watched ?? const <Movie>[]).map((m) => m.id).toSet();
+    final watchedIds = (watched ?? const <Movie>[]).map((m) => (m.mediaType, m.id)).toSet();
+    final unseen = (filmography ?? const <Movie>[])
+        .where((m) => !watchedIds.contains((m.mediaType, m.id)))
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -249,11 +230,13 @@ class _PersonScreenState extends State<PersonScreen> {
               final repo = context.read<ActorRepository>();
               favorite
                   ? repo.removeFavorite(widget.personId)
-                  : repo.addFavorite(FavoriteActor(
-                      actorId: widget.personId,
-                      name: widget.name,
-                      profilePath: widget.profilePath,
-                    ));
+                  : repo.addFavorite(
+                      FavoriteActor(
+                        actorId: widget.personId,
+                        name: widget.name,
+                        profilePath: widget.profilePath,
+                      ),
+                    );
             },
           ),
         ],
@@ -270,32 +253,33 @@ class _PersonScreenState extends State<PersonScreen> {
               ),
             )
           : watched == null
-              ? Center(child: CircularProgressIndicator(color: AppColors.gold))
-              : ListView(
-                  padding: const EdgeInsets.only(bottom: 24),
-                  children: [
-                    if (watched.isNotEmpty)
-                      _MovieStrip(
-                        title: 'Ты уже смотрел',
-                        subtitle: '${watched.length} из просмотренного',
-                        movies: watched,
-                      ),
-                    if (filmography != null && filmography.isNotEmpty)
-                      _MovieStrip(
-                        title: 'Фильмография',
-                        movies: filmography.where((m) => !watchedIds.contains(m.id)).toList(),
-                      ),
-                    if (watched.isEmpty && (filmography?.isEmpty ?? true))
-                      Padding(
-                        padding: EdgeInsets.only(top: 80),
-                        child: Text(
-                          'По этому человеку ничего не нашлось',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: AppColors.textDim),
-                        ),
-                      ),
-                  ],
-                ),
+          ? Center(child: CircularProgressIndicator(color: AppColors.gold))
+          : ListView(
+              padding: const EdgeInsets.only(bottom: 24),
+              children: [
+                if (watched.isNotEmpty)
+                  _MovieStrip(
+                    title: 'Ты уже смотрел',
+                    subtitle: '${watched.length} из просмотренного',
+                    movies: watched,
+                  ),
+                if (unseen.isNotEmpty)
+                  _MovieStrip(
+                    title: 'Ещё не смотрел',
+                    subtitle: 'Фильмография · ${unseen.length}',
+                    movies: unseen,
+                  ),
+                if (watched.isEmpty && (filmography?.isEmpty ?? true))
+                  Padding(
+                    padding: EdgeInsets.only(top: 80),
+                    child: Text(
+                      'По этому человеку ничего не нашлось',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.textDim),
+                    ),
+                  ),
+              ],
+            ),
     );
   }
 }
@@ -330,9 +314,9 @@ class _MovieStrip extends StatelessWidget {
                 subtitle: movies[i].shortMeta,
                 imageUrl: movies[i].posterUrl,
                 badge: movies[i].rating,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movies[i])),
-                ),
+                onTap: () => Navigator.of(
+                  context,
+                ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movies[i]))),
               ),
             ),
           ),
@@ -356,6 +340,8 @@ class _PersonSearchScreen extends StatefulWidget {
 class _PersonSearchScreenState extends State<_PersonSearchScreen> {
   final _controller = TextEditingController();
   List<PersonSearchResult> _results = const [];
+  int _request = 0;
+  bool _searched = false;
   bool _loading = false;
   String? _error;
 
@@ -366,6 +352,7 @@ class _PersonSearchScreenState extends State<_PersonSearchScreen> {
   }
 
   Future<void> _run() async {
+    final request = ++_request;
     final query = _controller.text.trim();
     if (query.isEmpty) return;
     setState(() {
@@ -374,13 +361,16 @@ class _PersonSearchScreenState extends State<_PersonSearchScreen> {
     });
     try {
       final found = await widget.repo.searchPerson(query);
-      if (!mounted) return;
-      setState(() => _results = found);
+      if (!mounted || request != _request) return;
+      setState(() {
+        _results = found;
+        _searched = true;
+      });
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() => _error = e.message);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && request == _request) setState(() => _loading = false);
     }
   }
 
@@ -393,6 +383,13 @@ class _PersonSearchScreenState extends State<_PersonSearchScreen> {
           autofocus: true,
           textInputAction: TextInputAction.search,
           onSubmitted: (_) => _run(),
+          onChanged: (_) => setState(() {
+            _request++;
+            _loading = false;
+            _searched = false;
+            _results = const [];
+            _error = null;
+          }),
           decoration: const InputDecoration(
             hintText: 'Имя актёра или режиссёра',
             filled: false,
@@ -402,72 +399,71 @@ class _PersonSearchScreenState extends State<_PersonSearchScreen> {
           ),
           style: TextStyle(color: AppColors.text, fontSize: 16),
         ),
-        actions: [
-          IconButton(icon: const Icon(Icons.search), onPressed: _run),
-        ],
+        actions: [IconButton(icon: const Icon(Icons.search), onPressed: _run)],
       ),
       body: _loading
           ? Center(child: CircularProgressIndicator(color: AppColors.gold))
           : _error != null
-              ? Center(
-                  child: Text(_error!, style: TextStyle(color: AppColors.red)),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: _results.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    final person = _results[i];
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(AppRadius.medium),
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => PersonScreen(
-                          personId: person.id,
-                          name: person.name,
-                          profilePath: person.profilePath,
-                        ),
-                      )),
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: cardDecoration(),
-                        child: Row(
-                          children: [
-                            _Avatar(url: person.photoUrl, name: person.name, size: 46),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    person.name,
-                                    style: TextStyle(
-                                      color: AppColors.text,
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  if (person.knownFor.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 3),
-                                      child: Text(
-                                        person.knownFor.take(3).join(' · '),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: AppColors.textDim,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+          ? Center(
+              child: Text(_error!, style: TextStyle(color: AppColors.red)),
+            )
+          : _results.isEmpty
+          ? Center(child: Text(_searched ? 'Никого не нашли' : 'Введи имя и нажми поиск'))
+          : ListView.separated(
+              padding: const EdgeInsets.all(12),
+              itemCount: _results.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (context, i) {
+                final person = _results[i];
+                return InkWell(
+                  borderRadius: BorderRadius.circular(AppRadius.medium),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => PersonScreen(
+                        personId: person.id,
+                        name: person.name,
+                        profilePath: person.profilePath,
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: cardDecoration(),
+                    child: Row(
+                      children: [
+                        _Avatar(url: person.photoUrl, name: person.name, size: 46),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                person.name,
+                                style: TextStyle(
+                                  color: AppColors.text,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (person.knownFor.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Text(
+                                    person.knownFor.take(3).join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: AppColors.textDim, fontSize: 12),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 }
@@ -500,15 +496,11 @@ class _Avatar extends StatelessWidget {
   }
 
   Widget _initialBox(String initial) => Container(
-        color: AppColors.surfaceHigh,
-        alignment: Alignment.center,
-        child: Text(
-          initial,
-          style: TextStyle(
-            color: AppColors.goldDim,
-            fontSize: size * 0.4,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
+    color: AppColors.surfaceHigh,
+    alignment: Alignment.center,
+    child: Text(
+      initial,
+      style: TextStyle(color: AppColors.goldDim, fontSize: size * 0.4, fontWeight: FontWeight.w700),
+    ),
+  );
 }

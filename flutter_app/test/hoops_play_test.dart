@@ -143,6 +143,12 @@ void main() {
       await t.dragFrom(p, const Offset(10, -90));
       await t.pump();
       await t.tap(find.byTooltip('Заново'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 190));
+      expect(find.text('Начать заново?'), findsOneWidget);
+      await t.tap(find.text('Начать заново'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 230));
       await t.pumpAndSettle();
       expect(find.textContaining(solo ? 'Бросок  1 из 8' : 'Красный  1 из 8'), findsOneWidget);
       expect(t.takeException(), isNull);

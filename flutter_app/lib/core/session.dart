@@ -9,19 +9,21 @@ import 'local_ledger.dart';
 /// Билет хранится отдельно от общих настроек.
 class Session extends ChangeNotifier {
   final LocalLedger ledger;
-  final budgetStatus=ValueNotifier<String>('Обновить бюджет');
+  final budgetStatus = ValueNotifier<String>('Обновить бюджет');
+  final syncProblems = ValueNotifier<Set<String>>({});
   String? budgetTicket;
   Future<void> Function(Set<String>)? refreshSections;
   Future<void> syncAll() async {
-    final owner=userId;
+    final owner = userId;
     await syncBudget?.call();
-    if(owner==null || owner!=userId)return;
+    if (owner == null || owner != userId) return;
     try {
-      await refreshSections?.call({'cinema','money','tasks','notes','goals','books','wishlist'});
+      await refreshSections?.call({'cinema', 'money', 'tasks', 'notes', 'goals', 'books', 'wishlist'});
     } catch (_) {
-      if (owner==userId) budgetStatus.value='Часть данных не обновилась · повторить';
+      if (owner == userId) budgetStatus.value = 'Часть данных не обновилась · повторить';
     }
   }
+
   Future<void> Function()? syncBudget;
   Future<void> Function()? endBudgetSession;
   Session({LocalLedger? ledger}) : ledger = ledger ?? LocalLedger();
@@ -50,25 +52,23 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> signIn(Map<String, dynamic> user) async {
-    budgetTicket=user['budget_session'] as String?;
+    syncProblems.value = {};
+    budgetTicket = user['budget_session'] as String?;
     _userId = user['id'] as int?;
     _username = user['username'] as String?;
     _displayName = user['display_name'] as String?;
     LocalStore.bind(_userId);
     ledger.open(_userId);
-    await LocalStore.writeMap(_key, {
-      'id': _userId,
-      'username': _username,
-      'display_name': _displayName,
-    });
+    await LocalStore.writeMap(_key, {'id': _userId, 'username': _username, 'display_name': _displayName});
     notifyListeners();
   }
 
   /// Выход стирает и сессию, и весь локальный кэш —
   /// иначе следующий пользователь увидит чужие фильмы.
   Future<void> signOut() async {
-    final cleanup=endBudgetSession?.call();
-    budgetTicket=null;
+    final cleanup = endBudgetSession?.call();
+    syncProblems.value = {};
+    budgetTicket = null;
     _userId = null;
     _username = null;
     _displayName = null;

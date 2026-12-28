@@ -15,9 +15,8 @@ bool isTravelBudgetCategory(BudgetCategory c) {
 }
 
 /// План повседневных трат — всё, кроме путешествий.
-int regularPlanOf(List<BudgetCategory> categories) => categories
-    .where((c) => !isTravelBudgetCategory(c))
-    .fold(0, (sum, c) => sum + c.planMonthly);
+int regularPlanOf(List<BudgetCategory> categories) =>
+    categories.where((c) => !isTravelBudgetCategory(c)).fold(0, (sum, c) => sum + c.planMonthly);
 
 /// Сколько потрачено по каждой категории. Траты поездок сюда не входят:
 /// у них свой блок и свой план.
@@ -48,9 +47,7 @@ List<TripBudgetLine> buildTripLines({
   required DateTime month,
 }) {
   final ids = events.map((t) => t.id).toSet();
-  final roots = events
-      .where((t) => t.parentId == null || !ids.contains(t.parentId))
-      .toList()
+  final roots = events.where((t) => t.parentId == null || !ids.contains(t.parentId)).toList()
     ..sort(_sortByStart);
 
   final lines = <TripBudgetLine>[];
@@ -65,8 +62,7 @@ List<TripBudgetLine> buildTripLines({
     final fullPlan = root.isGroup && kidsPlan > 0 ? kidsPlan : root.plannedTotal;
 
     final start = root.start;
-    final startsHere =
-        start == null || (start.year == month.year && start.month == month.month);
+    final startsHere = start == null || (start.year == month.year && start.month == month.month);
 
     final byCategory = <String, int>{};
     for (final t in own) {
@@ -85,14 +81,11 @@ List<TripBudgetLine> buildTripLines({
           TripCityLine(
             city: c,
             plan: c.plannedTotal,
-              spent: (own
-                .where((t) => t.tripId == c.id)
-                  .fold<int>(0, (sum, t) => sum + t.expense.cents) / 100).round(),
+            spent: (own.where((t) => t.tripId == c.id).fold<int>(0, (sum, t) => sum + t.expense.cents) / 100)
+                .round(),
           ),
       ],
-      categoryCents: Map.fromEntries(
-        byCategory.entries.toList()..sort((a, b) => b.value.compareTo(a.value)),
-      ),
+      categoryCents: Map.fromEntries(byCategory.entries.toList()..sort((a, b) => b.value.compareTo(a.value))),
     );
     // Поездка задела месяц краем, но ни плана, ни трат в нём нет — шум.
     if (line.plan == 0 && line.spentCents == 0) continue;
@@ -103,19 +96,18 @@ List<TripBudgetLine> buildTripLines({
 
 /// Все траты месяца одной лентой — обычные и из поездок, по дням,
 /// свежие сверху.
-Map<String, List<BudgetEntry>> groupBudgetEntries(
-  List<Expense> expenses,
-  List<TripSpending> tripSpending,
-) {
+Map<String, List<BudgetEntry>> groupBudgetEntries(List<Expense> expenses, List<TripSpending> tripSpending) {
   final all = [
     for (final e in expenses) BudgetEntry.own(e),
     for (final t in tripSpending) BudgetEntry.trip(t),
-  ]..sort((a, b) => b.date.compareTo(a.date));
+  ];
+  // Keep newest-first insertion order within each date even on long days.
   final map = <String, List<BudgetEntry>>{};
   for (final e in all) {
     map.putIfAbsent(e.date, () => []).add(e);
   }
-  return map;
+  final days = map.keys.toList()..sort((a, b) => b.compareTo(a));
+  return {for (final day in days) day: map[day]!};
 }
 
 // ─── Многогородние поездки ────────────────────────────────────────────
@@ -165,8 +157,7 @@ class TripBudgetLine {
 
   /// На что ушли деньги: статья → сумма, по убыванию.
   final Map<String, int> categoryCents;
-  Map<String, int> get byCategory =>
-      categoryCents.map((k, v) => MapEntry(k, (v / 100).round()));
+  Map<String, int> get byCategory => categoryCents.map((k, v) => MapEntry(k, (v / 100).round()));
 
   const TripBudgetLine({
     required this.trip,

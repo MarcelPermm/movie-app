@@ -56,18 +56,21 @@ class MovieRepository extends LocalFirstRepository {
     _dismissed = readCache(_key('dismissed')).map(Movie.fromJson).toList();
   }
 
-  Future<void> refresh() => runSync(() async {
-        final results = await Future.wait([
-          api.get('/watched', query: {'media_type': _mediaType}),
-          api.get('/watchlist', query: {'media_type': _mediaType}),
-          api.get('/dismissed', query: {'media_type': _mediaType}),
-        ]);
-
-        await writeCache(_key('watched'), (results[0] as List?) ?? const [], fromServer: true);
-        await writeCache(_key('watchlist'), (results[1] as List?) ?? const [], fromServer: true);
-        await writeCache(_key('dismissed'), (results[2] as List?) ?? const [], fromServer: true);
-        _readFromCache();
-      });
+  Future<void> refresh() => syncPeriod(() => _key('watched'), (watchedKey) async {
+    // A request may still be in flight when the user changes type or account.
+    final kind = _mediaType;
+    final watchlistKey = _key('watchlist'), dismissedKey = _key('dismissed');
+    final results = await Future.wait([
+      api.get('/watched', query: {'media_type': kind}),
+      api.get('/watchlist', query: {'media_type': kind}),
+      api.get('/dismissed', query: {'media_type': kind}),
+    ]);
+    if (watchedKey != _key('watched')) return;
+    await writeCache(watchedKey, (results[0] as List?) ?? const [], fromServer: true);
+    await writeCache(watchlistKey, (results[1] as List?) ?? const [], fromServer: true);
+    await writeCache(dismissedKey, (results[2] as List?) ?? const [], fromServer: true);
+    if (watchedKey == _key('watched')) _readFromCache();
+  });
 
   Future<void> setMediaType(String value) async {
     if (_mediaType == value) return;
@@ -75,14 +78,11 @@ class MovieRepository extends LocalFirstRepository {
     await load();
   }
 
-  Future<void> _saveWatched() =>
-      writeCache(_key('watched'), _watched.map((m) => m.toJson()).toList());
+  Future<void> _saveWatched() => writeCache(_key('watched'), _watched.map((m) => m.toJson()).toList());
 
-  Future<void> _saveWatchlist() =>
-      writeCache(_key('watchlist'), _watchlist.map((m) => m.toJson()).toList());
+  Future<void> _saveWatchlist() => writeCache(_key('watchlist'), _watchlist.map((m) => m.toJson()).toList());
 
-  Future<void> _saveDismissed() =>
-      writeCache(_key('dismissed'), _dismissed.map((m) => m.toJson()).toList());
+  Future<void> _saveDismissed() => writeCache(_key('dismissed'), _dismissed.map((m) => m.toJson()).toList());
 
   // ─── Изменения ──────────────────────────────────────────────────────
   //
@@ -102,10 +102,7 @@ class MovieRepository extends LocalFirstRepository {
       await _saveWatchlist();
     }
 
-    await push(() => api.post('/watchlist', body: {
-          'movie_id': movie.id,
-          'media_type': type,
-        }));
+    await push(() => api.post('/watchlist', body: {'movie_id': movie.id, 'media_type': type}));
   }
 
   Future<void> removeFromWatchlist(int movieId, {String? mediaType}) async {
@@ -135,10 +132,7 @@ class MovieRepository extends LocalFirstRepository {
       await _saveWatched();
     }
 
-    await push(() => api.post('/watched', body: {
-          'movie_id': movie.id,
-          'media_type': type,
-        }));
+    await push(() => api.post('/watched', body: {'movie_id': movie.id, 'media_type': type}));
   }
 
   Future<void> removeFromWatched(int movieId, {String? mediaType}) async {
@@ -173,12 +167,12 @@ class MovieRepository extends LocalFirstRepository {
       await _saveWatched();
     }
 
-    await push(() => api.post('/watched/rate', body: {
-          'movie_id': movie.id,
-          'rating': rating,
-          'media_type': type,
-          'review': ?review,
-        }));
+    await push(
+      () => api.post(
+        '/watched/rate',
+        body: {'movie_id': movie.id, 'rating': rating, 'media_type': type, 'review': ?review},
+      ),
+    );
   }
 
   /// Категория в списке «к просмотру»: must_see / not_sure / last_resort.
@@ -186,18 +180,16 @@ class MovieRepository extends LocalFirstRepository {
   Future<void> setWatchlistCategory(Movie movie, String category) async {
     final backup = _watchlist;
     if (_affectsCurrentLists(movie.mediaType)) {
-      _watchlist = _watchlist
-          .map((m) => m.id == movie.id ? m.copyWith(category: category) : m)
-          .toList();
+      _watchlist = _watchlist.map((m) => m.id == movie.id ? m.copyWith(category: category) : m).toList();
       notifyListeners();
       await _saveWatchlist();
     }
 
     await push(
-      () => api.patch('/watchlist/${movie.id}/category', body: {
-        'category': category,
-        'media_type': movie.mediaType,
-      }),
+      () => api.patch(
+        '/watchlist/${movie.id}/category',
+        body: {'category': category, 'media_type': movie.mediaType},
+      ),
       rollback: () => _watchlist = backup,
     );
   }
@@ -219,10 +211,7 @@ class MovieRepository extends LocalFirstRepository {
       await _saveWatchlist();
     }
 
-    await push(() => api.post('/dismiss', body: {
-          'movie_id': movie.id,
-          'media_type': type,
-        }));
+    await push(() => api.post('/dismiss', body: {'movie_id': movie.id, 'media_type': type}));
   }
 
   Future<void> undismiss(int movieId, {String? mediaType}) async {

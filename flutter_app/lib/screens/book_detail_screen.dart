@@ -8,6 +8,7 @@ import '../models/book.dart';
 import '../theme.dart';
 import '../widgets/poster_card.dart';
 import '../widgets/rating_sheet.dart';
+import '../widgets/reading_card.dart';
 
 /// Карточка книги: обложка, описание, действия и похожие.
 ///
@@ -70,14 +71,13 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
           _buildHeader(myRating),
           const SizedBox(height: 18),
           _buildActions(isRead, inWishlist, myRating),
+          const SizedBox(height: 12),
+          ReadingCard(book: _book),
           if (_book.description.isNotEmpty) ...[
             const SizedBox(height: 20),
             const _Label('Описание'),
             const SizedBox(height: 8),
-            Text(
-              _book.description,
-              style: TextStyle(color: AppColors.text, fontSize: 13.5, height: 1.6),
-            ),
+            Text(_book.description, style: TextStyle(color: AppColors.text, fontSize: 13.5, height: 1.6)),
           ],
           if (_book.genres.isNotEmpty) ...[
             const SizedBox(height: 18),
@@ -87,18 +87,17 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
               spacing: 7,
               runSpacing: 7,
               children: _book.genres
-                  .map((g) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          border: Border.all(color: AppColors.border),
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                        ),
-                        child: Text(
-                          g,
-                          style: TextStyle(color: AppColors.textDim, fontSize: 11.5),
-                        ),
-                      ))
+                  .map(
+                    (g) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                      child: Text(g, style: TextStyle(color: AppColors.textDim, fontSize: 11.5)),
+                    ),
+                  )
                   .toList(),
             ),
           ],
@@ -123,11 +122,9 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     subtitle: _similar[i].author,
                     imageUrl: _similar[i].coverUrl,
                     fallbackEmoji: '📖',
-                    onTap: () => Navigator.of(context).pushReplacement(
-                      MaterialPageRoute(
-                        builder: (_) => BookDetailScreen(book: _similar[i]),
-                      ),
-                    ),
+                    onTap: () => Navigator.of(
+                      context,
+                    ).pushReplacement(MaterialPageRoute(builder: (_) => BookDetailScreen(book: _similar[i]))),
                   ),
                 ),
               ),
@@ -179,10 +176,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
               ),
               if (_book.author != null) ...[
                 const SizedBox(height: 5),
-                Text(
-                  _book.author!,
-                  style: TextStyle(color: AppColors.gold, fontSize: 13.5),
-                ),
+                Text(_book.author!, style: TextStyle(color: AppColors.gold, fontSize: 13.5)),
               ],
               const SizedBox(height: 10),
               Wrap(
@@ -190,19 +184,14 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                 runSpacing: 4,
                 children: [
                   if (_book.year.isNotEmpty) _meta('📅', _book.year),
-                  if (_book.pageCount != null && _book.pageCount! > 0)
-                    _meta('📄', '${_book.pageCount} с.'),
-                  if (community != null)
-                    _meta('★', '${community.toStringAsFixed(1)} на Google Books'),
+                  if (_book.pageCount != null && _book.pageCount! > 0) _meta('📄', '${_book.pageCount} с.'),
+                  if (community != null) _meta('★', '${community.toStringAsFixed(1)} на Google Books'),
                   if (myRating != null) _meta('🏅', 'моя оценка $myRating'),
                 ],
               ),
               if (_book.publisher != null) ...[
                 const SizedBox(height: 8),
-                Text(
-                  _book.publisher!,
-                  style: TextStyle(color: AppColors.textDim, fontSize: 11.5),
-                ),
+                Text(_book.publisher!, style: TextStyle(color: AppColors.textDim, fontSize: 11.5)),
               ],
             ],
           ),
@@ -212,13 +201,13 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   }
 
   Widget _meta(String icon, String text) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(icon, style: const TextStyle(fontSize: 11)),
-          const SizedBox(width: 4),
-          Text(text, style: TextStyle(color: AppColors.textDim, fontSize: 12)),
-        ],
-      );
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(icon, style: const TextStyle(fontSize: 11)),
+      const SizedBox(width: 4),
+      Text(text, style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+    ],
+  );
 
   Widget _buildActions(bool isRead, bool inWishlist, int? myRating) {
     final repo = context.read<BookRepository>();
@@ -236,8 +225,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
           label: Text(myRating == null ? 'Оценить' : 'Оценка $myRating'),
         ),
         OutlinedButton.icon(
-          onPressed: () =>
-              isRead ? repo.removeFromRead(_book.bookId) : repo.markRead(_book),
+          onPressed: () => isRead ? repo.removeFromRead(_book.bookId) : repo.markRead(_book),
           icon: Icon(
             isRead ? Icons.check_circle : Icons.check_circle_outline,
             size: 18,
@@ -250,9 +238,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
           ),
         ),
         OutlinedButton.icon(
-          onPressed: () => inWishlist
-              ? repo.removeFromWishlist(_book.bookId)
-              : repo.addToWishlist(_book),
+          onPressed: () => inWishlist ? repo.removeFromWishlist(_book.bookId) : repo.addToWishlist(_book),
           icon: Icon(
             inWishlist ? Icons.bookmark : Icons.bookmark_border,
             size: 18,
@@ -283,12 +269,7 @@ class _Label extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-        text.toUpperCase(),
-        style: TextStyle(
-          color: AppColors.textDim,
-          fontSize: 10,
-          letterSpacing: 0.9,
-          fontWeight: FontWeight.w700,
-        ),
-      );
+    text.toUpperCase(),
+    style: TextStyle(color: AppColors.textDim, fontSize: 10, letterSpacing: 0.9, fontWeight: FontWeight.w700),
+  );
 }

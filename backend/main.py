@@ -2239,6 +2239,14 @@ def patch_task(task_id: int, req: TaskUpdate, user_id: int = 1):
     except ValueError:
         raise HTTPException(404, "Задача не найдена")
 
+@app.post("/tasks/{task_id}/move")
+def move_task(task_id: int, original_day: str, new_day: str, user_id: int):
+    try:
+        return database.move_task(task_id, user_id, original_day, new_day)
+    except ValueError as exc:
+        raise HTTPException(409, "Проверь дату и обнови список задач") from exc
+
+
 @app.delete("/tasks/{task_id}")
 def remove_task(task_id: int, user_id: int = 1):
     database.delete_task(task_id, user_id)

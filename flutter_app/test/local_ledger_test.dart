@@ -159,10 +159,8 @@ void main() {
         theme: buildAppTheme(),
         home: Scaffold(
           body: Builder(
-            builder: (ctx) => TextButton(
-              onPressed: () => showStatementReview(ctx, session.ledger.review),
-              child: const Text('Открыть'),
-            ),
+            builder: (ctx) =>
+                TextButton(onPressed: () => showStatementReview(ctx, budget), child: const Text('Открыть')),
           ),
         ),
       ),

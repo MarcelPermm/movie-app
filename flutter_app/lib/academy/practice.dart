@@ -1,5 +1,37 @@
 part of 'academy_screen.dart';
 
+Widget _sceneLink(BuildContext context, StudyWord word) {
+  final scene = word.scene;
+  if (kIsWeb ||
+      !PlayerScreen.isSupported ||
+      scene == null ||
+      (scene.movieId ?? 0) <= 0 ||
+      scene.ms == null ||
+      scene.ms! < 1000 ||
+      scene.ms! > 86400000 ||
+      !Config.watchSources.containsKey(scene.seekSource)) {
+    return const SizedBox.shrink();
+  }
+  return TextButton.icon(
+    icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
+    label: const Text('К сцене'),
+    onPressed: () => Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlayerScreen(
+          title: scene.title,
+          tmdbId: scene.movieId!,
+          mediaType: scene.episode == null ? 'movie' : 'tv',
+          source: scene.seekSource,
+          season: scene.season ?? 1,
+          episode: scene.episode ?? 1,
+          startAt: Duration(milliseconds: scene.ms!),
+        ),
+      ),
+    ),
+  );
+}
+
 enum _Shelf {
   all('Все'),
   due('На сегодня'),
@@ -157,6 +189,7 @@ class _WordsState extends State<_Words> {
                       children: [
                         Text(e.term.meaning, style: TextStyle(color: AppColors.text, fontSize: 15)),
                         if (e.term.example.isNotEmpty) Text(e.term.example, style: _sub()),
+                        if (e.film) _sceneLink(context, e.term),
                         const SizedBox(height: 4),
                         Text(
                           '${e.origin} · ${e.missed
@@ -303,11 +336,29 @@ class _PracticeState extends State<_Practice> {
                       ),
                   ],
                   _gutter,
+                  if (widget.items.any((e) => e.film)) ...[
+                    FilledButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => DialogueScreen(
+                            chapter: chapterTitles.length - 1,
+                            accessory: a.accessory,
+                            level: a.level,
+                            language: a.language,
+                            practiceWords: widget.items.where((e) => e.film).map((e) => e.term.word).toList(),
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.forum_outlined),
+                      label: const Text('Диалог с этими словами'),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   FilledButton(onPressed: () => Navigator.pop(context), child: const Text('К словарю')),
                 ] else ...[
                   Text('${index + 1} из ${widget.items.length}   ·   ${item.origin}', style: _sub()),
                   _gutter,
-                  if (!item.film)
+                  if (!item.film || a.level != SkillLevel.basic)
                     Wrap(
                       spacing: 8,
                       children: [
@@ -382,6 +433,7 @@ class _PracticeState extends State<_Practice> {
                           const SizedBox(height: 8),
                           Text('${word.word} — ${word.meaning}'),
                           if (word.example.isNotEmpty) Text(word.example, style: _sub()),
+                          if (item.film) _sceneLink(context, word),
                         ],
                       ),
                     ),
@@ -394,7 +446,11 @@ class _PracticeState extends State<_Practice> {
                               response = null;
                               selected = null;
                               input.clear();
-                              if (index < widget.items.length && widget.items[index].film) typing = false;
+                              if (index < widget.items.length &&
+                                  widget.items[index].film &&
+                                  a.level == SkillLevel.basic) {
+                                typing = false;
+                              }
                             }),
                       child: Text(index + 1 == widget.items.length ? 'Результат' : 'Дальше'),
                     ),

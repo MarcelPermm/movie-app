@@ -63,6 +63,12 @@ class _RecommendationsTabState extends State<RecommendationsTab> {
     setState(() {
       _loading = true;
       _error = null;
+      if (_loadedFor != mediaType) {
+        _studioId = null;
+        _filter = const MediaFilter();
+        _studios = const [];
+        _all = const [];
+      }
       _loadedFor = mediaType;
     });
 
@@ -109,6 +115,15 @@ class _RecommendationsTabState extends State<RecommendationsTab> {
           filter: _filter,
           onChanged: (f) => setState(() => _filter = f),
           extra: [
+            if (_studioId != null)
+              IconButton(
+                tooltip: 'Сбросить студию или площадку',
+                onPressed: () {
+                  setState(() => _studioId = null);
+                  _ensureLoaded();
+                },
+                icon: const Icon(Icons.close_rounded),
+              ),
             if (_studios.isNotEmpty)
               FilterButton(
                 label: _studioName ?? (_mediaType == 'tv' ? 'Площадка' : 'Студия'),
@@ -184,9 +199,7 @@ class _RecommendationsTabState extends State<RecommendationsTab> {
     if (movies.isEmpty) {
       return EmptyHint(
         emoji: '◌',
-        text: _all.isEmpty
-            ? 'Подборка пока пуста'
-            : 'С такими фильтрами пусто — нажми «Сбросить»',
+        text: _all.isEmpty ? 'Подборка пока пуста' : 'С такими фильтрами пусто — нажми «Сбросить»',
       );
     }
 
@@ -202,9 +215,9 @@ class _RecommendationsTabState extends State<RecommendationsTab> {
             title: movie.title,
             subtitle: movie.shortMeta,
             imageUrl: movie.posterUrl,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie)),
-            ),
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie))),
             onLongPress: () => _showActions(movie),
           );
         },

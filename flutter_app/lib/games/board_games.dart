@@ -94,6 +94,8 @@ abstract class _Duel<T extends StatefulWidget> extends State<T> {
   }) {
     return GameScaffold(
       title: title,
+      canPause: !over && !thinking,
+      confirmRestart: !over,
       onRestart: restart,
       body: TableControls(
         handle: handle,
@@ -680,6 +682,8 @@ class _DotsAndBoxesScreenState extends State<DotsAndBoxesScreen> {
   @override
   Widget build(BuildContext context) => GameScaffold(
     title: 'Точки и квадраты',
+    canPause: !game.isOver,
+    confirmRestart: !game.isOver,
     onRestart: _restart,
     body: TableControls(
       handle: _key,

@@ -17,7 +17,7 @@ for sub in ("", "chromium/", "webparagraph/"):
         keep.add(f"canvaskit/{sub}canvaskit.{ext}")
 for file in (source / "assets").rglob("*"):
     if file.is_file() and (file.name == "NOTICES" or file.suffix in
-                            {".bin", ".json", ".tsv", ".txt", ".ttf", ".otf", ".js", ".html", ".css"}):
+                            {".bin", ".json", ".tsv", ".txt", ".ttf", ".otf", ".js", ".html", ".css", ".frag"}):
         keep.add(file.relative_to(source).as_posix())
 if '<base href="/monkey/">' not in (source / "index.html").read_text("utf8"):
     raise SystemExit("Rebuild the website with --base-href=/monkey/")

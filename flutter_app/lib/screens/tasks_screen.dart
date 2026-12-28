@@ -1,3 +1,4 @@
+import '../core/organizer.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -94,6 +95,7 @@ class _TasksScreenState extends State<TasksScreen> {
           final calendar = _Calendar(
             day: repo.day,
             onSelect: _goToDay,
+            onMove: _move,
             onPick: () => _pickDate(repo.day),
             compact: compact,
           );
@@ -131,11 +133,7 @@ class _TasksScreenState extends State<TasksScreen> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                _TaskFilters(
-                  value: _filter,
-                  work: work,
-                  onChanged: (filter) => setState(() => _filter = filter),
-                ),
+                _TaskFilters(value: _filter, work: work, onChanged: (filter) => setState(() => _filter = filter)),
                 if (visible.isEmpty)
                   _EmptyDay(
                     text: switch (_filter) {
@@ -147,6 +145,16 @@ class _TasksScreenState extends State<TasksScreen> {
                   )
                 else ...[
                   const SizedBox(height: 10),
+                  if (pending.isNotEmpty &&
+                      (!DateUtils.isSameDay(repo.day, DateTime.now()) || DateTime.now().hour >= 17))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.event_repeat_outlined, size: 18),
+                        onPressed: () => _planLater([...pending]),
+                        label: const Text('Разобрать незавершённые'),
+                      ),
+                    ),
                   for (final task in important) _buildTile(task),
                   for (final task in pending.where((t) => !t.isHighPriority)) _buildTile(task),
                   if (done.isNotEmpty) ...[
@@ -157,20 +165,12 @@ class _TasksScreenState extends State<TasksScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         child: Row(
                           children: [
-                            Icon(
-                              _showDone ? Icons.expand_less : Icons.expand_more,
-                              size: 20,
-                              color: AppColors.textDim,
-                            ),
+                            Icon(_showDone ? Icons.expand_less : Icons.expand_more, size: 20, color: AppColors.textDim),
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
                                 'Выполнено · ${done.length}',
-                                style: TextStyle(
-                                  color: AppColors.textDim,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                style: TextStyle(color: AppColors.textDim, fontSize: 13, fontWeight: FontWeight.w600),
                               ),
                             ),
                           ],
@@ -211,11 +211,7 @@ class _TasksScreenState extends State<TasksScreen> {
                         flex: 3,
                         child: Column(
                           children: [
-                            _DayProgress(
-                              done: done.length,
-                              total: visible.length,
-                              important: important.length,
-                            ),
+                            _DayProgress(done: done.length, total: visible.length, important: important.length),
                             SizedBox(height: gap),
                             goals,
                           ],
@@ -238,7 +234,94 @@ class _TasksScreenState extends State<TasksScreen> {
     );
   }
 
+  Future<void> _move(TaskItem task, DateTime target) async {
+    final repo = context.read<TaskRepository>();
+    if (DateUtils.isSameDay(repo.day, target)) return;
+    final ok = await repo.move(task, target);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Перенесено на ${target.day} ${monthGenitive[target.month - 1]}'
+              : 'Обнови список и повтори при подключении к сети',
+        ),
+        action: ok
+            ? SnackBarAction(
+                label: 'Открыть',
+                onPressed: () {
+                  if (mounted) _goToDay(target);
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _planLater(List<TaskItem> left) async {
+    for (final task in left) {
+      if (!mounted) return;
+      final which = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (c) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                title: Text(task.title),
+                subtitle: Text(task.isRecurring ? 'Только это повторение' : 'Перенос задачи'),
+              ),
+              for (final value in ['На завтра', 'Назначить дату', 'Оставить'])
+                ListTile(title: Text(value), onTap: () => Navigator.pop(c, value)),
+            ],
+          ),
+        ),
+      );
+      if (which == null || !mounted) return;
+      if (which == 'Оставить') continue;
+      if (which == 'На завтра') {
+        await _move(task, DateUtils.addDaysToDate(DateTime.now(), 1));
+      } else {
+        await _chooseDate(task);
+      }
+    }
+  }
+
+  Future<void> _chooseDate(TaskItem task) async {
+    final day = context.read<TaskRepository>().day;
+    final date = await showDatePicker(
+      context: context,
+      initialDate: day,
+      firstDate: DateTime(day.year - 20),
+      lastDate: DateTime(day.year + 20),
+      helpText: task.isRecurring ? 'Перенести только это повторение' : 'Перенести на дату',
+    );
+    if (date != null && mounted) await _move(task, date);
+  }
+
   Widget _buildTile(TaskItem task) {
+    final child = _taskRow(task);
+    return LongPressDraggable<TaskItem>(
+      key: ValueKey('drag-${task.id}'),
+      data: task,
+      feedback: Material(
+        elevation: 6,
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          width: 205,
+          child: Text(task.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: .4, child: AbsorbPointer(child: child)),
+      child: child,
+    );
+  }
+
+  Widget _taskRow(TaskItem task) {
     final priority = task.isHighPriority && !task.isDone;
     final meta = <Widget>[
       if (task.timeStr?.isNotEmpty ?? false)
@@ -271,6 +354,7 @@ class _TasksScreenState extends State<TasksScreen> {
       key: ValueKey('task-${task.id}'),
       direction: DismissDirection.endToStart,
       background: _deleteBackground(),
+      confirmDismiss: (_) => allowRemoval(context, task.title),
       onDismissed: (_) => context.read<TaskRepository>().remove(task),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
@@ -279,8 +363,7 @@ class _TasksScreenState extends State<TasksScreen> {
           borderRadius: BorderRadius.circular(AppRadius.small),
           child: InkWell(
             borderRadius: BorderRadius.circular(AppRadius.small),
-            onTap: () => context.read<TaskRepository>().toggleDone(task),
-            onLongPress: () => _taskActions(task),
+            onTap: () => _taskActions(task),
             onSecondaryTap: () => _taskActions(task),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(10, 10, 0, 10),
@@ -288,7 +371,12 @@ class _TasksScreenState extends State<TasksScreen> {
                 children: [
                   Semantics(
                     checked: task.isDone,
-                    child: TaskCheck(done: task.isDone, important: priority, size: 22),
+                    child: IconButton(
+                      key: ValueKey('check-${task.id}'),
+                      tooltip: task.isDone ? 'Вернуть в план' : 'Завершить задачу',
+                      onPressed: () => context.read<TaskRepository>().toggleDone(task),
+                      icon: TaskCheck(done: task.isDone, important: priority, size: 22),
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -339,32 +427,24 @@ class _TasksScreenState extends State<TasksScreen> {
     if (draft.forWeek) {
       await context.read<WeekGoalRepository>().add(draft.title, tag: tag);
     } else {
-      await repo.add(
-        draft.title,
-        tag: tag,
-        priority: draft.important ? 'high' : 'normal',
-        timeStr: draft.timeStr,
-      );
+      await repo.add(draft.title, tag: tag, priority: draft.important ? 'high' : 'normal', timeStr: draft.timeStr);
     }
   }
 
   Future<void> _taskActions(TaskItem task) async {
     final repo = context.read<TaskRepository>();
-    final action = await _pickAction(title: task.title, work: task.isWork);
+    final action = await _pickAction(title: task.title, work: task.isWork, task: task);
     if (!mounted) return;
     switch (action) {
       case _Action.rename:
-        final title = await promptText(
-          context,
-          title: 'Переименовать',
-          initial: task.title,
-          confirmLabel: 'Сохранить',
-        );
+        final title = await promptText(context, title: 'Переименовать', initial: task.title, confirmLabel: 'Сохранить');
         if (title != null && title.isNotEmpty) await repo.rename(task, title);
       case _Action.toggleWork:
         await repo.setWork(task, !task.isWork);
       case _Action.delete:
-        await repo.remove(task);
+        if (await allowRemoval(context, task.title)) await repo.remove(task);
+      case _Action.move:
+        await _chooseDate(task);
       case null:
         break;
     }
@@ -376,23 +456,20 @@ class _TasksScreenState extends State<TasksScreen> {
     if (!mounted) return;
     switch (action) {
       case _Action.rename:
-        final text = await promptText(
-          context,
-          title: 'Изменить цель',
-          initial: goal.text,
-          confirmLabel: 'Сохранить',
-        );
+        final text = await promptText(context, title: 'Изменить цель', initial: goal.text, confirmLabel: 'Сохранить');
         if (text != null && text.isNotEmpty) await repo.rename(goal, text);
       case _Action.toggleWork:
         await repo.setWork(goal, !goal.isWork);
       case _Action.delete:
-        await repo.remove(goal);
+        if (await allowRemoval(context, goal.text)) await repo.remove(goal);
+      case _Action.move:
+        break;
       case null:
         break;
     }
   }
 
-  Future<_Action?> _pickAction({required String title, required bool work}) {
+  Future<_Action?> _pickAction({required String title, required bool work, TaskItem? task}) {
     return showModalBottomSheet<_Action>(
       context: context,
       backgroundColor: AppColors.sheet,
@@ -410,6 +487,12 @@ class _TasksScreenState extends State<TasksScreen> {
                 style: TextStyle(color: AppColors.textDim, fontSize: 13),
               ),
             ),
+            if (task != null)
+              ListTile(
+                leading: const Icon(Icons.event_outlined),
+                title: Text(task.isRecurring ? 'Перенести это повторение' : 'Перенести на дату'),
+                onTap: () => Navigator.pop(sheetContext, _Action.move),
+              ),
             ListTile(
               leading: Icon(Icons.edit_outlined, color: AppColors.text),
               title: Text('Переименовать', style: TextStyle(color: AppColors.text)),
@@ -417,10 +500,7 @@ class _TasksScreenState extends State<TasksScreen> {
             ),
             ListTile(
               leading: Icon(work ? Icons.person_outline : Icons.work_outline, color: AppColors.blue),
-              title: Text(
-                work ? 'Сделать личной' : 'Сделать рабочей',
-                style: TextStyle(color: AppColors.text),
-              ),
+              title: Text(work ? 'Сделать личной' : 'Сделать рабочей', style: TextStyle(color: AppColors.text)),
               onTap: () => Navigator.pop(sheetContext, _Action.toggleWork),
             ),
             ListTile(
@@ -435,15 +515,7 @@ class _TasksScreenState extends State<TasksScreen> {
     );
   }
 
-  static const _weekdays = [
-    'понедельник',
-    'вторник',
-    'среда',
-    'четверг',
-    'пятница',
-    'суббота',
-    'воскресенье',
-  ];
+  static const _weekdays = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
 
   String _dayLabel(DateTime d) {
     final today = DateTime.now();
@@ -453,7 +525,7 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 }
 
-enum _Action { rename, toggleWork, delete }
+enum _Action { move, rename, toggleWork, delete }
 
 Widget _deleteBackground() => Container(
   alignment: Alignment.centerRight,
@@ -481,7 +553,14 @@ class _Calendar extends StatelessWidget {
   final VoidCallback onPick;
   final bool compact;
 
-  const _Calendar({required this.day, required this.onSelect, required this.onPick, required this.compact});
+  final void Function(TaskItem, DateTime) onMove;
+  const _Calendar({
+    required this.onMove,
+    required this.day,
+    required this.onSelect,
+    required this.onPick,
+    required this.compact,
+  });
 
   static const _months = [
     'Январь',
@@ -563,8 +642,7 @@ class _Calendar extends StatelessWidget {
             },
             child: Row(
               children: [
-                for (var i = 0; i < 7; i++)
-                  Expanded(child: _cell(context, i, _relative(1 - day.weekday + i), now)),
+                for (var i = 0; i < 7; i++) Expanded(child: _cell(context, i, _relative(1 - day.weekday + i), now)),
               ],
             ),
           ),
@@ -578,56 +656,66 @@ class _Calendar extends StatelessWidget {
     final today = DateUtils.isSameDay(date, now);
     final radius = BorderRadius.circular(AppRadius.small);
     final foreground = selected ? AppColors.onGold : (today ? AppColors.gold : AppColors.text);
-    return Semantics(
-      label: '${date.day} ${monthGenitive[date.month - 1]}${today ? ', сегодня' : ''}',
-      button: true,
-      selected: selected,
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 1 : 4),
-        child: Material(
-          animationDuration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 160),
-          color: selected ? AppColors.gold : Colors.transparent,
+    return DragTarget<TaskItem>(
+      onWillAcceptWithDetails: (_) => !selected,
+      onAcceptWithDetails: (e) => onMove(e.data, date),
+      builder: (_, over, _) => DecoratedBox(
+        decoration: BoxDecoration(
           borderRadius: radius,
-          child: InkWell(
-            key: ValueKey('day-${ymd(date)}'),
-            borderRadius: radius,
-            onTap: () => onSelect(date),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 9),
-              child: Column(
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      _weekdays[i],
-                      style: TextStyle(
-                        color: selected
-                            ? foreground
-                            : i >= 5
-                            ? AppColors.blue
-                            : AppColors.textDim,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+          border: over.isEmpty ? null : Border.all(color: AppColors.gold, width: 2),
+        ),
+        child: Semantics(
+          label: '${date.day} ${monthGenitive[date.month - 1]}${today ? ', сегодня' : ''}',
+          button: true,
+          selected: selected,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: compact ? 1 : 4),
+            child: Material(
+              animationDuration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              color: selected ? AppColors.gold : Colors.transparent,
+              borderRadius: radius,
+              child: InkWell(
+                key: ValueKey('day-${ymd(date)}'),
+                borderRadius: radius,
+                onTap: () => onSelect(date),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 9),
+                  child: Column(
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _weekdays[i],
+                          style: TextStyle(
+                            color: selected
+                                ? foreground
+                                : i >= 5
+                                ? AppColors.blue
+                                : AppColors.textDim,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('${date.day}', style: AppText.number(compact ? 19 : 23, color: foreground)),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: today ? foreground : Colors.transparent,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('${date.day}', style: AppText.number(compact ? 19 : 23, color: foreground)),
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    width: 5,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: today ? foreground : Colors.transparent,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -711,9 +799,7 @@ class _DayRing extends StatelessWidget {
           Positioned.fill(
             child: TweenAnimationBuilder<double>(
               tween: Tween(end: progress),
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 260),
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 260),
               curve: Curves.easeOutCubic,
               builder: (_, value, child) => CircularProgressIndicator(
                 value: value,
@@ -759,10 +845,7 @@ class _DayProgress extends StatelessWidget {
                 children: [
                   Text('ПРОГРЕСС ДНЯ', style: kEyebrowStyle),
                   const SizedBox(height: 8),
-                  Text(
-                    total == 0 ? 'Нет задач' : 'Сделано $done из $total',
-                    style: AppText.display(22, height: 1.16),
-                  ),
+                  Text(total == 0 ? 'Нет задач' : 'Сделано $done из $total', style: AppText.display(22, height: 1.16)),
                   if (total > 0) ...[
                     const SizedBox(height: 6),
                     Text(
@@ -771,10 +854,7 @@ class _DayProgress extends StatelessWidget {
                           : important > 0
                           ? 'Важных осталось · $important'
                           : 'Осталось · ${total - done}',
-                      style: TextStyle(
-                        color: done == total ? AppColors.green : AppColors.textDim,
-                        fontSize: 14,
-                      ),
+                      style: TextStyle(color: done == total ? AppColors.green : AppColors.textDim, fontSize: 14),
                     ),
                   ],
                 ],
@@ -819,10 +899,7 @@ class _WeekPanel extends StatelessWidget {
                       TaskFilter.personal => 'Личные цели недели',
                     }, style: AppText.display(22, height: 1.15)),
                     const SizedBox(height: 6),
-                    Text(
-                      weekRangeLabel(repo.anchor),
-                      style: TextStyle(color: AppColors.textDim, fontSize: 13),
-                    ),
+                    Text(weekRangeLabel(repo.anchor), style: TextStyle(color: AppColors.textDim, fontSize: 13)),
                   ],
                 ),
               ),

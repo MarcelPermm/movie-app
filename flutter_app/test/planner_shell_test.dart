@@ -3,6 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:movie_app/core/api_client.dart';
 import 'package:movie_app/academy/academy_screen.dart';
 import 'package:movie_app/core/local_store.dart';
+import 'package:movie_app/core/organizer.dart';
+import 'package:movie_app/screens/today_screen.dart';
+import 'package:movie_app/screens/trip_tools.dart';
+import 'package:movie_app/models/trip.dart';
 import 'package:movie_app/core/session.dart';
 import 'package:movie_app/main.dart' show withRepositories;
 import 'package:movie_app/screens/tasks_screen.dart';
@@ -110,6 +114,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Новая поездка'), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  test('Общая подпись бюджета при отсутствии плана и с точностью до копейки', () {
+    expect(budgetCaption(0, 84932, 'май'), 'Потрачено за май');
+    expect(budgetCaption(10, 1000, 'май'), 'Осталось на май');
+    expect(budgetCaption(10, 1001, 'май'), 'Перерасход за май');
+  });
+
+  test('Ближайшее событие только этой поездки', () {
+    const trip = Trip(id: 18, name: 'Дорога');
+    final events = {
+      'stop-18/2026-11-04T13:00/a': 'Отель',
+      'stop-18/2026-11-04T11:00/b': 'Поезд',
+      'stop-11/2026-11-04T12:00/c': 'Другая поездка',
+    };
+    expect(nextStop(trip, now: DateTime(2026, 11, 4, 11, 30), data: events), 'Сегодня · 13:00 · Отель');
+    expect(nextStop(trip, now: DateTime(2026, 11, 5), data: events), isNull);
+  });
+
+  testWidgets('Смена ширины сохраняет навигацию и состояние задач', (tester) async {
+    AppTheme.notifier.value = AppThemeId.classic;
+    addTearDown(() => AppTheme.notifier.value = AppThemeId.glass);
+    await open(tester, const Size(1440, 900));
+    await tester.tap(find.text('Задачи').first);
+    await tester.pumpAndSettle();
+    final instance = tester.state(find.byType(TasksScreen));
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(TasksScreen)), same(instance));
+    await tester.tap(find.text('Деньги'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(1420, 900);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Новая трата'), findsOneWidget);
+    await tester.tap(find.text('Задачи').first);
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(TasksScreen)), same(instance));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Меню меняется и не теряет остальные разделы', (tester) async {
+    await open(tester, const Size(360, 740));
+    await Organizer.set('pins', ['Задачи', 'Книги']);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Книги').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Книги'), findsNWidgets(2));
+    await tester.tap(find.text('Ещё').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Кино'), findsOneWidget);
+    await Organizer.set('pins', null);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    expect(tester.takeException(), isNull);
   });
 
   for (final theme in AppThemeId.values) {

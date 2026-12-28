@@ -19,7 +19,8 @@ import 'search_screen.dart';
 /// Все блоки, кроме «Для тебя», собираются из уже загруженных списков —
 /// новых запросов к серверу главная не делает.
 class OverviewScreen extends StatefulWidget {
-  const OverviewScreen({super.key});
+  final Widget? intro;
+  const OverviewScreen({super.key, this.intro});
 
   @override
   State<OverviewScreen> createState() => _OverviewScreenState();
@@ -34,8 +35,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       context.read<DiscoverRepository>().load();
-      context.read<MovieRepository>().load();
+      if (widget.intro == null) context.read<MovieRepository>().load();
     });
     _heroTimer = Timer.periodic(const Duration(seconds: 9), (_) => _advanceHero());
   }
@@ -48,7 +50,12 @@ class _OverviewScreenState extends State<OverviewScreen> {
   }
 
   void _advanceHero() {
-    final slides = context.read<DiscoverRepository>().heroSlides;
+    if (!TickerMode.valuesOf(context).enabled ||
+        MediaQuery.disableAnimationsOf(context) ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    final slides = _slides(context.read<DiscoverRepository>(), context.read<MovieRepository>());
     if (slides.length < 2 || !_heroController.hasClients) return;
     _heroController.animateToPage(
       (_heroIndex + 1) % slides.length,
@@ -58,9 +65,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
   }
 
   void _open(Movie movie) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie)),
-    );
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie)));
   }
 
   void _quickAdd(Movie movie) {
@@ -80,30 +85,27 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
     return Column(
       children: [
-        SectionHeader(
-          title: 'Обзор',
-          actions: [
-            IconButton(
-              tooltip: 'Поиск',
-              icon: Icon(Icons.search, color: AppColors.textDim),
-              onPressed: _openSearch,
-            ),
-          ],
-        ),
+        if (widget.intro == null)
+          SectionHeader(
+            title: 'Обзор',
+            actions: [
+              IconButton(
+                tooltip: 'Поиск',
+                icon: Icon(Icons.search, color: AppColors.textDim),
+                onPressed: _openSearch,
+              ),
+            ],
+          ),
         Expanded(
           child: RefreshIndicator(
             color: AppColors.gold,
             backgroundColor: AppColors.sheet,
             onRefresh: () => context.read<DiscoverRepository>().refresh(),
-            child: repo.isEmpty
-                ? EmptyHint(
-                    emoji: '🍿',
-                    text: repo.syncing ? 'Собираем подборку…' : 'Подборка пока не загрузилась',
-                  )
-                : ListView(
-                    padding: const EdgeInsets.only(bottom: 40),
-                    children: _buildRails(repo, movies),
-                  ),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(bottom: 40),
+              children: _buildRails(repo, movies),
+            ),
           ),
         ),
       ],
@@ -111,37 +113,66 @@ class _OverviewScreenState extends State<OverviewScreen> {
   }
 
   List<Widget> _buildRails(DiscoverRepository repo, MovieRepository movies) {
-    final rails = <Widget>[
-      if (repo.heroSlides.isNotEmpty) _buildHero(repo.heroSlides),
-      const SizedBox(height: 30),
-    ];
+    final slides = _slides(repo, movies);
+    final rails = <Widget>[?widget.intro];
 
     void add(String title, String eyebrow, List<Movie> items, {bool forYou = false}) {
-      if (items.isEmpty) return;
-      rails.add(MediaRail(
-        title: title,
-        eyebrow: eyebrow,
-        movies: items,
-        onOpen: _open,
-        onQuickAdd: _quickAdd,
-        // «Все» открывает ту же подборку плиткой — с поиском, сортировкой
-        // и фильтром по жанрам, как раздел на сайте.
-        onShowAll: () => _openCollection(title, eyebrow, items, forYou: forYou),
-      ));
+      if (items.isEmpty || (widget.intro != null && items.first.mediaType != movies.mediaType)) return;
+      rails.add(
+        MediaRail(
+          title: title,
+          eyebrow: eyebrow,
+          movies: items,
+          onOpen: _open,
+          onQuickAdd: _quickAdd,
+          // «Все» открывает ту же подборку плиткой — с поиском, сортировкой
+          // и фильтром по жанрам, как раздел на сайте.
+          onShowAll: () => _openCollection(title, eyebrow, items, forYou: forYou),
+        ),
+      );
     }
 
+    if (widget.intro != null) add('Из твоего списка', 'к просмотру', movies.watchlist);
+    if (slides.isNotEmpty) {
+      rails.add(_buildHero(slides));
+      rails.add(const SizedBox(height: 26));
+    }
+    if (repo.isEmpty ||
+        (widget.intro != null &&
+            slides.isEmpty &&
+            (movies.mediaType == 'tv' ? repo.recommendationsTv : repo.recommendations).isEmpty)) {
+      rails.add(
+        Padding(
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: repo.syncing
+                ? CircularProgressIndicator(color: AppColors.gold)
+                : TextButton.icon(
+                    onPressed: repo.refresh,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Обновить подборки'),
+                  ),
+          ),
+        ),
+      );
+    }
     // Сначала фильмы, ниже сериалы: смешанная лента путала — «для тебя»
     // предлагала сериал, когда искали фильм на вечер, и наоборот.
     add('Фильмы для тебя', 'подобрано по просмотренным фильмам', repo.recommendations, forYou: true);
     add('Сериалы для тебя', 'подобрано по просмотренным сериалам', repo.recommendationsTv, forYou: true);
     // Не «Продолжить…»: так теперь называется блок недосмотренных сериалов.
-    add('Из твоего списка', 'хочу посмотреть', movies.watchlist);
+    if (widget.intro == null) add('Из твоего списка', 'хочу посмотреть', movies.watchlist);
     add('Популярные фильмы', 'на этой неделе', repo.popularMovies);
     add('Популярные сериалы', 'на этой неделе', repo.popularTv);
 
     // Жанровые блоки собираем из уже загруженного: три самых частых жанра
     // в популярном. Так главная растёт вширь, не добавляя запросов.
-    final pool = [...repo.popularMovies, ...repo.popularTv, ...repo.recommendations, ...repo.recommendationsTv];
+    final pool = [
+      ...repo.popularMovies,
+      ...repo.popularTv,
+      ...repo.recommendations,
+      ...repo.recommendationsTv,
+    ].where((m) => widget.intro == null || m.mediaType == movies.mediaType).toList();
     for (final genre in _topGenres(pool, 3)) {
       final byGenre = pool.where((m) => m.genres.contains(genre)).toList();
       if (byGenre.length < 4) continue;
@@ -153,30 +184,33 @@ class _OverviewScreenState extends State<OverviewScreen> {
     final acclaimed = pool.where((m) => m.voteAverage >= 7.5).toList()
       ..sort((a, b) => b.voteAverage.compareTo(a.voteAverage));
     if (acclaimed.length >= 4) {
-      rails.add(MediaRail(
-        title: 'Высоко оценённое',
-        eyebrow: 'рейтинг 7.5 и выше',
-        movies: _unique(acclaimed),
-        onOpen: _open,
-        onQuickAdd: _quickAdd,
-        onShowAll: () =>
-            _openCollection('Высоко оценённое', 'рейтинг 7.5 и выше', _unique(acclaimed)),
-        showBanner: false,
-      ));
+      rails.add(
+        MediaRail(
+          title: 'Высоко оценённое',
+          eyebrow: 'рейтинг 7.5 и выше',
+          movies: _unique(acclaimed),
+          onOpen: _open,
+          onQuickAdd: _quickAdd,
+          onShowAll: () => _openCollection('Высоко оценённое', 'рейтинг 7.5 и выше', _unique(acclaimed)),
+          showBanner: false,
+        ),
+      );
     }
 
     return rails;
   }
 
   void _openCollection(String title, String subtitle, List<Movie> items, {bool forYou = false}) {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => CollectionScreen(
-        title: title,
-        subtitle: subtitle,
-        movies: items,
-        relevanceLabel: forYou ? 'По вкусу' : 'По подборке',
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CollectionScreen(
+          title: title,
+          subtitle: subtitle,
+          movies: items,
+          relevanceLabel: forYou ? 'По вкусу' : 'По подборке',
+        ),
       ),
-    ));
+    );
   }
 
   /// Самые частые жанры в наборе.
@@ -205,31 +239,37 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
   void _openSearch() {
     final movies = context.read<MovieRepository>();
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => SearchScreen(
-        hint: 'Название фильма или сериала',
-        onSearch: (query) async {
-          final found = await movies.search(query);
-          return found
-              .map((m) => SearchResult(
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SearchScreen(
+          hint: 'Название фильма или сериала',
+          onSearch: (query) async {
+            final found = await movies.search(query);
+            return found
+                .map(
+                  (m) => SearchResult(
                     title: m.title,
-                    subtitle: m.isTv ? ['Сериал', if (m.shortMeta.isNotEmpty) m.shortMeta].join('  ·  ') : m.shortMeta,
+                    subtitle: m.isTv
+                        ? ['Сериал', if (m.shortMeta.isNotEmpty) m.shortMeta].join('  ·  ')
+                        : m.shortMeta,
                     imageUrl: m.posterUrl,
                     payload: m,
-                  ))
-              .toList();
-        },
-        onPick: (searchContext, result) => Navigator.of(searchContext).push(
-          MaterialPageRoute(
-            builder: (_) => MovieDetailScreen(movie: result.payload as Movie),
-          ),
+                  ),
+                )
+                .toList();
+          },
+          onPick: (searchContext, result) => Navigator.of(
+            searchContext,
+          ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: result.payload as Movie))),
         ),
       ),
-    ));
+    );
   }
 
   // ─── Карусель ───────────────────────────────────────────────────────
 
+  List<Movie> _slides(DiscoverRepository repo, MovieRepository movies) =>
+      widget.intro != null && movies.mediaType == 'tv' ? repo.popularTv.take(5).toList() : repo.heroSlides;
   Widget _buildHero(List<Movie> slides) {
     return SizedBox(
       height: 440,
@@ -362,24 +402,18 @@ class _HeroSlide extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: AppColors.text,
-                    fontSize: 46,
+                    fontSize: MediaQuery.sizeOf(context).width < 600 ? 32 : 46,
                     fontWeight: FontWeight.w800,
                     height: 1.03,
                     letterSpacing: -1.4,
-                    shadows: [
-                      Shadow(color: Color(0xCC000000), blurRadius: 22, offset: Offset(0, 4)),
-                    ],
+                    shadows: [Shadow(color: Color(0xCC000000), blurRadius: 22, offset: Offset(0, 4))],
                   ),
                 ),
                 if (movie.shortMeta.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text(
                     movie.shortMeta,
-                    style: TextStyle(
-                      color: AppColors.gold,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: TextStyle(color: AppColors.gold, fontSize: 13.5, fontWeight: FontWeight.w600),
                   ),
                 ],
                 if (movie.overview.isNotEmpty) ...[
@@ -388,30 +422,32 @@ class _HeroSlide extends StatelessWidget {
                     movie.overview,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppColors.text,
-                      fontSize: 14,
-                      height: 1.55,
-                    ),
+                    style: TextStyle(color: AppColors.text, fontSize: 14, height: 1.55),
                   ),
                 ],
                 const SizedBox(height: 22),
                 Row(
                   children: [
-                    FilledButton.icon(
-                      onPressed: onOpen,
-                      icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                      label: const Text('Смотреть'),
+                    Flexible(
+                      child: FilledButton.icon(
+                        onPressed: onOpen,
+                        style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 13)),
+                        icon: const Icon(Icons.info_outline_rounded, size: 18),
+                        label: const Text('Подробнее', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
                     ),
                     const SizedBox(width: 12),
-                    OutlinedButton.icon(
-                      onPressed: onAdd,
-                      icon: const Icon(Icons.add, size: 20),
-                      label: const Text('В список'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.text,
-                        backgroundColor: const Color(0x66121218),
-                        side: const BorderSide(color: Color(0x44FFFFFF)),
+                    Flexible(
+                      child: OutlinedButton.icon(
+                        onPressed: onAdd,
+                        icon: const Icon(Icons.add, size: 20),
+                        label: const Text('В список', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          foregroundColor: AppColors.text,
+                          backgroundColor: const Color(0x66121218),
+                          side: const BorderSide(color: Color(0x44FFFFFF)),
+                        ),
                       ),
                     ),
                   ],

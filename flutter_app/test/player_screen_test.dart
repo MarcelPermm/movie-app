@@ -266,6 +266,7 @@ void main() {
     expect(find.textContaining('помнить'), findsOneWidget);
     expect(tester.widget<PlayerVideo>(find.byType(PlayerVideo)).hold, isTrue);
     await tap(tester, find.text('remember'));
+    await tap(tester, find.text('Сохранить слово'));
     final lesson = tester.state<StudyBarState>(find.byType(StudyBar)).lesson;
     expect(lesson.saved.single.word, 'remember');
     await mouse.moveTo(Offset.zero);
@@ -297,6 +298,7 @@ void main() {
     await tester.pump();
     await tap(tester, find.text('Cómo'));
     expect(find.textContaining('Cómo  ·  как'), findsOneWidget);
+    await tap(tester, find.text('Сохранить слово'));
     await tap(tester, find.text('Следующая'));
     expect(find.text('Как переводится слово?'), findsOneWidget);
     await tap(tester, find.byTooltip('Закрыть тест'));

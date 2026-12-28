@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../core/ad_block.dart';
 import '../core/playback_status.dart';
+import 'playback_position.dart';
 import '../core/player_host.dart';
 import '../core/player_page.dart';
 import '../core/player_preferences.dart';
@@ -27,6 +28,9 @@ class PlayerVideo extends StatefulWidget {
   final VoidCallback? onAlternative;
   final String? alternativeTitle;
   final ValueChanged<PlaybackStatus>? onStatus;
+  final String? sourceName;
+  final Duration? startAt;
+  final ValueChanged<Duration>? onPosition;
   final ValueChanged<Future<bool> Function()>? onDownloadMenu;
   final bool diagnostic;
   final Future<String?> Function(String)? checkAddress;
@@ -47,6 +51,9 @@ class PlayerVideo extends StatefulWidget {
     this.onAlternative,
     this.alternativeTitle,
     this.onStatus,
+    this.sourceName,
+    this.startAt,
+    this.onPosition,
     this.onDownloadMenu,
     this.diagnostic = false,
     this.checkAddress,
@@ -115,6 +122,20 @@ class _PlayerVideoState extends State<PlayerVideo> {
           }
         }
         final status = PlaybackStatus.read(value);
+        if (widget.onPosition != null &&
+            (status == PlaybackStatus.playing || status == PlaybackStatus.paused)) {
+          try {
+            final ms = await controller
+                .evaluateJavascript(source: 'window.__monkeyPosition?.() ?? null')
+                .timeout(const Duration(seconds: 2));
+            if (!mounted || _attempt != attempt || _failed) return;
+            if (ms is num && ms.isFinite && ms > 0 && ms <= 86400000) {
+              widget.onPosition!(Duration(milliseconds: ms.round()));
+            }
+          } catch (_) {
+            if (!mounted || _attempt != attempt || _failed) return;
+          }
+        }
         if (status == null || status == _lastStatus) return;
         _lastStatus = status;
         widget.onStatus?.call(status);
@@ -323,26 +344,56 @@ class _PlayerVideoState extends State<PlayerVideo> {
               alignment: Alignment.topCenter,
               child: Material(
                 color: const Color(0xff23242c),
-                child: Row(
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Flexible(
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Text(_hint!, style: const TextStyle(color: Colors.white)),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 7, 12, 0),
+                      child: Text(
+                        _hint!,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
                       ),
                     ),
-                    if (widget.onAlternative != null)
-                      TextButton(
-                        onPressed: widget.onAlternative,
-                        child: Text('Открыть ${widget.alternativeTitle}'),
-                      )
-                    else if (widget.onSources != null)
-                      TextButton(onPressed: widget.onSources, child: const Text('Источники')),
-                    IconButton(
-                      tooltip: 'Скрыть подсказку',
-                      onPressed: () => setState(() => _hint = null),
-                      icon: const Icon(Icons.close, color: Colors.white),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (widget.sourceName != null)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 10),
+                              child: Text(
+                                widget.sourceName!,
+                                style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
+                              ),
+                            ),
+                          TextButton(
+                            onPressed: () {
+                              _recoveries = 0;
+                              _load();
+                            },
+                            child: const Text('Повторить'),
+                          ),
+                          if (widget.onAlternative != null)
+                            Tooltip(
+                              message: 'Другой источник',
+                              child: TextButton(
+                                onPressed: widget.onAlternative,
+                                child: Text('Открыть ${widget.alternativeTitle}'),
+                              ),
+                            )
+                          else if (widget.onSources != null)
+                            TextButton(onPressed: widget.onSources, child: const Text('Источники')),
+                          IconButton(
+                            tooltip: 'Скрыть подсказку',
+                            onPressed: () => setState(() => _hint = null),
+                            icon: const Icon(Icons.close, color: Colors.white),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -366,6 +417,8 @@ class _PlayerVideoState extends State<PlayerVideo> {
                             const Icon(Icons.videocam_off_outlined, color: Colors.white70, size: 32),
                             const SizedBox(height: 10),
                             const Text('Не удалось открыть плеер'),
+                            if (widget.sourceName != null)
+                              Text(widget.sourceName!, style: const TextStyle(color: Colors.white70)),
                             if (_reason != null)
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
@@ -433,6 +486,7 @@ class _PlayerVideoState extends State<PlayerVideo> {
                   groupName: 'monkey-playback',
                   source:
                       playbackStatusScript +
+                      (widget.onPosition == null ? '' : positionScript(widget.startAt)) +
                       (widget.diagnostic ? playbackProbeScript : englishCaptionsScript),
                   injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
                   forMainFrameOnly: false,

@@ -13,6 +13,9 @@ import '../widgets/poster_card.dart';
 import '../widgets/rating_sheet.dart';
 import '../widgets/sub_tabs.dart';
 import 'actors_screen.dart';
+import 'overview_screen.dart';
+import 'tonight_screen.dart';
+import 'continue_watching.dart';
 import 'ai_suggest_screen.dart';
 import 'movie_detail_screen.dart';
 import 'offline_screen.dart';
@@ -33,7 +36,7 @@ class _MoviesScreenState extends State<MoviesScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<MovieRepository>().load();
+      if (mounted) context.read<MovieRepository>().load();
     });
   }
 
@@ -41,62 +44,146 @@ class _MoviesScreenState extends State<MoviesScreen> {
   Widget build(BuildContext context) {
     final repo = context.watch<MovieRepository>();
 
-    return SubTabView(
-      header: SectionHeader(
-        title: 'Кино',
-        actions: [
-          SegmentedToggle<String>(
-            value: repo.mediaType,
-            options: const {'movie': 'Фильмы', 'tv': 'Сериалы'},
-            onChanged: (v) => context.read<MovieRepository>().setMediaType(v),
+    final sections = <String>['Смотреть', 'Мои списки', if (!kIsWeb) 'Скачанное'];
+    return DefaultTabController(
+      length: sections.length,
+      child: Column(
+        children: [
+          SectionHeader(
+            title: 'Кино',
+            actions: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .51),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SegmentedToggle<String>(
+                    value: repo.mediaType,
+                    options: const {'movie': 'Фильмы', 'tv': 'Сериалы'},
+                    onChanged: (v) => context.read<MovieRepository>().setMediaType(v),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Поиск',
+                icon: Icon(Icons.search, color: AppColors.textDim),
+                onPressed: _openSearch,
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: 'Поиск',
-            icon: Icon(Icons.search, color: AppColors.textDim),
-            onPressed: _openSearch,
+          TabBar(
+            indicatorColor: AppColors.gold,
+            labelColor: AppColors.gold,
+            unselectedLabelColor: AppColors.textDim,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 3),
+            tabs: [
+              for (final label in sections)
+                Tab(
+                  child: FittedBox(fit: BoxFit.scaleDown, child: Text(label)),
+                ),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                OverviewScreen(intro: _intro()),
+                _library(repo),
+                if (!kIsWeb)
+                  OfflineScreen(
+                    embedded: true,
+                    mediaType: repo.mediaType,
+                    key: ValueKey(repo.session.userId),
+                  ),
+              ],
+            ),
           ),
         ],
       ),
-      tabs: [
-        SubTab(
-          label: 'Дневник',
-          count: repo.watched.length,
-          builder: (_) => const MovieListTab(kind: MovieListKind.watched),
-        ),
-        SubTab(
-          label: 'К просмотру',
-          count: repo.watchlist.length,
-          builder: (_) => const MovieListTab(kind: MovieListKind.watchlist),
-        ),
-        if (!kIsWeb)
-          SubTab(
-            label: 'Скачанное',
-            builder: (_) =>
-                OfflineScreen(embedded: true, mediaType: repo.mediaType, key: ValueKey(repo.session.userId)),
-          ),
-        SubTab(
-          label: 'Отклонённые',
-          count: repo.dismissed.length,
-          builder: (_) => const MovieListTab(kind: MovieListKind.dismissed),
-        ),
-        SubTab(label: 'Актёры', builder: (_) => const ActorsTab()),
-        SubTab(label: 'Рекомендации', builder: (_) => const RecommendationsTab()),
-        SubTab(
-          label: '✦ Посоветуй',
-          builder: (_) => AiSuggestTab<Movie>(
-            examples: const [
-              'что-нибудь медленное и осеннее',
-              'умный триллер на вечер',
-              'как «Прибытие», но другое',
-              'комедия, но не тупая',
+    );
+  }
+
+  Widget _intro() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const ContinueWatchingCard(),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            children: [
+              FilledButton.icon(
+                onPressed: _openSuggestions,
+                icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                label: const Text('Подобрать на вечер'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('Актёры')),
+                      body: const ActorsTab(),
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.people_outline_rounded, size: 18),
+                label: const Text('Актёры'),
+              ),
             ],
-            fetch: (query) => context.read<ProfileRepository>().suggestMovies(query: query),
-            cardBuilder: (context, movie) => _SuggestedMovieCard(movie: movie),
           ),
         ),
-        SubTab(label: 'Профиль', builder: (_) => const MovieProfileTab()),
       ],
+    ),
+  );
+
+  Widget _library(MovieRepository repo) => SubTabView(
+    tabs: [
+      SubTab(
+        label: 'К просмотру',
+        count: repo.watchlist.length,
+        builder: (_) => const MovieListTab(kind: MovieListKind.watchlist),
+      ),
+      SubTab(
+        label: 'Дневник',
+        count: repo.watched.length,
+        builder: (_) => const MovieListTab(kind: MovieListKind.watched),
+      ),
+      SubTab(
+        label: 'Отклонённые',
+        count: repo.dismissed.length,
+        builder: (_) => const MovieListTab(kind: MovieListKind.dismissed),
+      ),
+      SubTab(label: 'Мой вкус', builder: (_) => const MovieProfileTab()),
+    ],
+  );
+
+  void _openSuggestions() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Что посмотреть')),
+          body: SubTabView(
+            tabs: [
+              SubTab(label: 'На вечер', builder: (_) => const TonightScreen(embedded: true)),
+              SubTab(label: 'Рекомендации', builder: (_) => const RecommendationsTab()),
+              SubTab(
+                label: '✦ Посоветуй',
+                builder: (_) => AiSuggestTab<Movie>(
+                  examples: const [
+                    'что-нибудь медленное и осеннее',
+                    'умный триллер на вечер',
+                    'как «Прибытие», но другое',
+                    'комедия, но не тупая',
+                  ],
+                  fetch: (query) => context.read<ProfileRepository>().suggestMovies(query: query),
+                  cardBuilder: (context, movie) => _SuggestedMovieCard(movie: movie),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

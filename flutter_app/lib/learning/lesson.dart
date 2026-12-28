@@ -109,9 +109,56 @@ class Lexicon {
   }
 }
 
+/// Only the line a learner keeps, never the subtitle file or a playback URL.
+class WordScene {
+  final String title, quote;
+  final String? seekSource;
+  final int? movieId, season, episode, ms;
+  final int savedAt;
+  const WordScene({
+    required this.title,
+    required this.quote,
+    required this.savedAt,
+    this.movieId,
+    this.season,
+    this.episode,
+    this.ms,
+    this.seekSource,
+  });
+  static WordScene? read(dynamic value) {
+    if (value is! Map || value['title'] is! String || value['quote'] is! String) return null;
+    int? number(String k) => value[k] is int && value[k] >= 0 ? value[k] as int : null;
+    return WordScene(
+      title: value['title'],
+      quote: value['quote'],
+      savedAt: number('at') ?? 0,
+      movieId: number('id'),
+      season: number('season'),
+      episode: number('episode'),
+      ms: number('ms'),
+      seekSource: value['seek'] is String ? value['seek'] : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'title': String.fromCharCodes(title.runes.take(150)),
+    'quote': String.fromCharCodes(quote.runes.take(320)),
+    'at': savedAt,
+    if (movieId != null) 'id': movieId,
+    if (season != null) 'season': season,
+    if (episode != null) 'episode': episode,
+    if (ms != null) 'ms': ms,
+    if (seekSource != null) 'seek': seekSource,
+  };
+  String get source => [title, if (season != null && episode != null) 'С$season · Э$episode'].join(' · ');
+  String get label =>
+      ms == null ? source : '$source · ${ms! ~/ 60000}:${(ms! ~/ 1000 % 60).toString().padLeft(2, '0')}';
+}
+
 class StudyWord {
   final String word, meaning, example;
-  const StudyWord(this.word, this.meaning, [this.example = '']);
+  final WordScene? scene;
+  const StudyWord(this.word, this.meaning, [this.example = '', this.scene]);
   String get answer => meaning.split(' · ').first;
 }
 
@@ -159,6 +206,11 @@ class Lesson extends ChangeNotifier {
   static String bankKey(int user, StudyLanguage lang) => 'study::${lang.name}::u$user';
   static List<Map<String, dynamic>> bank(int user, StudyLanguage lang) =>
       LocalStore.readList(bankKey(user, lang)) ?? [];
+  static Map<String, WordScene> scenes(int user, StudyLanguage lang) {
+    final rows = LocalStore.readMap('practice::u$user')?['scenes_${lang.name}'];
+    if (rows is! Map) return {};
+    return {for (final entry in rows.entries) entry.key as String: ?WordScene.read(entry.value)};
+  }
 
   static Future<void> markSaved(int user, StudyLanguage lang, String word, bool correct) async {
     final rows = bank(user, lang);
@@ -170,14 +222,16 @@ class Lesson extends ChangeNotifier {
   }
 
   final int user;
+  WordScene? Function(String line)? currentScene;
   Lesson(this.user) {
     LocalStore.progressInstalled.addListener(_installed);
   }
-  void _installed(){
+  void _installed() {
     if (_disposed) return;
     _readBank();
     notifyListeners();
   }
+
   StudyLanguage language = StudyLanguage.en;
   Lexicon? lexicon;
   bool loading = false, failed = false;
@@ -223,10 +277,12 @@ class Lesson extends ChangeNotifier {
   void _readBank() {
     _bank.clear();
     _missed.clear();
+    final contextByWord = scenes(user, language);
     for (final row in bank(user, language)) {
       final word = row['word'], meaning = row['meaning'];
       if (word is String && meaning is String) {
-        _bank[word] = StudyWord(word, meaning);
+        final scene = contextByWord[word];
+        _bank[word] = StudyWord(word, meaning, scene?.quote ?? '', scene);
         if (row['missed'] == true) _missed.add(word);
       }
     }
@@ -235,7 +291,7 @@ class Lesson extends ChangeNotifier {
   StudyWord? term(String token, String line) {
     final key = normalized(token);
     final text = _bank[key]?.meaning ?? lexicon?.lookup(key);
-    return text == null ? null : StudyWord(key, text, line);
+    return text == null ? null : StudyWord(key, text, line, currentScene?.call(line));
   }
 
   void observe(String line) {
@@ -262,13 +318,15 @@ class Lesson extends ChangeNotifier {
   }
 
   void translate(StudyWord word) {
+    final scene = currentScene?.call(word.example);
+    if (scene != null) word = StudyWord(word.word, word.meaning, word.example, scene);
     _bank[word.word] = word;
     focus(word);
     _save();
   }
 
   void record(StudyWord w, bool correct) {
-    _bank[w.word] = w;
+    if (w.scene != null || _bank[w.word]?.scene == null) _bank[w.word] = w;
     if (correct) {
       _missed.remove(w.word);
     } else {
@@ -278,6 +336,15 @@ class Lesson extends ChangeNotifier {
   }
 
   void _save() {
+    final key = 'practice::u$user';
+    final data = LocalStore.readMap(key) ?? <String, dynamic>{};
+    final field = 'scenes_${language.name}';
+    final selected = _bank.values.where((w) => w.scene != null).toList()
+      ..sort((a, b) => b.scene!.savedAt.compareTo(a.scene!.savedAt));
+    if (selected.isNotEmpty || data.containsKey(field)) {
+      data[field] = {for (final w in selected.take(500)) w.word: w.scene!.toJson()};
+      unawaited(LocalStore.writeMap(key, data));
+    }
     unawaited(
       LocalStore.writeList(_key, [
         for (final e in _bank.values) {'word': e.word, 'meaning': e.meaning, 'missed': missed(e.word)},

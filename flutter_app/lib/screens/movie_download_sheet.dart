@@ -18,6 +18,7 @@ Future<SavedMovie?> showMovieDownload(
   ValueChanged<String>? findOriginal,
   PlayerMedia? media,
   VideoChoice? incoming,
+  bool playing = false,
   String? provider,
   DownloadCatalog Function()? catalog,
 }) async {
@@ -37,6 +38,7 @@ Future<SavedMovie?> showMovieDownload(
       media: media,
       catalog: catalog,
       incoming: incoming,
+      playing: playing,
       provider: provider,
     ),
   );
@@ -64,6 +66,7 @@ class MovieDownloadSheet extends StatefulWidget {
   final DownloadCatalog Function()? catalog;
   final MovieTransfer Function()? transfer;
   final bool? preferEnglish;
+  final bool playing;
   final VideoChoice? incoming;
   final String? provider;
   final VoidCallback? watch;
@@ -77,6 +80,7 @@ class MovieDownloadSheet extends StatefulWidget {
     this.catalog,
     this.transfer,
     this.preferEnglish,
+    this.playing = false,
     this.incoming,
     this.provider,
     this.watch,
@@ -122,6 +126,72 @@ class _MovieDownloadSheetState extends State<MovieDownloadSheet> {
     });
   }
 
+  Widget _availability() {
+    final tracks = offer == null ? results.subtitles : results.forOffer(offer!);
+    final played =
+        widget.playing &&
+        (siteOffer == null || siteOffer != offer) &&
+        (offer == null || offer?.source == VideoSource.player);
+    final chosen = selected.map((c) => c.language.toUpperCase()).join(' · ');
+    final codes = tracks.map((c) => c.language.toUpperCase()).take(3).join(' · ');
+    final detected = offer != null && video != null;
+    Widget row(String label, String state, {bool confirmed = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 4,
+            child: Text(label, style: TextStyle(color: AppColors.textDim, fontSize: 13)),
+          ),
+          Expanded(
+            flex: 6,
+            child: Text(
+              state,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: confirmed ? AppColors.green : AppColors.text,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      decoration: BoxDecoration(color: AppColors.surfaceHigh, borderRadius: BorderRadius.circular(14)),
+      margin: const EdgeInsets.only(bottom: 15),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        children: [
+          row('Просмотр', played ? 'Видео запущено' : 'Не подтверждено', confirmed: played),
+          row(
+            'Файл',
+            detected
+                ? 'Есть ссылка'
+                : loading
+                ? 'Ищем…'
+                : 'Не найден',
+          ),
+          row('Язык звука', 'Не подтверждено'),
+          row(
+            'Текстовые дорожки',
+            offer == null && codes.isNotEmpty
+                ? 'Отдельно · $codes'
+                : chosen.isNotEmpty
+                ? 'Выбраны · $chosen'
+                : loading
+                ? 'Ищем…'
+                : tracks.isEmpty
+                ? 'Не найдены'
+                : 'Не выбраны',
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _sites() => Wrap(
     spacing: 10,
     runSpacing: 4,
@@ -129,7 +199,7 @@ class _MovieDownloadSheetState extends State<MovieDownloadSheet> {
       if (widget.findOriginal != null)
         PopupMenuButton<String>(
           enabled: export == null,
-          tooltip: 'Выбрать плеер для оригинальной дорожки',
+          tooltip: 'Поиск плеера с английским звуком',
           onSelected: (key) {
             Navigator.pop(context);
             widget.findOriginal!(key);
@@ -154,7 +224,7 @@ class _MovieDownloadSheetState extends State<MovieDownloadSheet> {
               children: [
                 Icon(Icons.language_rounded, color: AppColors.gold, size: 18),
                 const SizedBox(width: 6),
-                const Flexible(child: Text('На английском', style: TextStyle(fontSize: 14))),
+                const Flexible(child: Text('Искать на английском', style: TextStyle(fontSize: 14))),
                 const Icon(Icons.expand_more_rounded, size: 18),
               ],
             ),
@@ -676,6 +746,7 @@ class _MovieDownloadSheetState extends State<MovieDownloadSheet> {
             const SizedBox(height: 6),
             Text(widget.target.title, style: AppText.display(24, height: 1.18)),
             const SizedBox(height: 20),
+            if (job == null) _availability(),
             if (loading && offer == null) ...[
               const LinearProgressIndicator(),
               const SizedBox(height: 14),

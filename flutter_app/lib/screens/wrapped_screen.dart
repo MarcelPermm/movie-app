@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
+import '../core/organizer.dart';
 import '../data/profile_repository.dart';
 import '../models/wrapped.dart';
 import '../theme.dart';
@@ -31,15 +32,34 @@ class _WrappedScreenState extends State<WrappedScreen> {
   final _pages = PageController();
   int _page = 0;
   int _request = 0;
+  bool _hideMoney = Organizer.private;
+
+  void _privacyChanged() {
+    if (Organizer.private && !_hideMoney && mounted) _setPrivacy(true);
+  }
+
+  void _setPrivacy(bool hide) {
+    final visible = _slides(_hideMoney ? _data?.withoutFinances() : _data);
+    final current = visible.keys.elementAt(_page.clamp(0, visible.length - 1));
+    final next = _slides(hide ? _data?.withoutFinances() : _data);
+    final index = next.keys.toList().indexOf(current);
+    setState(() {
+      _hideMoney = hide;
+      _page = index < 0 ? next.length - 1 : index;
+    });
+    if (_pages.hasClients) _pages.jumpToPage(_page);
+  }
 
   @override
   void initState() {
     super.initState();
+    Organizer.watch.addListener(_privacyChanged);
     _load();
   }
 
   @override
   void dispose() {
+    Organizer.watch.removeListener(_privacyChanged);
     _pages.dispose();
     super.dispose();
   }
@@ -77,16 +97,19 @@ class _WrappedScreenState extends State<WrappedScreen> {
       if (delta > 0) Navigator.of(context).maybePop();
       return;
     }
-    _pages.animateToPage(
-      target,
-      duration: const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
-    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pages.jumpToPage(target);
+      return;
+    }
+    _pages.animateToPage(target, duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic);
   }
 
   @override
   Widget build(BuildContext context) {
-    final slides = _buildSlides(_data);
+    final sections = _slides(_hideMoney ? _data?.withoutFinances() : _data);
+    final slides = sections.values.toList();
+    final names = sections.keys.toList();
+    final current = _page.clamp(0, names.length - 1);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -100,8 +123,7 @@ class _WrappedScreenState extends State<WrappedScreen> {
               builder: (context, box) => GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 // Как в историях: левая треть — назад, остальное — вперёд.
-                onTapUp: (d) =>
-                    _go(d.localPosition.dx < box.maxWidth / 3 ? -1 : 1, slides.length),
+                onTapUp: (d) => _go(d.localPosition.dx < box.maxWidth / 3 ? -1 : 1, slides.length),
                 child: slides[i],
               ),
             ),
@@ -123,7 +145,66 @@ class _WrappedScreenState extends State<WrappedScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
                           ),
                         ),
-                      const Spacer(),
+                      if (MediaQuery.sizeOf(context).width >= 720) ...[
+                        IconButton(
+                          tooltip: 'Предыдущий раздел',
+                          color: Colors.white,
+                          disabledColor: Colors.white38,
+                          icon: const Icon(Icons.arrow_back_rounded),
+                          onPressed: current == 0 ? null : () => _go(-1, slides.length),
+                        ),
+                        IconButton(
+                          tooltip: 'Следующий раздел',
+                          color: Colors.white,
+                          disabledColor: Colors.white38,
+                          icon: const Icon(Icons.arrow_forward_rounded),
+                          onPressed: current == slides.length - 1 ? null : () => _go(1, slides.length),
+                        ),
+                      ],
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: PopupMenuButton<int>(
+                            tooltip: 'Выбрать раздел',
+                            initialValue: current,
+                            onSelected: (i) {
+                              if (i >= 0 && i < slides.length) _pages.jumpToPage(i);
+                            },
+                            itemBuilder: (_) => [
+                              for (final (i, title) in names.indexed)
+                                PopupMenuItem(value: i, child: Text(title)),
+                            ],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      names[current],
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const Icon(Icons.expand_more, color: Colors.white70),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _hideMoney ? 'Показать суммы' : 'Скрыть суммы',
+                        icon: Icon(
+                          _hideMoney ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                          color: _hideMoney ? const Color(0xFFFFD17A) : Colors.white,
+                        ),
+                        onPressed: () => _setPrivacy(!_hideMoney),
+                      ),
                       IconButton(
                         tooltip: 'Закрыть',
                         icon: const Icon(Icons.close, color: Colors.white),
@@ -140,7 +221,7 @@ class _WrappedScreenState extends State<WrappedScreen> {
     );
   }
 
-  List<Widget> _buildSlides(Wrapped? d) {
+  Map<String, Widget> _slides(Wrapped? d) {
     final intro = _IntroSlide(
       year: _year,
       title: d?.title,
@@ -150,19 +231,19 @@ class _WrappedScreenState extends State<WrappedScreen> {
       onNextYear: _year < DateTime.now().year ? () => _changeYear(1) : null,
       empty: d != null && !d.hasData,
     );
-    if (d == null || !d.hasData) return [intro];
+    if (d == null || !d.hasData) return {'Итоги года': intro};
 
-    return [
-      intro,
-      if (d.cinema.total > 0) _CinemaSlide(d.cinema),
-      if (d.cinema.topGenres.isNotEmpty) _GenresSlide(d.cinema),
-      if (d.cinema.topRated.isNotEmpty) _TopRatedSlide(d.cinema),
-      if (d.cinema.topActors.isNotEmpty) _ActorsSlide(d.cinema),
-      if (d.reading.count > 0) _BooksSlide(d.reading),
-      if (d.travel.count > 0) _TravelSlide(d.travel),
-      if (d.money.total > 0) _MoneySlide(d.money),
-      _SummarySlide(d),
-    ];
+    return {
+      'Итоги года': intro,
+      if (d.cinema.total > 0) 'Кино': _CinemaSlide(d.cinema),
+      if (d.cinema.topGenres.isNotEmpty) 'Жанры': _GenresSlide(d.cinema),
+      if (d.cinema.topRated.isNotEmpty) 'Лучшие фильмы': _TopRatedSlide(d.cinema),
+      if (d.cinema.topActors.isNotEmpty) 'Актёры': _ActorsSlide(d.cinema),
+      if (d.reading.count > 0) 'Книги': _BooksSlide(d.reading),
+      if (d.travel.count > 0) 'Поездки': _TravelSlide(d.travel),
+      if (d.money.total > 0) 'Расходы': _MoneySlide(d.money),
+      'Год в цифрах': _SummarySlide(d),
+    };
   }
 }
 
@@ -179,21 +260,14 @@ class _Slide extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: colors,
-        ),
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
       ),
       child: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
             child: SizedBox.expand(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(28, 64, 28, 36),
-                child: child,
-              ),
+              child: Padding(padding: const EdgeInsets.fromLTRB(28, 64, 28, 36), child: child),
             ),
           ),
         ),
@@ -220,19 +294,13 @@ const _headline = TextStyle(
 const _body = TextStyle(color: Colors.white, fontSize: 16, height: 1.45);
 
 Widget _huge(String text, {Color color = Colors.white}) => FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: Text(
-        text,
-        style: TextStyle(
-          color: color,
-          fontSize: 104,
-          fontWeight: FontWeight.w900,
-          height: 1,
-          letterSpacing: -4,
-        ),
-      ),
-    );
+  fit: BoxFit.scaleDown,
+  alignment: Alignment.centerLeft,
+  child: Text(
+    text,
+    style: TextStyle(color: color, fontSize: 104, fontWeight: FontWeight.w900, height: 1, letterSpacing: -4),
+  ),
+);
 
 /// 12345 → «12 345».
 String _thousands(int n) => formatMoney(n).replaceAll(' ₽', '');
@@ -290,10 +358,7 @@ class _Bar extends StatelessWidget {
               builder: (context, v, _) => Container(
                 height: 10,
                 width: box.maxWidth * v,
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(5),
-                ),
+                decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(5)),
               ),
             ),
           ),
@@ -384,10 +449,7 @@ class _IntroSlide extends StatelessWidget {
               Text('$year', style: _kicker),
               IconButton(
                 onPressed: onNextYear,
-                icon: Icon(
-                  Icons.chevron_right,
-                  color: onNextYear == null ? Colors.white24 : Colors.white70,
-                ),
+                icon: Icon(Icons.chevron_right, color: onNextYear == null ? Colors.white24 : Colors.white70),
               ),
             ],
           ),
@@ -454,10 +516,7 @@ class _CinemaSlide extends StatelessWidget {
           ],
           const Spacer(),
           if (c.busiestMonth != null) ...[
-            Text(
-              'Самый киношный месяц — ${c.busiestMonth!.name}: ${c.busiestMonth!.value}',
-              style: _body,
-            ),
+            Text('Самый киношный месяц — ${c.busiestMonth!.name}: ${c.busiestMonth!.value}', style: _body),
             const SizedBox(height: 14),
           ],
           _MonthBars(values: c.monthly, color: const Color(0xFFFF6B8B)),
@@ -488,12 +547,7 @@ class _GenresSlide extends StatelessWidget {
           Text(top.first.name.toLowerCase(), style: _headline.copyWith(fontSize: 44)),
           const SizedBox(height: 28),
           for (final g in top)
-            _Bar(
-              label: g.name,
-              value: '${g.count}',
-              share: g.count / max,
-              color: const Color(0xFF4FC3F7),
-            ),
+            _Bar(label: g.name, value: '${g.count}', share: g.count / max, color: const Color(0xFF4FC3F7)),
           const Spacer(),
         ],
       ),
@@ -522,10 +576,7 @@ class _TopRatedSlide extends StatelessWidget {
           Text(best.title, style: _headline, maxLines: 2, overflow: TextOverflow.ellipsis),
           Text('${best.rating} / 10', style: _headline.copyWith(color: AppColors.gold)),
           const SizedBox(height: 18),
-          Expanded(
-            flex: 3,
-            child: _Poster(url: best.posterUrl),
-          ),
+          Expanded(flex: 3, child: _Poster(url: best.posterUrl)),
           if (rest.isNotEmpty) ...[
             const SizedBox(height: 18),
             const Text('А ещё', style: _kicker),
@@ -580,10 +631,7 @@ class _Poster extends StatelessWidget {
               top: 4,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black87,
-                  borderRadius: BorderRadius.circular(6),
-                ),
+                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(6)),
                 child: Text(
                   badge!,
                   style: TextStyle(color: AppColors.gold, fontSize: 11, fontWeight: FontWeight.w800),
@@ -639,7 +687,11 @@ class _ActorsSlide extends StatelessWidget {
                       children: [
                         Text(
                           actors[i].name,
-                          style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         Text(
                           '${actors[i].count} ${_plural(actors[i].count, 'фильм', 'фильма', 'фильмов')} с ним',
@@ -691,14 +743,10 @@ class _BooksSlide extends StatelessWidget {
             ),
           ],
           const Spacer(),
-          if (r.topAuthors.isNotEmpty)
-            Text('Любимый автор — ${r.topAuthors.first.name}', style: _body),
+          if (r.topAuthors.isNotEmpty) Text('Любимый автор — ${r.topAuthors.first.name}', style: _body),
           if (r.topRated.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              'Лучшая книга — «${r.topRated.first.title}» (${r.topRated.first.rating}/10)',
-              style: _body,
-            ),
+            Text('Лучшая книга — «${r.topRated.first.title}» (${r.topRated.first.rating}/10)', style: _body),
           ],
         ],
       ),
@@ -724,10 +772,7 @@ class _TravelSlide extends StatelessWidget {
             '${t.days} ${_plural(t.days, 'день', 'дня', 'дней')} в пути',
             style: _headline.copyWith(fontSize: 38),
           ),
-          Text(
-            '${t.count} ${_plural(t.count, 'место', 'места', 'мест')} на карте года',
-            style: _body,
-          ),
+          Text('${t.count} ${_plural(t.count, 'место', 'места', 'мест')} на карте года', style: _body),
           const SizedBox(height: 24),
           Expanded(
             child: ListView.builder(
@@ -754,8 +799,7 @@ class _TravelSlide extends StatelessWidget {
                                 shape: BoxShape.circle,
                               ),
                             ),
-                            if (!last)
-                              Expanded(child: Container(width: 2, color: Colors.white24)),
+                            if (!last) Expanded(child: Container(width: 2, color: Colors.white24)),
                           ],
                         ),
                       ),
@@ -768,7 +812,11 @@ class _TravelSlide extends StatelessWidget {
                             children: [
                               Text(
                                 p.name,
-                                style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                               Text(
                                 [
@@ -794,9 +842,7 @@ class _TravelSlide extends StatelessWidget {
     );
   }
 
-  static const _months = [
-    'янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек',
-  ];
+  static const _months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
   static String _dates(String from, String to) {
     final a = DateTime.tryParse(from);
@@ -890,8 +936,7 @@ class _SummarySlide extends StatelessWidget {
               crossAxisCount: 2,
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
-              childAspectRatio: 1.45,
-              physics: const NeverScrollableScrollPhysics(),
+              mainAxisExtent: 126,
               children: [
                 for (final t in tiles)
                   Container(
@@ -910,11 +955,20 @@ class _SummarySlide extends StatelessWidget {
                           alignment: Alignment.centerLeft,
                           child: Text(
                             t.$1,
-                            style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 4),
-                        Text(t.$2, style: const TextStyle(color: Colors.white60, fontSize: 12.5)),
+                        Text(
+                          t.$2,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white60, fontSize: 12.5),
+                        ),
                       ],
                     ),
                   ),
@@ -929,12 +983,12 @@ class _SummarySlide extends StatelessWidget {
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: d.toShareText()));
                 if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                  content: Text('Итоги скопированы — вставь в любой мессенджер'),
-                ));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Итоги скопированы — вставь в любой мессенджер')),
+                );
               },
               icon: const Icon(Icons.ios_share, size: 19),
-              label: const Text('Поделиться итогами'),
+              label: const Text('Скопировать итоги'),
             ),
           ),
         ],

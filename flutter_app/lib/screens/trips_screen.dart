@@ -30,6 +30,8 @@ class _TripsScreenState extends State<TripsScreen> {
   }
 
   TripPhase? _phase;
+  String _search = '';
+  int? _year;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +47,22 @@ class _TripsScreenState extends State<TripsScreen> {
       if (sorted.any((t) => t.phase == TripPhase.undated)) TripPhase.undated: 'Без дат',
     };
     final phase = filters.containsKey(_phase) ? _phase : null;
-    final visible = sorted.where((t) => phase == null || t.phase == phase).toList();
+    final years =
+        sorted
+            .where((s) => s.phase == TripPhase.past)
+            .map((s) => (s.start ?? s.end)?.year)
+            .whereType<int>()
+            .toSet()
+            .toList()
+          ..sort((a, b) => b.compareTo(a));
+    final visible = sorted
+        .where(
+          (t) =>
+              (phase == null || t.phase == phase) &&
+              (phase != TripPhase.past || _year == null || _year == (t.start ?? t.end)?.year) &&
+              ([t.trip, ...repo.citiesOf(t.trip.id)].any((city) => city.name.toLowerCase().contains(_search))),
+        )
+        .toList();
 
     Widget card(TripSchedule item, {bool featured = false}) {
       final trip = item.trip;
@@ -65,7 +82,7 @@ class _TripsScreenState extends State<TripsScreen> {
       );
     }
 
-    final showHero = visible.isNotEmpty;
+    final showHero = visible.isNotEmpty && visible.first.phase != TripPhase.past;
     final rest = visible.skip(showHero ? 1 : 0).toList();
     return PlannerPage(
       title: 'Поездки',
@@ -92,6 +109,29 @@ class _TripsScreenState extends State<TripsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (trips.isNotEmpty) ...[
+                        if (trips.length > 3 || phase == TripPhase.past || _search.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: TextField(
+                              onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+                              decoration: const InputDecoration(
+                                prefixIcon: Icon(Icons.search),
+                                hintText: 'Найти город или поездку',
+                              ),
+                            ),
+                          ),
+                        if (phase == TripPhase.past && years.isNotEmpty)
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              for (final year in years)
+                                FilterChip(
+                                  label: Text('$year'),
+                                  selected: _year == year,
+                                  onSelected: (on) => setState(() => _year = on ? year : null),
+                                ),
+                            ],
+                          ),
                         Wrap(
                           spacing: 6,
                           runSpacing: 4,
@@ -104,16 +144,11 @@ class _TripsScreenState extends State<TripsScreen> {
                                     foregroundColor: filter.key == phase ? AppColors.text : AppColors.textDim,
                                     backgroundColor: filter.key == phase ? AppColors.surfaceTop : null,
                                     minimumSize: const Size(0, 38),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                                    ),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
                                     padding: EdgeInsets.symmetric(horizontal: wide ? 18 : 10, vertical: 8),
                                   ),
                                   onPressed: () => setState(() => _phase = filter.key),
-                                  child: Text(
-                                    filter.value,
-                                    style: TextStyle(fontFamily: AppTheme.spec.bodyFont),
-                                  ),
+                                  child: Text(filter.value, style: TextStyle(fontFamily: AppTheme.spec.bodyFont)),
                                 ),
                               ),
                           ],
@@ -122,6 +157,8 @@ class _TripsScreenState extends State<TripsScreen> {
                       ],
                       if (trips.isEmpty && repo.syncing)
                         const Center(child: LinearProgressIndicator())
+                      else if (visible.isEmpty && _search.isNotEmpty)
+                        const Text('Ничего не найдено')
                       else if (visible.isEmpty)
                         _emptyState(trips.isEmpty, phase)
                       else if (showHero)
@@ -339,6 +376,7 @@ class _TripCard extends StatelessWidget {
     if (featured) {
       return TripPostcard(
         destination: trip.name,
+        tripId: trip.id,
         menu: menu,
         onTap: () => onOpen(trip),
         onLongPress: () => _menu(context),
@@ -612,9 +650,7 @@ class _TripDialogState extends State<_TripDialog> {
                 OutlinedButton.icon(
                   onPressed: _pickRange,
                   icon: const Icon(Icons.date_range_outlined, size: 18),
-                  label: Text(
-                    _start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}',
-                  ),
+                  label: Text(_start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}'),
                 ),
                 const SizedBox(height: 16),
                 TextField(
@@ -626,10 +662,7 @@ class _TripDialogState extends State<_TripDialog> {
                 ),
               ] else ...[
                 const SizedBox(height: 16),
-                Text(
-                  'Даты и бюджет складываются из поездок по городам.',
-                  style: TextStyle(color: AppColors.textDim),
-                ),
+                Text('Даты и бюджет складываются из поездок по городам.', style: TextStyle(color: AppColors.textDim)),
               ],
             ],
           ),

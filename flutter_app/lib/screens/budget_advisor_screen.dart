@@ -392,6 +392,27 @@ class _BudgetAdvisorScreenState extends State<BudgetAdvisorScreen> {
     ),
   );
 
+  Future<void> _askSavingGoal(BudgetScenario s) async {
+    final groups = s.chosen.map((l) => l.group.title).toSet().join(', ');
+    final value = await showDialog<int>(
+      context: context,
+      builder: (_) => _SavingsQuestion(groups: groups),
+    );
+    if (!mounted || value == null || !history.current) return;
+    final period = s.analysis.quarter ? 'за три месяца' : 'за месяц';
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BudgetChatScreen(
+          scenario: s,
+          question:
+              'Как сэкономить ещё ${formatCents(value)} $period? '
+              'Рассмотри только выбранные группы расходов — $groups. '
+              'Что конкретно я могу изменить на этой неделе?',
+        ),
+      ),
+    );
+  }
+
   Widget _scenario(BudgetScenario s) => PlannerPanel(
     accent: AppColors.green,
     child: Column(
@@ -444,6 +465,12 @@ class _BudgetAdvisorScreenState extends State<BudgetAdvisorScreen> {
             ),
           const SizedBox(height: 6),
           Text(s.tip, style: const TextStyle(height: 1.45)),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: s.chosen.isEmpty || inputs.invalid ? null : () => _askSavingGoal(s),
+            icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+            label: const Text('Как сэкономить ещё?'),
+          ),
         ],
       ],
     ),
@@ -493,6 +520,58 @@ class _BudgetAdvisorScreenState extends State<BudgetAdvisorScreen> {
       ),
     );
   }
+}
+
+class _SavingsQuestion extends StatefulWidget {
+  final String groups;
+  const _SavingsQuestion({required this.groups});
+  @override
+  State<_SavingsQuestion> createState() => _SavingsQuestionState();
+}
+
+class _SavingsQuestionState extends State<_SavingsQuestion> {
+  int? goal;
+  bool invalid = false;
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Цель экономии'),
+    scrollable: true,
+    content: SizedBox(
+      width: 390,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Выбранные группы · ${widget.groups}'),
+          const SizedBox(height: 16),
+          TextField(
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [LengthLimitingTextInputFormatter(15)],
+            decoration: InputDecoration(
+              labelText: 'Сколько ещё сэкономить',
+              suffixText: '₽',
+              hintText: '3 000',
+              errorText: invalid ? 'Введите сумму больше нуля' : null,
+            ),
+            onChanged: (v) => setState(() {
+              goal = parseMoneyCents(v);
+              invalid = v.isNotEmpty && (goal ?? 0) <= 0;
+            }),
+          ),
+          const SizedBox(height: 12),
+          const Text('Эта сумма попадёт в текст вопроса. Перед отправкой его можно изменить.'),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+      FilledButton(
+        onPressed: (goal ?? 0) > 0 ? () => Navigator.pop(context, goal) : null,
+        child: const Text('Составить вопрос'),
+      ),
+    ],
+  );
 }
 
 class _Inputs {

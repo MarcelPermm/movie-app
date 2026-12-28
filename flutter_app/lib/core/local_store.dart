@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// нативное key-value на Android/Windows). Интерфейс намеренно узкий,
 /// чтобы позже подменить его на SQLite без правок в остальном коде.
 class LocalStore {
+  static bool get ready => _prefs != null;
   static final progressChanged = ValueNotifier<int>(0);
   static final progressInstalled = ValueNotifier<int>(0);
   static const deviceKeys = ['games::stars','games::best','games::word-day','app::theme'];
@@ -35,7 +36,7 @@ class LocalStore {
   }
 
   static void _changed(String key) {
-    if (RegExp(r'^(?:academy|study::(?:en|es)|games::(?:stars|best|word-day)|app::theme)::u[0-9]+$').hasMatch(key)) {
+    if (RegExp(r'^(?:reading|practice|organizer|academy|study::(?:en|es)|games::(?:stars|best|word-day)|app::theme)::u[0-9]+$').hasMatch(key)) {
       progressChanged.value++;
     }
   }
@@ -163,7 +164,7 @@ class LocalStore {
   /// Курсы, словарь и месячные лимиты хранятся на устройстве. Выход
   /// сбрасывает сессию и кэш, но оставляет эти данные для следующего входа.
   static Future<void> clearSession() async {
-    final personal = RegExp(r'^(?:academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
+    final personal = RegExp(r'^(?:localPostcard--?[0-9]+|reading|practice|organizer|academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
     final keys = _p.getKeys();
     if (!keys.any(personal.hasMatch)) return clear();
     await Future.wait(keys.where((k) => !personal.hasMatch(k)).map(_p.remove));

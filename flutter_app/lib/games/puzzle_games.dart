@@ -133,6 +133,8 @@ class _CircuitScreenState extends State<CircuitScreen> {
     final best = BestScore.get(_recordKey);
     return GameScaffold(
       title: 'Контакт',
+      canPause: !b.won,
+      confirmRestart: !b.won,
       onRestart: () => _fresh(repeat: true),
       body: _PuzzleBoard(
         cols: _side,
@@ -348,6 +350,8 @@ class _PairsScreenState extends State<PairsScreen> {
     final best = BestScore.get(_recordKey);
     return GameScaffold(
       title: 'Найди пару',
+      canPause: !b.won && !b.comparing,
+      confirmRestart: !b.won,
       onRestart: _reset,
       body: _PuzzleBoard(
         cols: cols,

@@ -19,26 +19,17 @@ class SyncConflict implements Exception {
 
 bool _equal(dynamic a, dynamic b) {
   if (a is List && b is List) {
-    return a.length == b.length &&
-        a.asMap().entries.every((e) => _equal(e.value, b[e.key]));
+    return a.length == b.length && a.asMap().entries.every((e) => _equal(e.value, b[e.key]));
   }
   if (a is Map && b is Map) {
-    return a.length == b.length &&
-        a.entries.every(
-          (e) => b.containsKey(e.key) && _equal(e.value, b[e.key]),
-        );
+    return a.length == b.length && a.entries.every((e) => b.containsKey(e.key) && _equal(e.value, b[e.key]));
   }
   return a == b;
 }
 
 /// A deletion is a change, not a missing cache. An expense moved to a trip
 /// retains its id. Never count both representations or overwrite concurrent edits.
-LedgerDocument mergeLedger(
-  int user,
-  LedgerDocument? base,
-  LedgerDocument local,
-  LedgerDocument remote,
-) {
+LedgerDocument mergeLedger(int user, LedgerDocument? base, LedgerDocument local, LedgerDocument remote) {
   Map<String, dynamic> flatten(LedgerDocument? d) {
     if (d == null) return {};
     return {
@@ -46,14 +37,11 @@ LedgerDocument mergeLedger(
         for (final r in d[group])
           '${r['id']}': {
             'group': group,
-            'row': group == 'trips'
-                ? (Map<String, dynamic>.of(r)..remove('actual_total'))
-                : r,
+            'row': group == 'trips' ? (Map<String, dynamic>.of(r)..remove('actual_total')) : r,
           },
-      if ((d['review'] as List).isNotEmpty) 'review': d['review'],
+      for (final row in ReviewRow.readAll(d['review'] as List)) 'review/${row.identity}': row.toJson(),
       for (final e in (d['plans'] as Map).entries)
-        for (final c in (e.value as Map).entries)
-          'plan/${e.key}/${c.key}': c.value,
+        for (final c in (e.value as Map).entries) 'plan/${e.key}/${c.key}': c.value,
     };
   }
 
@@ -74,8 +62,8 @@ LedgerDocument mergeLedger(
     }
     final next = _equal(l, b) ? r : l;
     if (next == null) continue;
-    if (k == 'review') {
-      out[k] = next;
+    if (k.startsWith('review/')) {
+      out['review'].add(next);
     } else if (k.startsWith('plan/')) {
       final parts = k.split('/');
       (out['plans'][parts[1]] ??= <String, dynamic>{})[parts[2]] = next;
@@ -107,11 +95,8 @@ class AccountSync {
   final Session session;
   final http.Client client;
   final FlutterSecureStorage storage;
-  AccountSync(
-    this.session, {
-    http.Client? httpClient,
-    this.storage = const FlutterSecureStorage(),
-  }) : client = httpClient ?? createHttpClient();
+  AccountSync(this.session, {http.Client? httpClient, this.storage = const FlutterSecureStorage()})
+    : client = httpClient ?? createHttpClient();
 
   bool _busy = false, _pending = false, _applying = false, _closed = false;
   int _epoch = 0;
@@ -167,24 +152,14 @@ class AccountSync {
     }
     if (token != null) {
       try {
-        await _request(
-          'DELETE',
-          '/budget/cloud/session',
-          token: token,
-        ).timeout(const Duration(seconds: 3));
+        await _request('DELETE', '/budget/cloud/session', token: token).timeout(const Duration(seconds: 3));
       } catch (_) {}
     }
   }
 
-  Future<LedgerDocument> _request(
-    String verb,
-    String path, {
-    String? token,
-    LedgerDocument? body,
-  }) async {
+  Future<LedgerDocument> _request(String verb, String path, {String? token, LedgerDocument? body}) async {
     final url = Uri.parse('${Config.apiBaseUrl}$path');
-    if (url.scheme != 'https' &&
-        !['127.0.0.1', 'localhost'].contains(url.host)) {
+    if (url.scheme != 'https' && !['127.0.0.1', 'localhost'].contains(url.host)) {
       throw const _SyncFailure(400);
     }
     final req = http.Request(verb, url)..followRedirects = false;
@@ -201,11 +176,7 @@ class AccountSync {
     return data.isEmpty ? {} : jsonDecode(utf8.decode(data)) as LedgerDocument;
   }
 
-  Future<void> _sections(
-    int user,
-    LedgerDocument changes,
-    bool Function() current,
-  ) async {
+  Future<void> _sections(int user, LedgerDocument changes, bool Function() current) async {
     final key = 'accountChanges::u$user';
     final saved = LocalStore.readMap(key) ?? {};
     final pending = {
@@ -253,11 +224,7 @@ class AccountSync {
         final auth = await _request(
           'POST',
           '/auth/login',
-          body: {
-            'username': session.username,
-            'password': '',
-            'budget_sync': true,
-          },
+          body: {'username': session.username, 'password': '', 'budget_sync': true},
         );
         if (!current()) return;
         if (auth['id'] != uid) throw const _SyncFailure(401);
@@ -279,7 +246,7 @@ class AccountSync {
         final known = previous == null ? -1 : anchor!['revision'] as int;
         final reply = await _request(
           'GET',
-          '/budget/cloud?include_progress=true&known_budget=$_budgetRevision&known_progress=$known',
+          '/budget/cloud?include_progress=true&extended=true&known_budget=$_budgetRevision&known_progress=$known',
           token: token,
         );
         if (!current()) return;
@@ -294,9 +261,7 @@ class AccountSync {
         final plans = LocalStore.budgetPlans(uid);
         final here = ledger.snapshot(plans);
         if (remote == null && ledger.base != null) throw const SyncConflict();
-        final merged = remote == null
-            ? here
-            : mergeLedger(uid, ledger.base, here, remote);
+        final merged = remote == null ? here : mergeLedger(uid, ledger.base, here, remote);
         int savedRevision = revision;
         if (!_equal(merged, remote)) {
           try {
@@ -313,8 +278,7 @@ class AccountSync {
           }
         }
         if (!current()) return;
-        if (ledger.generation != generation ||
-            !_equal(LocalStore.budgetPlans(uid), plans)) {
+        if (ledger.generation != generation || !_equal(LocalStore.budgetPlans(uid), plans)) {
           _pending = true;
           return;
         }
@@ -326,16 +290,11 @@ class AccountSync {
           if (newPlans[period] == null) {
             await LocalStore.remove(key);
           } else {
-            await LocalStore.writeMap(
-              key,
-              newPlans[period] as LedgerDocument,
-              requireSuccess: true,
-            );
+            await LocalStore.writeMap(key, newPlans[period] as LedgerDocument, requireSuccess: true);
           }
         }
         if (!current()) return;
-        if (ledger.generation != generation ||
-            !_equal(LocalStore.budgetPlans(uid), newPlans)) {
+        if (ledger.generation != generation || !_equal(LocalStore.budgetPlans(uid), newPlans)) {
           _pending = true;
           return;
         }
@@ -351,9 +310,7 @@ class AccountSync {
         if (reply.containsKey('progress_revision')) {
           var rev = reply['progress_revision'] as int;
           if (rev < known) throw const SyncConflict();
-          final remoteState = rev == known
-              ? previous
-              : reply['progress'] as LedgerDocument?;
+          final remoteState = rev == known ? previous : reply['progress'] as LedgerDocument?;
           if (rev > 0 && remoteState == null) throw const FormatException();
           final mine = progress.snapshot();
           final combined = mergeProgress(previous, mine, remoteState ?? {});
@@ -363,7 +320,7 @@ class AccountSync {
                 'PUT',
                 '/budget/cloud/progress',
                 token: token,
-                body: {'user': uid, 'revision': rev, 'document': combined},
+                body: {'user': uid, 'revision': rev, 'document': combined, 'extended': true},
               );
               if (written['user'] != uid) throw const _SyncFailure(401);
               rev = written['revision'] as int;
@@ -378,11 +335,7 @@ class AccountSync {
             return;
           }
           if (!current()) return;
-          await _sections(
-            uid,
-            reply['changes'] as LedgerDocument? ?? {},
-            current,
-          );
+          await _sections(uid, reply['changes'] as LedgerDocument? ?? {}, current);
           if (!current()) return;
         }
         final now = DateTime.now();

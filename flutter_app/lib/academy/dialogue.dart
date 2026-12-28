@@ -21,11 +21,13 @@ class DialogueScreen extends StatefulWidget {
     required this.level,
     required this.chapter,
     required this.accessory,
+    this.practiceWords = const [],
     this.transport = http.Client.new,
   });
   final StudyLanguage language;
   final SkillLevel level;
   final int chapter, accessory;
+  final List<String> practiceWords;
   final TutorTransport transport;
 
   @override
@@ -69,11 +71,11 @@ class _DialogueScreenState extends State<DialogueScreen> {
     super.dispose();
   }
 
-  void end() {
+  void end({bool disconnect = false}) {
     unawaited(stopSpeech());
-    connection?.close();
+    if (disconnect) connection?.close();
     setState(() {
-      connection = null;
+      if (disconnect) connection = null;
       turns.clear();
       input.clear();
       error = null;
@@ -81,6 +83,24 @@ class _DialogueScreenState extends State<DialogueScreen> {
       sending = false;
     });
     if (scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  Future<void> newConversation() async {
+    if (turns.isNotEmpty || input.text.trim().isNotEmpty) {
+      final reset = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Начать новый разговор?'),
+          content: Text('Текущая переписка очистится.${online ? ' ИИ останется подключён.' : ''}'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Начать')),
+          ],
+        ),
+      );
+      if (!mounted || reset != true) return;
+    }
+    end();
   }
 
   Future<void> connect() async {
@@ -153,6 +173,7 @@ class _DialogueScreenState extends State<DialogueScreen> {
               chapter: chapter,
               opening: line(0).cue,
               history: turns,
+              practiceWords: widget.practiceWords,
               text: text,
             );
       if (!mounted || id != requestId) return;
@@ -198,7 +219,7 @@ class _DialogueScreenState extends State<DialogueScreen> {
                 if (turns.isNotEmpty || online)
                   TextButton.icon(
                     icon: const Icon(Icons.restart_alt_rounded, size: 20),
-                    label: Text(sending ? 'Остановить' : 'Заново'),
+                    label: Text(sending ? 'Остановить' : 'Новый разговор'),
                     onPressed: sending
                         ? () {
                             requestId++;
@@ -209,7 +230,7 @@ class _DialogueScreenState extends State<DialogueScreen> {
                               error = null;
                             });
                           }
-                        : end,
+                        : newConversation,
                   ),
                 const SizedBox(width: 8),
               ],
@@ -243,6 +264,25 @@ class _DialogueScreenState extends State<DialogueScreen> {
                               style: TextStyle(color: AppColors.textDim),
                             ),
                           ),
+                        if (widget.practiceWords.isNotEmpty) ...[
+                          Text('Слова из кино', style: AppText.display(17)),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [for (final word in widget.practiceWords) Chip(label: Text(word))],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            online
+                                ? 'Попробуй использовать эти слова. ИИ получит только список слов и сообщения диалога.'
+                                : kIsWeb
+                                ? 'Составь свои ответы с этими словами. Для разговора с ИИ открой приложение на ПК или телефоне.'
+                                : 'Подключи ИИ для беседы с этими словами. Без сети можно сверяться с примерами курса.',
+                            style: TextStyle(color: AppColors.textDim, height: 1.4),
+                          ),
+                          const SizedBox(height: 18),
+                        ],
                         _question(turns.length > 20 ? turns[turns.length - 21].reply : line(0).cue),
                         for (final turn in turns.skip(turns.length > 20 ? turns.length - 20 : 0)) ...[
                           _mine(turn.text),
@@ -445,7 +485,8 @@ class _DialogueScreenState extends State<DialogueScreen> {
                   icon: const Icon(Icons.auto_awesome_outlined, size: 18),
                   label: Text(online ? 'Сменить сервис' : 'Подключить ИИ'),
                 ),
-                if (online) TextButton(onPressed: end, child: const Text('Без сети')),
+                if (online)
+                  TextButton(onPressed: () => end(disconnect: true), child: const Text('Отключить ИИ')),
               ],
             ),
           ],

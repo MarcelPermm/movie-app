@@ -35,12 +35,7 @@ class SearchScreen extends StatefulWidget {
   /// в список. Решает вызывающий экран.
   final void Function(BuildContext context, SearchResult result) onPick;
 
-  const SearchScreen({
-    super.key,
-    required this.hint,
-    required this.onSearch,
-    required this.onPick,
-  });
+  const SearchScreen({super.key, required this.hint, required this.onSearch, required this.onPick});
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -62,32 +57,42 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   /// Ждём паузу в наборе, чтобы не слать запрос на каждую букву.
+  int _queryId = 0;
+
   void _onChanged(String value) {
+    _queryId++;
     _debounce?.cancel();
     if (value.trim().isEmpty) {
       setState(() {
         _results = const [];
+        _loading = false;
         _error = null;
       });
       return;
     }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _results = const [];
+    });
     _debounce = Timer(const Duration(milliseconds: 400), () => _run(value));
   }
 
   Future<void> _run(String query) async {
+    final request = ++_queryId;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final found = await widget.onSearch(query);
-      if (!mounted) return;
+      if (!mounted || request != _queryId) return;
       setState(() => _results = found);
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _queryId) return;
       setState(() => _error = e.message);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && request == _queryId) setState(() => _loading = false);
     }
   }
 
@@ -97,6 +102,10 @@ class _SearchScreenState extends State<SearchScreen> {
       appBar: AppBar(
         title: TextField(
           controller: _controller,
+          onSubmitted: (query) {
+            _debounce?.cancel();
+            if (query.trim().isNotEmpty) _run(query);
+          },
           autofocus: true,
           onChanged: _onChanged,
           decoration: InputDecoration(
@@ -109,6 +118,15 @@ class _SearchScreenState extends State<SearchScreen> {
           style: TextStyle(color: AppColors.text, fontSize: 16),
         ),
         actions: [
+          if (_controller.text.isNotEmpty)
+            IconButton(
+              tooltip: 'Очистить поиск',
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () {
+                _controller.clear();
+                _onChanged('');
+              },
+            ),
           if (_loading)
             Padding(
               padding: EdgeInsets.only(right: 18),
@@ -131,10 +149,20 @@ class _SearchScreenState extends State<SearchScreen> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(28),
-          child: Text(
-            _error!,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.red, fontSize: 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.red, fontSize: 14),
+              ),
+              TextButton.icon(
+                onPressed: () => _run(_controller.text),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Повторить'),
+              ),
+            ],
           ),
         ),
       );
@@ -143,9 +171,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (_results.isEmpty) {
       return Center(
         child: Text(
-          _controller.text.trim().isEmpty
-              ? 'Начни вводить название'
-              : (_loading ? '' : 'Ничего не нашлось'),
+          _controller.text.trim().isEmpty ? 'Начни вводить название' : (_loading ? '' : 'Ничего не нашлось'),
           style: TextStyle(color: AppColors.textDim, fontSize: 14),
         ),
       );

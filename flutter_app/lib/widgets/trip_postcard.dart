@@ -1,3 +1,4 @@
+import 'trip_cover.dart';
 import 'package:flutter/material.dart';
 
 import '../models/json.dart';
@@ -21,7 +22,7 @@ class TripSymbol extends StatelessWidget {
       '🏖️' => Icons.beach_access_outlined,
       '🏔️' => Icons.landscape_outlined,
       '🚗' => Icons.directions_car_filled_outlined,
-      '🚂' => Icons.train_outlined,
+      '🚆' || '🚂' => Icons.train_outlined,
       '🎄' => Icons.forest_outlined,
       '🎉' => Icons.celebration_outlined,
       '💍' => Icons.diamond_outlined,
@@ -117,6 +118,8 @@ class TripSchedule {
 /// На телефоне текст под панорамой, на широком экране — на её левом краю.
 class TripPostcard extends StatelessWidget {
   final String destination;
+  final int? tripId;
+  final bool compact;
   final Widget child;
   final Widget? menu;
   final VoidCallback? onTap;
@@ -126,6 +129,8 @@ class TripPostcard extends StatelessWidget {
     super.key,
     required this.child,
     this.destination = '',
+    this.tripId,
+    this.compact = false,
     this.menu,
     this.onTap,
     this.onLongPress,
@@ -137,7 +142,14 @@ class TripPostcard extends StatelessWidget {
       final width = constraints.maxWidth;
       final wide = width >= 680;
       final dark = AppTheme.spec.isDark;
-      final art = CityPostcard.forName(destination);
+      final cover = coverType(tripId);
+      final photo = tripPhoto(tripId);
+      final art = cover == null ? CityPostcard.forName(destination) : null;
+      final tint = cover == 'Вечер'
+          ? const Color(0x602030a8)
+          : cover == 'Рассвет'
+          ? const Color(0x60e15a1d)
+          : null;
       final base = dark
           ? Color.alphaBlend(
               art == null
@@ -149,7 +161,7 @@ class TripPostcard extends StatelessWidget {
             )
           : AppColors.sheet;
       final clear = base.withValues(alpha: 0);
-      final h = (width * .51).clamp(144.0, 232.0);
+      final h = compact ? 105.0 : (width * .51).clamp(144.0, 232.0);
       final radius = BorderRadius.circular(AppRadius.large);
       return DecoratedBox(
         decoration: BoxDecoration(
@@ -170,18 +182,24 @@ class TripPostcard extends StatelessWidget {
                 bottom: wide ? 0 : null,
                 child: RepaintBoundary(
                   child: CustomPaint(
-                    painter: art ?? TripLandscape(light: !dark),
+                    painter: art ?? TripLandscape(light: cover == 'Рассвет' || (!dark && cover != 'Вечер')),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
-                          end: wide ? Alignment.centerRight : Alignment.topCenter,
-                          colors: [
-                            base,
-                            base.withValues(alpha: wide ? .90 : .55),
-                            clear,
-                          ],
-                          stops: wide ? const [0, .18, .58] : const [0, .12, .38],
+                        color: tint,
+                        image: photo == null ? null : DecorationImage(image: photo, fit: BoxFit.cover),
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
+                            end: wide ? Alignment.centerRight : Alignment.topCenter,
+                            colors: [
+                              base,
+                              base.withValues(alpha: wide ? .90 : .55),
+                              clear,
+                            ],
+                            stops: wide ? const [0, .18, .58] : const [0, .12, .38],
+                          ),
                         ),
                       ),
                     ),
@@ -193,7 +211,7 @@ class TripPostcard extends StatelessWidget {
                 onLongPress: onLongPress,
                 child: Container(
                   width: double.infinity,
-                  constraints: BoxConstraints(minHeight: wide ? 268 : 0),
+                  constraints: BoxConstraints(minHeight: wide ? (compact ? 176 : 268) : 0),
                   alignment: Alignment.centerLeft,
                   padding: wide
                       ? EdgeInsets.fromLTRB(32, 30, width * .55, 30)
@@ -240,10 +258,7 @@ class TripOverview extends StatelessWidget {
             TripSymbol(trip.emoji, size: 18),
             const SizedBox(width: 9),
             Flexible(
-              child: Text(
-                schedule.status.toUpperCase(),
-                style: kEyebrowStyle.copyWith(color: AppColors.gold),
-              ),
+              child: Text(schedule.status.toUpperCase(), style: kEyebrowStyle.copyWith(color: AppColors.gold)),
             ),
           ],
         ),
@@ -333,10 +348,7 @@ class TripBudget extends StatelessWidget {
               style: TextStyle(color: AppColors.textDim, fontSize: 13),
             ),
             if (over && compact)
-              Text(
-                '+${formatCents(actualCents - planned * 100)}',
-                style: TextStyle(color: color, fontSize: 13),
-              ),
+              Text('+${formatCents(actualCents - planned * 100)}', style: TextStyle(color: color, fontSize: 13)),
           ],
         ),
         if (planned > 0) ...[

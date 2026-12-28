@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../data/notebook_repository.dart';
+import '../core/organizer.dart';
+import 'linked_tasks.dart';
 import '../models/notebook.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -15,6 +17,13 @@ class NotebookScreen extends StatefulWidget {
 
 class _NotebookScreenState extends State<NotebookScreen> {
   bool _showNotes = true;
+  final _search = TextEditingController();
+  String get query => _search.text.trim().toLowerCase();
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   /// Цвета стикеров совпадают с теми, что на сайте.
   /// В тёмных темах — приглушённые тона, в светлой — пастель: текст
@@ -37,7 +46,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<NotebookRepository>().load();
+      if (mounted) context.read<NotebookRepository>().load();
     });
   }
 
@@ -45,40 +54,71 @@ class _NotebookScreenState extends State<NotebookScreen> {
   Widget build(BuildContext context) {
     final repo = context.watch<NotebookRepository>();
 
-    return Column(
-      children: [
-        SectionHeader(
-          title: 'Тетрадь',
-          actions: [
-            AddButton(
-              onPressed: _showNotes ? _addNote : _addList,
-              tooltip: _showNotes ? 'Новая заметка' : 'Новый список',
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1340),
+        child: Column(
+          children: [
+            SectionHeader(
+              title: 'Тетрадь',
+              actions: [
+                AddButton(
+                  onPressed: _showNotes ? _addNote : _addList,
+                  tooltip: _showNotes ? 'Новая заметка' : 'Новый список',
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SegmentedToggle<bool>(
+                    value: _showNotes,
+                    options: {true: 'Заметки · ${repo.notes.length}', false: 'Списки · ${repo.lists.length}'},
+                    onChanged: (v) => setState(() {
+                      _showNotes = v;
+                      _search.clear();
+                    }),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+              child: TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: _showNotes ? 'Найти заметку' : 'Найти список или пункт',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Очистить поиск',
+                          onPressed: () => setState(_search.clear),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: RefreshIndicator(
+                color: AppColors.gold,
+                backgroundColor: AppColors.sheet,
+                onRefresh: () => context.read<NotebookRepository>().refresh(),
+                child: _showNotes
+                    ? ListenableBuilder(listenable: Organizer.watch, builder: (_, _) => _buildNotes(repo))
+                    : _buildLists(repo),
+              ),
             ),
           ],
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: SegmentedToggle<bool>(
-              value: _showNotes,
-              options: {
-                true: 'Заметки · ${repo.notes.length}',
-                false: 'Списки · ${repo.lists.length}',
-              },
-              onChanged: (v) => setState(() => _showNotes = v),
-            ),
-          ),
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            color: AppColors.gold,
-            backgroundColor: AppColors.sheet,
-            onRefresh: () => context.read<NotebookRepository>().refresh(),
-            child: _showNotes ? _buildNotes(repo) : _buildLists(repo),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -88,30 +128,51 @@ class _NotebookScreenState extends State<NotebookScreen> {
     if (repo.notes.isEmpty) {
       return const EmptyHint(emoji: '📝', text: 'Заметок пока нет');
     }
+    final data = Organizer.data;
+    bool pinned(Note note) => data['pin-${note.id}'] == true;
+    final needle = query;
+    final filtered = repo.notes.where((n) => '${n.title} ${n.body}'.toLowerCase().contains(needle)).toList();
+    final notes = [...filtered.where(pinned), ...filtered.where((n) => !pinned(n))];
+    if (notes.isEmpty) return const EmptyHint(emoji: '🔍', text: 'По запросу ничего не найдено');
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = (constraints.maxWidth / 260).floor().clamp(1, 5);
-        return GridView.builder(
+        final columns = (constraints.maxWidth / 300).floor().clamp(1, 4);
+        return ListView.builder(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            childAspectRatio: 1.25,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
+          itemCount: (notes.length / columns).ceil(),
+          itemBuilder: (context, row) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (int col = 0; col < columns; col++) ...[
+                  if (col > 0) const SizedBox(width: 12),
+                  Expanded(
+                    child: row * columns + col < notes.length
+                        ? _buildNoteCard(notes[row * columns + col], data)
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
           ),
-          itemCount: repo.notes.length,
-          itemBuilder: (context, i) => _buildNoteCard(repo.notes[i]),
         );
       },
     );
   }
 
-  Widget _buildNoteCard(Note note) {
+  Widget _buildNoteCard(Note note, Map<String, dynamic> data) {
+    final pin = 'pin-${note.id}';
+    final link = 'note-${note.id}';
+    final pinned = data[pin] == true;
     return InkWell(
+      key: ValueKey(link),
       onTap: () => _editNote(note),
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(16, 6, 8, 12),
         decoration: BoxDecoration(
           color: _noteColors[note.color] ?? _noteColors['yellow'],
           border: Border.all(color: AppColors.border),
@@ -122,10 +183,15 @@ class _NotebookScreenState extends State<NotebookScreen> {
           children: [
             Row(
               children: [
+                if (pinned)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 7),
+                    child: Icon(Icons.push_pin_rounded, size: 18, color: AppColors.gold),
+                  ),
                 Expanded(
                   child: Text(
                     note.title.isEmpty ? 'Без названия' : note.title,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: note.title.isEmpty ? AppColors.textDim : AppColors.text,
@@ -134,24 +200,51 @@ class _NotebookScreenState extends State<NotebookScreen> {
                     ),
                   ),
                 ),
-                InkWell(
-                  onTap: () => _deleteNote(note),
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: EdgeInsets.all(2),
-                    child: Icon(Icons.close, size: 16, color: AppColors.textDim),
-                  ),
+                PopupMenuButton<String>(
+                  tooltip: 'Действия с заметкой',
+                  icon: const Icon(Icons.more_horiz_rounded),
+                  onSelected: (value) async {
+                    if (value == 'edit') await _editNote(note);
+                    if (value == 'delete') await _deleteNote(note);
+                    if (value == 'task' && mounted) {
+                      await createLinkedTask(context, link, note.title.isEmpty ? note.body : note.title);
+                    }
+                    if (value == 'pin') {
+                      try {
+                        await Organizer.set(pin, pinned ? null : true);
+                      } catch (_) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(
+                            context,
+                          ).showSnackBar(const SnackBar(content: Text('Не удалось сохранить закрепление.')));
+                        }
+                      }
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'pin',
+                      enabled: note.id > 0,
+                      child: Text(pinned ? 'Открепить' : 'Закрепить'),
+                    ),
+                    const PopupMenuItem(value: 'edit', child: Text('Редактировать')),
+                    PopupMenuItem(value: 'task', enabled: note.id > 0, child: const Text('Создать задачу')),
+                    const PopupMenuItem(value: 'delete', child: Text('Удалить заметку')),
+                  ],
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: Text(
-                note.body,
-                overflow: TextOverflow.fade,
-                style: TextStyle(color: AppColors.text, fontSize: 13, height: 1.4),
+            if (note.body.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(right: 8, bottom: 4),
+                child: Text(
+                  note.body,
+                  maxLines: 10,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AppColors.text, fontSize: 14, height: 1.45),
+                ),
               ),
-            ),
+            if (data[link] is List) LinkedTasks(link),
           ],
         ),
       ),
@@ -161,28 +254,28 @@ class _NotebookScreenState extends State<NotebookScreen> {
   Future<void> _addNote() async {
     final result = await _noteDialog();
     if (result == null || !mounted) return;
-    await context.read<NotebookRepository>().addNote(
-          title: result.$1,
-          body: result.$2,
-          color: result.$3,
-        );
+    await context.read<NotebookRepository>().addNote(title: result.$1, body: result.$2, color: result.$3);
   }
 
   Future<void> _editNote(Note note) async {
     final result = await _noteDialog(note: note);
     if (result == null || !mounted) return;
     await context.read<NotebookRepository>().updateNote(
-          note,
-          title: result.$1,
-          body: result.$2,
-          color: result.$3,
-        );
+      note,
+      title: result.$1,
+      body: result.$2,
+      color: result.$3,
+    );
   }
 
   Future<void> _deleteNote(Note note) async {
     final ok = await confirmDelete(context, note.title.isEmpty ? 'Заметка' : note.title);
     if (!ok || !mounted) return;
-    await context.read<NotebookRepository>().removeNote(note);
+    final repo = context.read<NotebookRepository>(), owner = Organizer.user;
+    await repo.removeNote(note);
+    if (mounted && owner == Organizer.user && !repo.notes.any((n) => n.id == note.id)) {
+      await Organizer.update({'pin-${note.id}': null, 'note-${note.id}': null});
+    }
   }
 
   /// Возвращает (title, body, color).
@@ -195,6 +288,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setLocalState) => AlertDialog(
+          scrollable: true,
           backgroundColor: AppColors.sheet,
           title: Text(
             note == null ? 'Новая заметка' : 'Заметка',
@@ -252,10 +346,11 @@ class _NotebookScreenState extends State<NotebookScreen> {
               child: Text('Отмена', style: TextStyle(color: AppColors.textDim)),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(
-                dialogContext,
-                (titleController.text.trim(), bodyController.text.trim(), color),
-              ),
+              onPressed: () => Navigator.pop(dialogContext, (
+                titleController.text.trim(),
+                bodyController.text.trim(),
+                color,
+              )),
               child: const Text('Сохранить'),
             ),
           ],
@@ -270,9 +365,19 @@ class _NotebookScreenState extends State<NotebookScreen> {
     if (repo.lists.isEmpty) {
       return const EmptyHint(emoji: '📋', text: 'Списков пока нет');
     }
+    final needle = query;
+    final lists = repo.lists
+        .where(
+          (l) =>
+              l.name.toLowerCase().contains(needle) ||
+              repo.itemsOf(l.id).any((i) => i.title.toLowerCase().contains(needle)),
+        )
+        .toList();
+    if (lists.isEmpty) return const EmptyHint(emoji: '🔍', text: 'По запросу ничего не найдено');
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      children: repo.lists.map((list) => _buildListCard(repo, list)).toList(),
+      children: lists.map((list) => _buildListCard(repo, list)).toList(),
     );
   }
 
@@ -280,11 +385,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
     final items = repo.itemsOf(list.id);
     final done = repo.doneCountOf(list.id);
 
-    return Container(
+    return Card(
       margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
+      color: AppColors.surface,
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: AppColors.border),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Theme(
@@ -316,28 +423,36 @@ class _NotebookScreenState extends State<NotebookScreen> {
             ],
           ),
           children: [
-            ...items.map((item) => ListTile(
-                  dense: true,
-                  onTap: () => context.read<NotebookRepository>().toggleItem(item),
-                  leading: Icon(
-                    item.done ? Icons.check_box : Icons.check_box_outline_blank,
-                    size: 20,
-                    color: item.done ? AppColors.green : AppColors.textDim,
+            ...items.map(
+              (item) => ListTile(
+                dense: true,
+                onTap: () => context.read<NotebookRepository>().toggleItem(item),
+                leading: Icon(
+                  item.done ? Icons.check_box : Icons.check_box_outline_blank,
+                  size: 20,
+                  color: item.done ? AppColors.green : AppColors.textDim,
+                ),
+                title: Text(
+                  item.title,
+                  style: TextStyle(
+                    color: item.done ? AppColors.textDim : AppColors.text,
+                    fontSize: 14,
+                    decoration: item.done ? TextDecoration.lineThrough : null,
+                    decorationColor: AppColors.textDim,
                   ),
-                  title: Text(
-                    item.title,
-                    style: TextStyle(
-                      color: item.done ? AppColors.textDim : AppColors.text,
-                      fontSize: 14,
-                      decoration: item.done ? TextDecoration.lineThrough : null,
-                      decorationColor: AppColors.textDim,
-                    ),
-                  ),
-                  trailing: IconButton(
-                    icon: Icon(Icons.close, size: 16, color: AppColors.textDim),
-                    onPressed: () => context.read<NotebookRepository>().removeItem(item),
-                  ),
-                )),
+                ),
+                trailing: PopupMenuButton<String>(
+                  tooltip: 'Действия с пунктом',
+                  icon: const Icon(Icons.more_horiz_rounded),
+                  itemBuilder: (_) => [const PopupMenuItem(value: 'remove', child: Text('Удалить пункт'))],
+                  onSelected: (_) async {
+                    if (await confirmDelete(context, item.title) && mounted) {
+                      await context.read<NotebookRepository>().removeItem(item);
+                    }
+                  },
+                ),
+              ),
+            ),
             TextButton.icon(
               onPressed: () => _addItem(list),
               icon: const Icon(Icons.add, size: 18),

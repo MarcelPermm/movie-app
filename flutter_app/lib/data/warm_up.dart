@@ -57,25 +57,52 @@ Future<void> refreshSections(BuildContext context, Set<String> groups) async {
     throw ApiException('Есть неотправленные записи');
   }
   await LocalStore.invalidate(uid, groups);
-  var failed = false;
+  const labels = {
+    'cinema': 'Кино',
+    'tasks': 'Задачи',
+    'money': 'Деньги',
+    'notes': 'Тетрадь',
+    'books': 'Книги',
+    'goals': 'Цели',
+    'wishlist': 'Желания',
+  };
+  String group(LocalFirstRepository repo) => switch (repo) {
+    BudgetRepository() || TripRepository() => 'money',
+    TaskRepository() => 'tasks',
+    GoalRepository() || WeekGoalRepository() => 'goals',
+    NotebookRepository() => 'notes',
+    BookRepository() => 'books',
+    WishlistRepository() => 'wishlist',
+    _ => 'cinema',
+  };
+  final failed = <String>{};
   for (int i = 0; i < jobs.length && current(); i += 2) {
     await Future.wait(
       jobs.entries.skip(i).take(2).map((entry) async {
         final repo = entry.key;
+        for (int n = 0; n < 30 && repo.syncing && current(); n++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        if (!current()) return;
         if (repo.syncing) {
-          failed = true;
+          failed.add(group(repo));
           return;
         }
         try {
           await entry.value();
-          if (repo.lastError != null) failed = true;
+          if (repo.lastError != null) failed.add(group(repo));
         } on Object {
-          failed = true;
+          failed.add(group(repo));
         }
       }),
     );
   }
-  if (failed) throw ApiException('Не все разделы обновлены');
+  if (!current()) return;
+  session.syncProblems.value = {
+    ...session.syncProblems.value.difference(groups.map((k) => labels[k] ?? k).toSet()),
+    ...failed.map((k) => labels[k] ?? k),
+  };
+  if (failed.isNotEmpty) throw ApiException('Не все разделы обновлены');
 }
 
 /// Освежить разделы при запуске и при возврате в приложение.
@@ -104,15 +131,11 @@ Future<void> warmUp(BuildContext context) async {
     context.read<ProfileRepository>().load,
   ];
 
-  Future<void> safe(Future<void> Function() load) =>
-      load().catchError((Object _) {});
+  Future<void> safe(Future<void> Function() load) => load().catchError((Object _) {});
 
   // Второй заход не ждёт дольше пары секунд: если сервер просыпается,
   // всё равно встанем в одну очередь.
-  await Future.any([
-    Future.wait(today.map(safe)),
-    Future<void>.delayed(const Duration(seconds: 2)),
-  ]);
+  await Future.any([Future.wait(today.map(safe)), Future<void>.delayed(const Duration(seconds: 2))]);
   for (final load in rest) {
     unawaited(safe(load));
   }

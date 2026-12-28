@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../data/budget_repository.dart';
 import '../data/budget_plan.dart';
 import '../core/local_ledger.dart';
+import '../core/organizer.dart' show allowRemoval;
 import '../data/trip_repository.dart';
 import '../models/budget.dart';
 import '../models/json.dart';
@@ -34,7 +35,15 @@ class _BudgetScreenState extends State<BudgetScreen> {
   _Bucket? _filter;
   bool _allCategories = false;
   bool _allDays = false;
+  bool _analytics = false;
+  final _scroll = ScrollController();
   String? _day;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -47,6 +56,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
   void _shiftMonth(int delta) {
     _expandedTrips.clear();
     _allDays = false;
+    _analytics = false;
     _filter = null;
     _day = null;
     context.read<BudgetRepository>().shiftMonth(delta);
@@ -89,6 +99,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final repo = context.watch<BudgetRepository>();
     final month = repo.month;
     final lines = repo.tripLines;
+    final pending = repo.session.ledger.pendingReviewCount;
     final spent = centsByCategoryOf(repo.expenses);
     final categories = {for (final c in repo.categories) c.id: c};
     final slices = _distribution(repo, spent, categories);
@@ -101,17 +112,21 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
     return PlannerPage(
       title: 'Бюджет',
-      subtitle: repo.session.ledger.readError ? 'Не удалось прочитать локальные расходы' :
-          repo.lastError == null ? null : 'Данные могут быть неполными · повторить в меню',
+      subtitle: repo.session.ledger.readError
+          ? 'Не удалось прочитать локальные расходы'
+          : repo.lastError == null
+          ? null
+          : 'Данные могут быть неполными · повторить в меню',
       actionLabel: 'Новая трата',
       onAdd: () => _addExpense(categoryId: selected?.bucket.categoryId),
       tools: [
-        if (repo.session.ledger.review.isNotEmpty)
+        if (repo.session.ledger.review.isNotEmpty && MediaQuery.sizeOf(context).width >= 810)
           IconButton(
-            tooltip: 'На сверке · ${repo.session.ledger.review.length}',
-            onPressed: () => showStatementReview(context, repo.session.ledger.review),
+            tooltip: pending > 0 ? 'На сверке · $pending' : 'История сверки',
+            onPressed: () => showStatementReview(context, repo),
             icon: Badge(
-              label: Text('${repo.session.ledger.review.length}'),
+              isLabelVisible: pending > 0,
+              label: Text('$pending'),
               backgroundColor: AppColors.gold,
               textColor: AppColors.onGold,
               child: const Icon(Icons.receipt_long_outlined, size: 21),
@@ -127,22 +142,31 @@ class _BudgetScreenState extends State<BudgetScreen> {
           icon: const Icon(Icons.more_horiz),
           onSelected: (value) {
             if (value == 'reload') repo.load(forceRefresh: true);
-            if (value=='sync') repo.session.syncBudget?.call();
+            if (value == 'sync') repo.session.syncBudget?.call();
             if (value == 'plan') _planMonth(repo);
             if (value == 'resetLimits') _resetLimits(repo);
             if (value == 'category') _addCategory();
-            if (value == 'review') showStatementReview(context, repo.session.ledger.review);
+            if (value == 'review') showStatementReview(context, repo);
             if (value == 'clear') _clearMonth();
           },
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'reload', child: Text('Обновить расходы')),
             PopupMenuItem(value: 'plan', child: Text(planTitle(nextBudgetMonth(DateTime.now())))),
-            if(repo.session.syncBudget!=null)
-              PopupMenuItem(value:'sync', child:ValueListenableBuilder<String>(
-                valueListenable:repo.session.budgetStatus,
-                builder:(_,status,_)=>Row(mainAxisSize:MainAxisSize.min,children:[
-                  const Icon(Icons.sync_rounded,size:18),const SizedBox(width:8),Flexible(child:Text(status))])
-              )),
+            if (repo.session.syncBudget != null)
+              PopupMenuItem(
+                value: 'sync',
+                child: ValueListenableBuilder<String>(
+                  valueListenable: repo.session.budgetStatus,
+                  builder: (_, status, _) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.sync_rounded, size: 18),
+                      const SizedBox(width: 8),
+                      Flexible(child: Text(status)),
+                    ],
+                  ),
+                ),
+              ),
             if (repo.activeLimits.entries.isNotEmpty)
               const PopupMenuItem(value: 'resetLimits', child: Text('Вернуть общие лимиты')),
             if (repo.session.ledger.review.isNotEmpty)
@@ -171,7 +195,15 @@ class _BudgetScreenState extends State<BudgetScreen> {
             onSelect: select,
             wide: wide,
           );
-          final expenses = _buildExpenses(repo, categories, slices, selected, select);
+          final expenses = _buildExpenses(
+            repo,
+            categories,
+            slices,
+            selected,
+            select,
+            compact: !wide,
+            chart: chart,
+          );
           final plans = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -184,6 +216,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
             backgroundColor: AppColors.sheet,
             onRefresh: repo.refresh,
             child: ListView(
+              controller: _scroll,
               key: ValueKey(month),
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.only(bottom: 96),
@@ -210,9 +243,22 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   ),
                 ] else ...[
                   balance,
-                  if (slices.isNotEmpty) ...[SizedBox(height: gap), chart],
                   SizedBox(height: gap),
                   expenses,
+                  if (repo.session.ledger.review.isNotEmpty) ...[
+                    SizedBox(height: gap),
+                    Material(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.medium),
+                      clipBehavior: Clip.antiAlias,
+                      child: ListTile(
+                        leading: Icon(Icons.receipt_long_outlined, color: AppColors.gold),
+                        title: Text(pending > 0 ? 'На сверке · $pending' : 'История сверки'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => showStatementReview(context, repo),
+                      ),
+                    ),
+                  ],
                   SizedBox(height: gap),
                   plans,
                 ],
@@ -560,8 +606,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
     Map<int, BudgetCategory> categories,
     List<_Slice> slices,
     _Slice? selected,
-    ValueChanged<_Slice?> select,
-  ) {
+    ValueChanged<_Slice?> select, {
+    required bool compact,
+    required Widget chart,
+  }) {
     final grouped = repo.entriesGrouped;
     if (selected != null) {
       for (final day in grouped.values) {
@@ -577,13 +625,23 @@ class _BudgetScreenState extends State<BudgetScreen> {
     };
     final active = totals.containsKey(_day) ? _day : null;
     if (active != null) grouped.removeWhere((key, _) => key != active);
+    final recent = compact && !_allDays && active == null;
+    final entries = grouped.values.expand((e) => e);
+    final other = slices.where((s) => !s.bucket.trip && s.bucket.categoryId == null).firstOrNull;
+    final calendar = _SpendCalendar(
+      month: repo.month,
+      totals: totals,
+      active: active,
+      accent: selected?.color ?? AppColors.gold,
+      onChanged: (d) => setState(() => _day = d),
+    );
     return PlannerPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Expanded(child: Text('История трат', style: AppText.display(21))),
+              Expanded(child: Text(recent ? 'Последние траты' : 'История трат', style: AppText.display(21))),
               if (slices.isNotEmpty)
                 PopupMenuButton<_Slice>(
                   tooltip: 'Фильтр по категории',
@@ -610,6 +668,15 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 ),
             ],
           ),
+          if (compact && other != null && selected == null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => select(other),
+                icon: const Icon(Icons.label_outline, size: 16),
+                label: const Text('Без категории'),
+              ),
+            ),
           if (selected != null)
             Row(
               children: [
@@ -629,14 +696,18 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 ),
               ],
             ),
-          if (totals.length > 1)
-            _SpendCalendar(
-              month: repo.month,
-              totals: totals,
-              active: active,
-              accent: selected?.color ?? AppColors.gold,
-              onChanged: (date) => setState(() => _day = date),
+          if (active != null || selected != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => select(null),
+                icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+                label: Text(active == null ? 'Показать все' : '${_dayLabel(active)} · Показать все'),
+              ),
             ),
+          if (!compact && totals.length > 1) calendar,
+          if (recent)
+            for (final entry in entries.take(3)) _buildExpenseTile(repo, entry, recent: true),
           if (grouped.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 20),
@@ -654,40 +725,56 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 ],
               ),
             ),
-          for (final day in grouped.entries.take(_allDays ? grouped.length : 3)) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 16, bottom: 6),
-              child: Row(
-                children: [
-                  Expanded(child: Text(_dayLabel(day.key), style: kEyebrowStyle)),
-                  Expanded(
-                    child: Text(
-                      formatCents(day.value.fold<int>(0, (sum, e) => sum + e.cents)),
-                      textAlign: TextAlign.end,
-                      style: TextStyle(color: AppColors.textDim, fontSize: 12, fontWeight: FontWeight.w600),
+          if (!recent)
+            for (final day in grouped.entries.take(_allDays ? grouped.length : 3)) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 16, bottom: 6),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(_dayLabel(day.key), style: kEyebrowStyle)),
+                    Expanded(
+                      child: Text(
+                        formatCents(day.value.fold<int>(0, (sum, e) => sum + e.cents)),
+                        textAlign: TextAlign.end,
+                        style: TextStyle(color: AppColors.textDim, fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            for (final entry in day.value) _buildExpenseTile(repo, entry),
-          ],
-          if (grouped.length > 3)
+              for (final entry in day.value) _buildExpenseTile(repo, entry),
+            ],
+          if (compact ? active == null && entries.length > 3 : grouped.length > 3)
             TextButton.icon(
               onPressed: () => setState(() => _allDays = !_allDays),
               icon: Icon(_allDays ? Icons.expand_less : Icons.expand_more, size: 18),
               label: Text(_allDays ? 'Свернуть' : 'Все траты за месяц'),
             ),
+          if (compact && slices.isNotEmpty) ...[
+            const Divider(height: 12),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                TextButton.icon(
+                  onPressed: () => setState(() => _analytics = !_analytics),
+                  icon: Icon(_analytics ? Icons.expand_less : Icons.insert_chart_outlined, size: 19),
+                  label: Text(_analytics ? 'Скрыть аналитику' : 'Аналитика'),
+                ),
+              ],
+            ),
+            if (_analytics) ...[if (totals.length > 1) calendar, const SizedBox(height: 10), chart],
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildExpenseTile(BudgetRepository repo, BudgetEntry entry) {
+  Widget _buildExpenseTile(BudgetRepository repo, BudgetEntry entry, {bool recent = false}) {
     final own = entry.own;
     final trip = entry.trip;
     final category = repo.categoryById(own?.categoryId);
     final detail = [
+      if (recent) _dayLabel(entry.date),
       if (trip != null)
         repo.tripLabelOf(trip.tripId, fallback: trip.tripName)
       else
@@ -699,6 +786,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
     return Dismissible(
       key: ValueKey(own == null ? 'trip-expense-${trip!.expense.id}' : 'expense-${own.id}'),
       direction: DismissDirection.endToStart,
+      confirmDismiss: (_) => allowRemoval(context, own?.label ?? trip!.expense.label),
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
@@ -737,7 +825,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     ),
                     Text(
                       detail,
-                      maxLines: 1,
+                      maxLines: recent ? 2 : 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: trip != null ? AppColors.blue : AppColors.textDim,
@@ -756,6 +844,13 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                 ),
               ),
+              if (own != null)
+                IconButton(
+                  tooltip: 'Повторить трату',
+                  icon: const Icon(Icons.replay_rounded, size: 19),
+                  color: AppColors.textDim,
+                  onPressed: () => _addExpense(categoryId: category?.id, merchant: own.merchant),
+                ),
             ],
           ),
         ),
@@ -910,7 +1005,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
     _syncTrips(spending.tripId);
   }
 
-  Future<void> _addExpense({int? categoryId}) async {
+  Future<void> _addExpense({int? categoryId, String? merchant}) async {
     final repo = context.read<BudgetRepository>();
     final targets = _tripTargets(repo);
 
@@ -921,6 +1016,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
       builder: (_) => _ExpenseSheet(
         repo: repo,
         presetCategoryId: categoryId,
+        presetMerchant: merchant,
         // Месяц открыт не текущий — логичнее подставить его первое число,
         // чем сегодняшнюю дату из другого месяца.
         initialDate: _defaultDate(repo),
@@ -929,6 +1025,13 @@ class _BudgetScreenState extends State<BudgetScreen> {
     );
     if (result == null || !mounted) return;
 
+    setState(() {
+      _filter = null;
+      _day = null;
+      _allDays = false;
+      _analytics = false;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     if (result.tripId != null) {
       await _saveToTrip(result, targets);
       return;
@@ -1119,6 +1222,7 @@ class _ExpenseSheet extends StatefulWidget {
   final TripSpending? initialTrip;
 
   final int? presetCategoryId;
+  final String? presetMerchant;
   final DateTime? initialDate;
 
   /// Поездки и города, к которым можно отнести трату.
@@ -1129,6 +1233,7 @@ class _ExpenseSheet extends StatefulWidget {
     this.initial,
     this.initialTrip,
     this.presetCategoryId,
+    this.presetMerchant,
     this.initialDate,
     this.tripTargets = const [],
   });
@@ -1145,7 +1250,7 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
         ? editableMoney(widget.initialTrip!.expense.cents)
         : '',
   );
-  late final _merchant = TextEditingController(text: widget.initial?.merchant ?? '');
+  late final _merchant = TextEditingController(text: widget.initial?.merchant ?? widget.presetMerchant ?? '');
   late final _note = TextEditingController(
     text: widget.initial?.note ?? widget.initialTrip?.expense.note ?? '',
   );
@@ -1590,7 +1695,13 @@ class _CategoryBadge extends StatelessWidget {
     final icon = trip
         ? Icons.flight_takeoff_rounded
         : switch (emoji) {
-            '🛒' => Icons.shopping_cart_outlined,
+            '🛒' || '🛍️' => Icons.shopping_cart_outlined,
+            '🥕' || '🍎' || '🥑' => Icons.local_grocery_store_outlined,
+            '☕' || '☕️' => Icons.local_cafe_outlined,
+            '🍔' || '🍕' => Icons.fastfood_outlined,
+            '🎧' => Icons.headphones_outlined,
+            '❤️' || '❤' => Icons.favorite_border_rounded,
+            '🏡' => Icons.home_outlined,
             '🍽️' => Icons.restaurant_rounded,
             '🚕' => Icons.local_taxi_outlined,
             '🏠' => Icons.home_outlined,

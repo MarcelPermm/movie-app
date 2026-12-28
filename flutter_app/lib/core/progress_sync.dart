@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:math';
-import 'package:flutter/foundation.dart';
 import 'local_store.dart';
 
 typedef ProgressMap = Map<String, dynamic>;
@@ -11,7 +10,9 @@ bool sameProgress(dynamic a, dynamic b) {
     return a.length == b.length &&
         a.keys.every((k) => b.containsKey(k) && sameProgress(a[k], b[k]));
   }
-  if (a is List && b is List) return listEquals(a, b);
+  if (a is List && b is List) {
+    return a.length==b.length && a.asMap().entries.every((e)=>sameProgress(e.value,b[e.key]));
+  }
   return a == b;
 }
 
@@ -105,6 +106,7 @@ class ProgressStore {
   ProgressMap? get base => LocalStore.readMap(_key);
   static const _keys = {
     'academy': 'academy',
+    'reading':'reading', 'practice':'practice', 'organizer':'organizer',
     'theme': 'app::theme',
     'best': 'games::best',
     'daily': 'games::word-day',

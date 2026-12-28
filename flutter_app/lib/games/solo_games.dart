@@ -122,6 +122,8 @@ class _Game2048ScreenState extends State<Game2048Screen> {
   @override
   Widget build(BuildContext context) => GameScaffold(
     title: '2048',
+    canPause: !_game.isOver,
+    confirmRestart: !_game.isOver,
     onRestart: _restart,
     body: TableControls(
       handle: (e) {
@@ -359,6 +361,8 @@ class _SnakeScreenState extends State<SnakeScreen>
   @override
   Widget build(BuildContext context) => GameScaffold(
     title: 'Змейка',
+    beforeRestart: started && !paused && !snake.dead && !snake.won ? _pause : null,
+    confirmRestart: started && !snake.dead && !snake.won,
     onRestart: _start,
     body: TableControls(
       handle: _key,
@@ -721,7 +725,7 @@ class _MinesweeperScreenState extends State<MinesweeperScreen> {
     if (_game.isOver || long && _game.open[y][x]) return;
     _cursor = null;
     _clock ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && !_game.isOver) setState(() => _seconds++);
+      if (mounted && !_game.isOver && ModalRoute.isCurrentOf(context) != false) setState(() => _seconds++);
     });
     setState(() {
       if (_game.open[y][x]) {
@@ -769,6 +773,8 @@ class _MinesweeperScreenState extends State<MinesweeperScreen> {
     final best = BestScore.get(_bestKey);
     return GameScaffold(
       title: 'Сапёр',
+      canPause: !_game.isOver,
+      confirmRestart: !_game.isOver,
       onRestart: _restart,
       body: TableControls(
         handle: _key,
@@ -951,7 +957,7 @@ class _SudokuScreenState extends State<SudokuScreen> {
       _done = false;
     });
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && !_done) setState(() => _seconds++);
+      if (mounted && !_done && ModalRoute.isCurrentOf(context) != false) setState(() => _seconds++);
     });
   }
 
@@ -1020,6 +1026,8 @@ class _SudokuScreenState extends State<SudokuScreen> {
     final best = BestScore.get('sudoku$_level');
     return GameScaffold(
       title: 'Судоку',
+      canPause: !_done,
+      confirmRestart: !_done,
       onRestart: _newGame,
       body: TableControls(
         handle: _key,
