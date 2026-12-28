@@ -16,7 +16,11 @@ String? get activeProxy => _direct ? null : _proxy;
 
 /// При смене сети существующие клиенты тоже читают текущий маршрут.
 /// Переключатель не влияет на настройки ОС или отдельный WebView плеера.
-String _route(Uri uri) => activeProxy == null ? 'DIRECT' : 'PROXY $activeProxy; DIRECT';
+String _route(Uri uri) {
+  // OfflineHost and the player wrapper exist only on this device.
+  if (uri.host == 'localhost' || InternetAddress.tryParse(uri.host)?.isLoopback == true) return 'DIRECT';
+  return activeProxy == null ? 'DIRECT' : 'PROXY $activeProxy; DIRECT';
+}
 
 Future<void> setDirect(bool enabled) async {
   if (!canChooseDirect) return;

@@ -101,7 +101,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
     return PlannerPage(
       title: 'Бюджет',
-      subtitle: repo.session.ledger.readError ? 'Не удалось прочитать локальные расходы' : null,
+      subtitle: repo.session.ledger.readError ? 'Не удалось прочитать локальные расходы' :
+          repo.lastError == null ? null : 'Данные могут быть неполными · повторить в меню',
       actionLabel: 'Новая трата',
       onAdd: () => _addExpense(categoryId: selected?.bucket.categoryId),
       tools: [
@@ -125,6 +126,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
           tooltip: 'Ещё',
           icon: const Icon(Icons.more_horiz),
           onSelected: (value) {
+            if (value == 'reload') repo.load(forceRefresh: true);
             if (value=='sync') repo.session.syncBudget?.call();
             if (value == 'plan') _planMonth(repo);
             if (value == 'resetLimits') _resetLimits(repo);
@@ -133,6 +135,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
             if (value == 'clear') _clearMonth();
           },
           itemBuilder: (_) => [
+            const PopupMenuItem(value: 'reload', child: Text('Обновить расходы')),
             PopupMenuItem(value: 'plan', child: Text(planTitle(nextBudgetMonth(DateTime.now())))),
             if(repo.session.syncBudget!=null)
               PopupMenuItem(value:'sync', child:ValueListenableBuilder<String>(

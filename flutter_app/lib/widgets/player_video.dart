@@ -6,10 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../core/ad_block.dart';
+import '../core/playback_status.dart';
 import '../core/player_host.dart';
 import '../core/player_page.dart';
+import '../core/player_preferences.dart';
 import '../learning/lesson.dart';
 import '../learning/video_captions.dart';
+import '../offline/browser_download.dart';
+import '../offline/catalog.dart';
 import 'net_image.dart';
 
 /// Один экземпляр на открытый ролик. При повороте экрана, смене режима
@@ -20,7 +24,15 @@ class PlayerVideo extends StatefulWidget {
   final String? backdrop;
   final VoidCallback onBlocked;
   final VoidCallback? onSources;
-  final ValueChanged<String>? onVideoDownload;
+  final VoidCallback? onAlternative;
+  final String? alternativeTitle;
+  final ValueChanged<PlaybackStatus>? onStatus;
+  final ValueChanged<Future<bool> Function()>? onDownloadMenu;
+  final bool diagnostic;
+  final Future<String?> Function(String)? checkAddress;
+  final Future<void> Function(VideoChoice)? onVideoDownload;
+  final ValueChanged<Uri>? onMediaRequest;
+  final VoidCallback? onPlayerReset;
   final StudyLanguage? language;
   final bool hold;
   final ValueChanged<VideoCaption?>? onCaption;
@@ -28,11 +40,19 @@ class PlayerVideo extends StatefulWidget {
   const PlayerVideo({
     super.key,
     required this.embedUrl,
-    this.compatibilityMode=false,
+    this.compatibilityMode = false,
     this.backdrop,
     required this.onBlocked,
     this.onSources,
+    this.onAlternative,
+    this.alternativeTitle,
+    this.onStatus,
+    this.onDownloadMenu,
+    this.diagnostic = false,
+    this.checkAddress,
     this.onVideoDownload,
+    this.onMediaRequest,
+    this.onPlayerReset,
     this.language,
     this.hold = false,
     this.onCaption,
@@ -48,14 +68,69 @@ class _PlayerVideoState extends State<PlayerVideo> {
   bool _loading = true;
   bool _failed = false;
   String? _reason;
-  bool get _android => !kIsWeb && defaultTargetPlatform==TargetPlatform.android;
+  String? _hint;
+  Timer? _statusTimer;
+  PlaybackStatus? _lastStatus;
+  bool _readingStatus = false;
+  bool _menuDetected = false;
+  bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   bool get _inline => _android && !widget.compatibilityMode && embedAllowed(widget.embedUrl);
   Timer? _timer;
   int _attempt = 0;
   int _recoveries = 0;
   InAppWebViewController? _controller;
   Timer? _captions;
+  BrowserDownloads? _downloads;
   bool _polling = false;
+
+  void _monitor(InAppWebViewController controller, int attempt) {
+    _statusTimer?.cancel();
+    if (widget.onStatus == null) return;
+    _statusTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (_readingStatus || !mounted || _failed || _attempt != attempt) return;
+      _readingStatus = true;
+      try {
+        final value = await controller
+            .evaluateJavascript(source: 'window.__monkeyPlayback?.() ?? null')
+            .timeout(const Duration(seconds: 3));
+        if (!mounted || _attempt != attempt || _failed) return;
+        if (!_menuDetected && widget.onDownloadMenu != null && value == 'playing') {
+          final hasMenu = await controller
+              .evaluateJavascript(source: 'window.__monkeyDownload?.() ?? false')
+              .timeout(const Duration(seconds: 2));
+          if (!mounted || _attempt != attempt || _failed) return;
+          if (hasMenu == true) {
+            _menuDetected = true;
+            widget.onDownloadMenu?.call(() async {
+              if (!mounted || _attempt != attempt || _failed) return false;
+              try {
+                return await controller
+                        .evaluateJavascript(source: 'window.__monkeyQuality?.() ?? false')
+                        .timeout(const Duration(seconds: 2)) ==
+                    true;
+              } catch (_) {
+                return false;
+              }
+            });
+          }
+        }
+        final status = PlaybackStatus.read(value);
+        if (status == null || status == _lastStatus) return;
+        _lastStatus = status;
+        widget.onStatus?.call(status);
+        if (status.problem != null || _hint != null && status == PlaybackStatus.playing) {
+          setState(() {
+            _loading = false;
+            _hint = status.problem;
+          });
+        }
+      } catch (_) {
+        // Not all players or WebViews support status reporting.
+      } finally {
+        _readingStatus = false;
+      }
+    });
+  }
 
   @override
   void didUpdateWidget(PlayerVideo oldWidget) {
@@ -102,6 +177,8 @@ class _PlayerVideoState extends State<PlayerVideo> {
 
   @override
   void dispose() {
+    _downloads?.dispose();
+    _statusTimer?.cancel();
     _captions?.cancel();
     _controller = null;
     _timer?.cancel();
@@ -109,6 +186,12 @@ class _PlayerVideoState extends State<PlayerVideo> {
   }
 
   Future<void> _load() async {
+    _downloads?.dispose();
+    _downloads = null;
+    _statusTimer?.cancel();
+    _lastStatus = null;
+    _menuDetected = false;
+    if (_attempt > 0) widget.onPlayerReset?.call();
     _captions?.cancel();
     _controller = null;
     final attempt = ++_attempt;
@@ -120,10 +203,14 @@ class _PlayerVideoState extends State<PlayerVideo> {
         _loading = false;
         _failed = _pageUrl == null;
       });
-      if (!_failed) {
+      if (!widget.diagnostic &&
+          !_failed &&
+          _hint == null &&
+          _android &&
+          _lastStatus != PlaybackStatus.playing) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_android?'Чёрный экран? Смените режим в меню источников.':'Видео не появилось?'),
+            content: const Text('Чёрный экран? Смените режим в меню источников.'),
             action: SnackBarAction(
               label: 'Повторить',
               onPressed: () {
@@ -138,6 +225,7 @@ class _PlayerVideoState extends State<PlayerVideo> {
       _loading = true;
       _failed = false;
       _reason = null;
+      _hint = null;
       _pageUrl = null;
       _view = null;
     });
@@ -147,6 +235,21 @@ class _PlayerVideoState extends State<PlayerVideo> {
       _pageUrl = url;
       _view = _buildWebView(url, attempt);
     });
+    final check = widget.checkAddress;
+    if (check != null) {
+      final failedHost = await check(widget.embedUrl);
+      if (!mounted ||
+          attempt != _attempt ||
+          failedHost == null ||
+          _failed ||
+          _lastStatus == PlaybackStatus.playing) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _hint = 'DNS не нашёл адрес $failedHost';
+      });
+    }
   }
 
   void _onFailure(int attempt, WebResourceRequest request, String reason) {
@@ -156,10 +259,11 @@ class _PlayerVideoState extends State<PlayerVideo> {
     // Ignore failures of ad pixels, scripts, posters and other subresources.
     final frame = _wrapped && request.url.toString() == widget.embedUrl;
     if (!top && !frame) return;
+    widget.onStatus?.call(PlaybackStatus.error);
     _timer?.cancel();
     setState(() {
       _failed = true;
-      _reason=reason;
+      _reason = reason;
     });
   }
 
@@ -169,7 +273,11 @@ class _PlayerVideoState extends State<PlayerVideo> {
     final host = uri?.host.toLowerCase() ?? '';
     if (host.isEmpty) return true; // about:blank и т. п.
     final ours = Uri.parse(_pageUrl ?? widget.embedUrl).host.toLowerCase();
-    if (_wrapped) return host == ours && uri!.port == Uri.parse(_pageUrl!).port && uri.scheme==Uri.parse(_pageUrl!).scheme;
+    if (_wrapped) {
+      return host == ours &&
+          uri!.port == Uri.parse(_pageUrl!).port &&
+          uri.scheme == Uri.parse(_pageUrl!).scheme;
+    }
     return _rootDomain(host) == _rootDomain(ours);
   }
 
@@ -210,6 +318,36 @@ class _PlayerVideoState extends State<PlayerVideo> {
         fit: StackFit.expand,
         children: [
           if (!_failed && _view != null) _view!,
+          if (!_failed && _hint != null)
+            Align(
+              alignment: Alignment.topCenter,
+              child: Material(
+                color: const Color(0xff23242c),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Text(_hint!, style: const TextStyle(color: Colors.white)),
+                      ),
+                    ),
+                    if (widget.onAlternative != null)
+                      TextButton(
+                        onPressed: widget.onAlternative,
+                        child: Text('Открыть ${widget.alternativeTitle}'),
+                      )
+                    else if (widget.onSources != null)
+                      TextButton(onPressed: widget.onSources, child: const Text('Источники')),
+                    IconButton(
+                      tooltip: 'Скрыть подсказку',
+                      onPressed: () => setState(() => _hint = null),
+                      icon: const Icon(Icons.close, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           // Пока открыто меню или окно оценки, клики должны попадать
           // в Flutter, даже если под ним находится чужой iframe.
           if (kIsWeb && ModalRoute.isCurrentOf(context) == false)
@@ -228,8 +366,15 @@ class _PlayerVideoState extends State<PlayerVideo> {
                             const Icon(Icons.videocam_off_outlined, color: Colors.white70, size: 32),
                             const SizedBox(height: 10),
                             const Text('Не удалось открыть плеер'),
-                            if(_reason!=null) Padding(padding:const EdgeInsets.fromLTRB(16,6,16,4),
-                              child:Text(_reason!,textAlign:TextAlign.center,style:const TextStyle(fontSize:13,color:Colors.white70))),
+                            if (_reason != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                                child: Text(
+                                  _reason!,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 13, color: Colors.white70),
+                                ),
+                              ),
                             TextButton.icon(
                               onPressed: () {
                                 _recoveries = 0;
@@ -238,8 +383,16 @@ class _PlayerVideoState extends State<PlayerVideo> {
                               icon: const Icon(Icons.refresh_rounded),
                               label: const Text('Повторить'),
                             ),
+                            if (widget.onAlternative != null)
+                              TextButton(
+                                onPressed: widget.onAlternative,
+                                child: Text('Открыть ${widget.alternativeTitle}'),
+                              ),
                             if (widget.onSources != null)
-                              TextButton(onPressed: widget.onSources, child: const Text('Проверить источники')),
+                              TextButton(
+                                onPressed: widget.onSources,
+                                child: const Text('Проверить источники'),
+                              ),
                           ],
                         ),
                       )
@@ -259,32 +412,48 @@ class _PlayerVideoState extends State<PlayerVideo> {
     // Поэтому на Windows включаем только то, что там точно работает —
     // блокировка окон и переходов плюс скрипт на странице.
     final limited = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    final observe = (_android || limited) && (widget.onMediaRequest != null || widget.diagnostic);
 
     return InAppWebView(
       key: ValueKey(attempt),
       // Только обычная загрузка по адресу: initialData на Windows не поддержан.
       initialUrlRequest: _inline ? null : URLRequest(url: WebUri(initialUrl)),
-      initialData:_inline?InAppWebViewInitialData(data:playerPageHtml(widget.embedUrl),baseUrl:WebUri(initialUrl),
-          historyUrl:WebUri(initialUrl)):null,
-      initialUserScripts: kIsWeb || widget.onCaption == null
+      initialData: _inline
+          ? InAppWebViewInitialData(
+              data: playerPageHtml(widget.embedUrl),
+              baseUrl: WebUri(initialUrl),
+              historyUrl: WebUri(initialUrl),
+            )
+          : null,
+      initialUserScripts: kIsWeb || (widget.onCaption == null && widget.onStatus == null)
           ? null
           : UnmodifiableListView([
-              UserScript(
-                groupName: 'monkey-captions',
-                source: captionScript,
-                injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                forMainFrameOnly: false,
-              ),
+              if (widget.onStatus != null)
+                UserScript(
+                  groupName: 'monkey-playback',
+                  source:
+                      playbackStatusScript +
+                      (widget.diagnostic ? playbackProbeScript : englishCaptionsScript),
+                  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                  forMainFrameOnly: false,
+                ),
+              if (widget.onCaption != null)
+                UserScript(
+                  groupName: 'monkey-captions',
+                  source: captionScript,
+                  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                  forMainFrameOnly: false,
+                ),
             ]),
       initialSettings: InAppWebViewSettings(
         // Реклама сначала не загружается…
         // Android's native ContentBlocker checks MIME via a blocking HEAD
         // for every resource. Filter URLs locally before loading instead.
         contentBlockers: limited || _android ? const [] : AdBlock.rules,
-        useShouldInterceptRequest:_android,
-        domStorageEnabled:true,
-        javaScriptEnabled:true,
-        thirdPartyCookiesEnabled:true,
+        useShouldInterceptRequest: _android || observe,
+        domStorageEnabled: true,
+        javaScriptEnabled: true,
+        thirdPartyCookiesEnabled: true,
 
         // …потом ей запрещают открывать окна…
         javaScriptCanOpenWindowsAutomatically: false,
@@ -301,9 +470,17 @@ class _PlayerVideoState extends State<PlayerVideo> {
         // пока страница грузится. Плееру прозрачность и не нужна.
         transparentBackground: false,
         useShouldOverrideUrlLoading: true,
-        useOnDownloadStart: !limited,
+        useOnDownloadStart: !limited || widget.onVideoDownload != null || widget.diagnostic,
       ),
 
+      onWebViewCreated: (controller) {
+        if (!mounted || kIsWeb || attempt != _attempt) return;
+        _monitor(controller, attempt);
+        if (limited && widget.onVideoDownload != null) {
+          final id = controller.getViewId();
+          if (id != null) _downloads = BrowserDownloads(id, widget.onVideoDownload!);
+        }
+      },
       onLoadStop: (controller, url) async {
         if (!mounted || attempt != _attempt || _failed || !_isOurTop(url)) return;
         _timer?.cancel();
@@ -311,6 +488,10 @@ class _PlayerVideoState extends State<PlayerVideo> {
         if (!kIsWeb) {
           _controller = controller;
           if (widget.language != null) _listen();
+          // Our local page contains only the chosen full-screen iframe. The
+          // overlay cleaner can otherwise remove that frame (e.g. VidLink).
+          // Popup and navigation blocking stay active in the native WebView.
+          if (_wrapped) return;
           try {
             await controller.evaluateJavascript(source: AdBlock.tamerScript);
           } catch (_) {
@@ -318,17 +499,35 @@ class _PlayerVideoState extends State<PlayerVideo> {
           }
         }
       },
-      shouldInterceptRequest: !_android ? null : (_,request)async{
-        if(!AdBlock.blocksResource(request.url))return null;
-        return WebResourceResponse(contentType:'text/plain',contentEncoding:'utf-8',data:Uint8List(0));
+      shouldInterceptRequest: !_android && !observe
+          ? null
+          : (_, request) async {
+              if (!mounted || attempt != _attempt) return null;
+              if (_android && AdBlock.blocksResource(request.url)) {
+                return WebResourceResponse(
+                  contentType: 'text/plain',
+                  contentEncoding: 'utf-8',
+                  data: Uint8List(0),
+                );
+              }
+              if (observe && request.method == 'GET') {
+                widget.onMediaRequest?.call(request.url);
+              }
+              return null;
+            },
+      onReceivedError: (_, request, error) {
+        // WebView2 reports a cancelled popup/navigation with the CURRENT
+        // document URL. Destroying the view here also stops the working iframe.
+        if (limited && error.type == WebResourceErrorType.CANCELLED) return;
+        _onFailure(attempt, request, playerNetworkMessage(error.description));
       },
-      onReceivedError: (_, request, error) => _onFailure(attempt, request, playerNetworkMessage(error.description)),
-      onReceivedHttpError: (_, request, response) => _onFailure(attempt, request,
-        'Источник ответил HTTP ${response.statusCode??'—'}. Попробуйте другой источник.'),
+      onReceivedHttpError: (_, request, response) => _onFailure(
+        attempt,
+        request,
+        'Источник ответил HTTP ${response.statusCode ?? '—'}. Попробуйте другой источник.',
+      ),
 
-      // Попытка открыть новое окно — почти всегда реклама. На Windows после
-      // отказа плагин грузит её адрес в этот же WebView — такой переход
-      // отменяет shouldOverrideUrlLoading.
+      // Do not allow a popup to replace the currently playing video.
       onCreateWindow: (_, _) async {
         if (mounted && attempt == _attempt) widget.onBlocked();
         return false;
@@ -346,9 +545,8 @@ class _PlayerVideoState extends State<PlayerVideo> {
         // В обёртке плеер живёт внутри iframe, и верхний кадр ему не нужен:
         // любой уход окна со страницы-обёртки — реклама. Отменяем его сразу,
         // а не перезагружаем плеер потом — иначе видео начинается заново.
-        // Признака клика тут не ждём: на Windows плагин его не передаёт, а
-        // рекламное окно, от которого мы отказались в onCreateWindow, он
-        // открывает прямо в этом же WebView — тоже переходом верхнего кадра.
+        // В Windows признак клика может отсутствовать и при попытке
+        // перехода в том же окне.
         //
         // Без обёртки источник сам и есть верхний кадр: там отсекаем только
         // уход по клику, а свои редиректы плеера не трогаем.
@@ -379,10 +577,16 @@ class _PlayerVideoState extends State<PlayerVideo> {
               if (!mounted || attempt != _attempt) return;
               final url = request.url;
               final mime = request.mimeType?.split(';').first.toLowerCase();
-              if (widget.onVideoDownload != null && url.scheme == 'https' && url.userInfo.isEmpty &&
-                  (mime == 'video/mp4' || mime == 'video/webm' ||
-                      RegExp(r'\.(mp4|m4v|webm)$', caseSensitive: false).hasMatch(url.path))) {
-                widget.onVideoDownload!(url.toString());
+              if (widget.onVideoDownload != null &&
+                  url.scheme == 'https' &&
+                  url.userInfo.isEmpty &&
+                  !url.hasFragment &&
+                  url.port == 443 &&
+                  !AdBlock.blocksResource(url) &&
+                  (mime == 'video/mp4' ||
+                      mime == 'video/webm' ||
+                      RegExp(r'\.(mp4|m4v|webm|m3u8)$', caseSensitive: false).hasMatch(url.path))) {
+                await widget.onVideoDownload!(VideoChoice('Файл плеера', url.toString()));
               } else {
                 widget.onBlocked();
               }

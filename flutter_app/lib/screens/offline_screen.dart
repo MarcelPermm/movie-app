@@ -1,20 +1,43 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../core/config.dart';
 import '../core/session.dart';
+import '../offline/browser_download.dart';
+import '../offline/catalog.dart';
 import '../offline/library.dart';
+import '../offline/player_media.dart';
+import '../offline/site_download.dart';
+import '../offline/video_site.dart';
 import '../theme.dart';
+
+part 'movie_download_sheet.dart';
+part 'video_site_screen.dart';
+
+Future<void> playSavedMovie(BuildContext context, SavedMovie item) =>
+    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => _WatchOffline(item)));
 
 class OfflineScreen extends StatefulWidget {
   final String? title, videoUrl, subtitleUrl;
   final MovieFiles? library;
-  const OfflineScreen({super.key, this.title, this.videoUrl, this.subtitleUrl, this.library});
+  final bool embedded;
+  final String? mediaType;
+  const OfflineScreen({
+    super.key,
+    this.title,
+    this.videoUrl,
+    this.subtitleUrl,
+    this.library,
+    this.embedded = false,
+    this.mediaType,
+  });
   @override
   State<OfflineScreen> createState() => _OfflineScreenState();
 }
@@ -23,37 +46,46 @@ class _OfflineScreenState extends State<OfflineScreen> {
   MovieFiles? files;
   List<SavedMovie>? items;
   bool failed = false;
+  int _revision = 0;
   @override
   void initState() {
     super.initState();
+    MovieFiles.changes.addListener(_load);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _load(initial: true);
     });
   }
 
+  @override
+  void dispose() {
+    MovieFiles.changes.removeListener(_load);
+    super.dispose();
+  }
+
   Future<void> _load({bool initial = false}) async {
+    final revision = ++_revision;
     try {
       if (widget.library == null) {
         final user = context.read<Session>().userId;
         if (user == null) throw StateError('No account');
-        files = MovieFiles(Directory('${(await getApplicationSupportDirectory()).path}/offline-$user'));
+        files = await MovieFiles.forUser(user);
       } else {
         files = widget.library;
       }
       final movies = await files!.list();
-      if (!mounted) return;
+      if (!mounted || revision != _revision) return;
       setState(() {
         items = movies;
         failed = false;
       });
       if (initial && widget.title != null) _add();
     } catch (_) {
-      if (mounted) setState(() => failed = true);
+      if (mounted && revision == _revision) setState(() => failed = true);
     }
   }
 
   Future<void> _add() async {
-    final saved = await showModalBottomSheet<bool>(
+    final saved = await showModalBottomSheet<SavedMovie>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -66,8 +98,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
         track: widget.subtitleUrl,
       ),
     );
-    if (mounted) await _load();
-    if (saved == true && mounted) {
+    if (saved != null && mounted) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Видео доступно без интернета')));
@@ -89,7 +120,6 @@ class _OfflineScreenState extends State<OfflineScreen> {
     if (!mounted || confirmed != true) return;
     try {
       await files!.remove(movie);
-      if (mounted) await _load();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -100,88 +130,128 @@ class _OfflineScreenState extends State<OfflineScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Загрузки'),
-      actions: [
-        IconButton(
-          tooltip: 'Добавить видео',
-          onPressed: files == null ? null : _add,
-          icon: const Icon(Icons.add_rounded),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 740),
-          child: failed
-              ? TextButton(onPressed: _load, child: const Text('Хранилище недоступно. Повторить'))
-              : items == null
-              ? const CircularProgressIndicator()
-              : items!.isEmpty
-              ? SingleChildScrollView(
-                  padding: const EdgeInsets.all(28),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.offline_pin_rounded, size: 62, color: AppColors.gold),
-                      const SizedBox(height: 20),
-                      Text('Кино без интернета', textAlign: TextAlign.center, style: AppText.display(26)),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Сохраните фильм или серию вместе с субтитрами. Видео останется на этом устройстве.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 16, height: 1.45, color: AppColors.textDim),
-                      ),
-                      const SizedBox(height: 24),
-                      FilledButton.icon(
-                        onPressed: _add,
-                        icon: const Icon(Icons.download_rounded),
-                        label: const Text('Добавить видео'),
-                      ),
-                    ],
+  Widget build(BuildContext context) {
+    final visible = items?.where((item) {
+      if (widget.mediaType == null) return true;
+      if (item.mediaKey == null) return true;
+      return item.mediaKey!.startsWith('tv/') == (widget.mediaType == 'tv');
+    }).toList();
+    return Scaffold(
+      backgroundColor: widget.embedded ? Colors.transparent : null,
+      appBar: AppBar(
+        automaticallyImplyLeading: !widget.embedded,
+        centerTitle: false,
+        title: widget.embedded
+            ? Row(
+                children: [
+                  Icon(Icons.offline_pin_rounded, color: AppColors.gold, size: 20),
+                  const SizedBox(width: 9),
+                  Flexible(
+                    child: Text(
+                      'На устройстве${visible == null ? '' : ' · ${visible.length}'}',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                    ),
                   ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: items!.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (_, i) {
-                    final m = items![i];
-                    return Material(
-                      color: AppColors.surfaceHigh,
-                      borderRadius: BorderRadius.circular(19),
-                      clipBehavior: Clip.antiAlias,
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.fromLTRB(15, 9, 5, 9),
-                        leading: Icon(Icons.play_circle_fill_rounded, size: 42, color: AppColors.gold),
-                        title: Text(m.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        subtitle: Text([m.size, if (m.captions) 'Субтитры'].join('  ·  ')),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(builder: (_) => _WatchOffline(m)),
+                ],
+              )
+            : const Text('Загрузки'),
+        actions: [
+          IconButton(
+            tooltip: 'Добавить видео',
+            onPressed: files == null ? null : _add,
+            icon: const Icon(Icons.add_rounded),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 740),
+            child: failed
+                ? TextButton(onPressed: _load, child: const Text('Хранилище недоступно. Повторить'))
+                : visible == null
+                ? const CircularProgressIndicator()
+                : visible.isEmpty
+                ? SingleChildScrollView(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.offline_pin_rounded, size: 62, color: AppColors.gold),
+                        const SizedBox(height: 20),
+                        Text(
+                          widget.mediaType == 'tv' ? 'Сериалы без интернета' : 'Кино без интернета',
+                          textAlign: TextAlign.center,
+                          style: AppText.display(26),
                         ),
-                        trailing: IconButton(
-                          tooltip: 'Удалить загрузку',
-                          onPressed: () => _delete(m),
-                          icon: const Icon(Icons.delete_outline_rounded),
+                        const SizedBox(height: 10),
+                        Text(
+                          widget.embedded
+                              ? 'Нажмите «Скачать» в карточке фильма или у нужной серии. Видео и субтитры останутся на этом устройстве.'
+                              : 'Сохраните фильм или серию вместе с субтитрами. Видео останется на этом устройстве.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 16, height: 1.45, color: AppColors.textDim),
                         ),
-                      ),
-                    );
-                  },
-                ),
+                        const SizedBox(height: 24),
+                        FilledButton.icon(
+                          onPressed: _add,
+                          icon: const Icon(Icons.download_rounded),
+                          label: const Text('Добавить видео'),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: visible.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (_, i) {
+                      final m = visible[i];
+                      return Material(
+                        color: AppColors.surfaceHigh,
+                        borderRadius: BorderRadius.circular(19),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.fromLTRB(15, 9, 5, 9),
+                          leading: Icon(Icons.play_circle_fill_rounded, size: 42, color: AppColors.gold),
+                          title: Text(m.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          subtitle: Text([m.size, if (m.captions) m.languages].join('  ·  ')),
+                          onTap: () => playSavedMovie(context, m),
+                          trailing: IconButton(
+                            tooltip: 'Удалить загрузку',
+                            onPressed: () => _delete(m),
+                            icon: const Icon(Icons.delete_outline_rounded),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _AddMovie extends StatefulWidget {
+  final DownloadTarget? target;
   final MovieFiles library;
   final String title;
-  final String? url, track;
-  const _AddMovie({required this.library, required this.title, this.url, this.track});
+  final String? url, track, mediaKey;
+  final List<CaptionChoice> suggestions;
+  final bool searching;
+  final VoidCallback? back;
+  const _AddMovie({
+    this.target,
+    required this.library,
+    required this.title,
+    this.url,
+    this.track,
+    this.mediaKey,
+    this.suggestions = const [],
+    this.searching = false,
+    this.back,
+  });
   @override
   State<_AddMovie> createState() => _AddMovieState();
 }
@@ -192,14 +262,49 @@ class _AddMovieState extends State<_AddMovie> {
   late final track = TextEditingController(text: widget.track);
   late bool remote = widget.url != null;
   MovieTransfer? transfer;
+  SiteDownload? lookup;
+  final selected = <CaptionChoice>{};
   XFile? video, sub;
   int bytes = 0;
   int? total;
   String? message;
   bool get active => transfer != null;
+  (VideoSite, Uri)? get siteLink => remote ? VideoSite.parse(link.text) : null;
+  DownloadOffer? found;
+  VideoChoice? choice;
+  bool pickedLanguage = false;
+  List<CaptionChoice> get suggestions => remote && found != null
+      ? DownloadResults(subtitles: widget.suggestions).forOffer(found!)
+      : widget.suggestions;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshLanguages();
+  }
+
+  @override
+  void didUpdateWidget(_AddMovie oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!active && oldWidget.suggestions != widget.suggestions) _refreshLanguages();
+  }
+
+  void _refreshLanguages() {
+    final wanted = selected.map((t) => t.language).toSet();
+    if (!pickedLanguage && sub == null && track.text.trim().isEmpty) {
+      wanted.add('en');
+    }
+    final options = suggestions;
+    selected.clear();
+    for (final lang in wanted) {
+      final match = options.where((s) => s.language == lang).firstOrNull;
+      if (match != null) selected.add(match);
+    }
+  }
 
   @override
   void dispose() {
+    lookup?.cancel();
     transfer?.cancel();
     for (final c in [title, link, track]) {
       c.dispose();
@@ -224,6 +329,7 @@ class _AddMovieState extends State<_AddMovie> {
       setState(() {
         message = null;
         if (captions) {
+          pickedLanguage = true;
           sub = file;
         } else {
           video = file;
@@ -236,13 +342,58 @@ class _AddMovieState extends State<_AddMovie> {
   }
 
   Future<void> _save() async {
-    if (active) return;
-    final source = remote ? link.text.trim() : video;
+    if (active || lookup != null) return;
+    final source = remote ? (choice is SiteVideo ? choice : choice?.url ?? link.text.trim()) : video;
     if (source == null || source == '') {
       setState(() => message = 'Укажите видео.');
       return;
     }
-    final subtitles = sub ?? (track.text.trim().isEmpty ? null : track.text.trim());
+    final sitePage = siteLink;
+    if (sitePage != null && choice == null) {
+      final (site, page) = sitePage;
+      final target = widget.target ?? DownloadTarget(0, title.text);
+      final task = SiteDownload();
+      if (task.available) {
+        setState(() {
+          lookup = task;
+          message = null;
+        });
+        try {
+          final result = await task.lookup(site, page, target);
+          if (!mounted || task != lookup) return;
+          setState(() {
+            found = result;
+            _refreshLanguages();
+            if (result != null) {
+              choice = result.videos.where((v) => v.title == '720p').firstOrNull ?? result.videos.first;
+            } else {
+              message = 'Сервис не предложил открытый MP4. Проверьте ссылку или выберите другую запись.';
+            }
+          });
+        } on FormatException catch (e) {
+          if (mounted && task == lookup) setState(() => message = e.message);
+        } catch (_) {
+          if (mounted && task == lookup) {
+            setState(() => message = 'Не удалось проверить запись. Попробуйте ещё раз.');
+          }
+        } finally {
+          if (mounted && task == lookup) setState(() => lookup = null);
+        }
+        return;
+      }
+      final offer = await _pickSite(context, site, target, page: page);
+      if (!mounted || offer == null) return;
+      setState(() {
+        found = offer;
+        _refreshLanguages();
+        choice = offer.videos.first;
+        message = null;
+      });
+      return;
+    }
+    final subtitles = selected.isEmpty
+        ? sub ?? (!remote || track.text.trim().isEmpty ? null : track.text.trim())
+        : null;
     final job = MovieTransfer();
     setState(() {
       transfer = job;
@@ -252,11 +403,15 @@ class _AddMovieState extends State<_AddMovie> {
     });
     final watch = Stopwatch()..start();
     try {
-      await job.save(
+      final saved = await job.save(
         widget.library,
         title: title.text,
         video: source,
+        source: sitePage == null ? VideoSource.commons : VideoSource.player,
+        expectedMinutes: widget.target?.minutes,
+        mediaKey: widget.mediaKey,
         subtitles: subtitles,
+        tracks: selected.toList(),
         progress: (n, len) {
           if (!mounted || watch.elapsedMilliseconds < 160) return;
           watch.reset();
@@ -266,7 +421,7 @@ class _AddMovieState extends State<_AddMovie> {
           });
         },
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, saved);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -299,6 +454,16 @@ class _AddMovieState extends State<_AddMovie> {
 
     Widget url(TextEditingController c, String label) => TextField(
       controller: c,
+      onChanged: c == link
+          ? (_) => setState(() {
+              lookup?.cancel();
+              lookup = null;
+              message = null;
+              found = null;
+              choice = null;
+              _refreshLanguages();
+            })
+          : null,
       keyboardType: TextInputType.url,
       autocorrect: false,
       enableSuggestions: false,
@@ -315,7 +480,17 @@ class _AddMovieState extends State<_AddMovie> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('Сохранить для поездки', style: AppText.display(23, height: 1.2)),
+                Row(
+                  children: [
+                    if (widget.back != null && !active)
+                      IconButton(
+                        onPressed: widget.back,
+                        tooltip: 'К результатам',
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      ),
+                    Expanded(child: Text('Сохранить для поездки', style: AppText.display(23, height: 1.2))),
+                  ],
+                ),
                 const SizedBox(height: 14),
                 if (!active) ...[
                   SegmentedButton<bool>(
@@ -326,7 +501,10 @@ class _AddMovieState extends State<_AddMovie> {
                     showSelectedIcon: false,
                     selected: {remote},
                     onSelectionChanged: (s) => setState(() {
+                      lookup?.cancel();
+                      lookup = null;
                       remote = s.first;
+                      _refreshLanguages();
                       message = null;
                     }),
                   ),
@@ -336,17 +514,66 @@ class _AddMovieState extends State<_AddMovie> {
                     decoration: const InputDecoration(labelText: 'Название фильма или серии'),
                   ),
                   const SizedBox(height: 10),
-                  if (remote) url(link, 'Прямая ссылка на MP4 или WebM') else choose(false),
+                  if (remote) url(link, 'Ссылка на видео или файл') else choose(false),
+                  if (remote && lookup != null) ...[
+                    const SizedBox(height: 10),
+                    const LinearProgressIndicator(),
+                    const Text('Проверяем качество видео…'),
+                  ],
+                  if (remote && found != null)
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final option in found!.videos)
+                          ChoiceChip(
+                            label: Text(option.title),
+                            selected: option == choice,
+                            onSelected: (_) => setState(() => choice = option),
+                          ),
+                      ],
+                    ),
                   const SizedBox(height: 14),
                   const Text('Субтитры · по желанию'),
-                  if (sub == null && remote) ...[
+                  if (widget.searching) const LinearProgressIndicator(),
+                  if (suggestions.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      suggestions.any((s) => s.external)
+                          ? 'Дорожки с облаком из OpenSubtitles. Таймкоды могут отличаться.'
+                          : 'Текстовые дорожки из выбранного видео',
+                      style: TextStyle(fontSize: 13, color: AppColors.textDim),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final s in suggestions)
+                          FilterChip(
+                            avatar: s.external ? const Icon(Icons.cloud_outlined, size: 16) : null,
+                            label: Text(s.title),
+                            selected: selected.contains(s),
+                            onSelected: (yes) => setState(() {
+                              pickedLanguage = true;
+                              if (yes) {
+                                selected.add(s);
+                                sub = null;
+                                track.clear();
+                              } else {
+                                selected.remove(s);
+                              }
+                              message = null;
+                            }),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (selected.isEmpty && sub == null && remote) ...[
                     const SizedBox(height: 8),
                     url(track, 'Ссылка на SRT или VTT'),
                   ],
                   const SizedBox(height: 6),
-                  if (sub == null)
-                    choose(true)
-                  else
+                  if (selected.isEmpty && sub == null) choose(true),
+                  if (selected.isEmpty && sub != null)
                     Row(
                       children: [
                         Expanded(child: choose(true)),
@@ -363,7 +590,7 @@ class _AddMovieState extends State<_AddMovie> {
                   const SizedBox(height: 8),
                   Text(
                     remote
-                        ? 'Сохраняйте только разрешённые для скачивания файлы. Ссылка на страницу плеера или защищённый поток не подойдёт.'
+                        ? 'Вставьте ссылку на VK Видео, RUTUBE, ОК Видео, Dailymotion или на файл MP4, WebM, M3U8. Сохраняйте только разрешённые для скачивания видео.'
                         : 'Видео и субтитры скопируются в приложение. Удаление приложения удалит и загрузки.',
                     style: TextStyle(fontSize: 13, color: AppColors.textDim, height: 1.35),
                   ),
@@ -383,10 +610,27 @@ class _AddMovieState extends State<_AddMovie> {
                   ),
                 const SizedBox(height: 16),
                 FilledButton(
-                  onPressed: active ? transfer!.cancel : _save,
+                  onPressed: active
+                      ? transfer!.cancel
+                      : lookup != null
+                      ? () {
+                          lookup?.cancel();
+                          setState(() => lookup = null);
+                        }
+                      : widget.searching &&
+                            !pickedLanguage &&
+                            selected.isEmpty &&
+                            track.text.trim().isEmpty &&
+                            (siteLink == null || choice != null)
+                      ? null
+                      : _save,
                   child: Text(
                     active
                         ? 'Отменить загрузку'
+                        : lookup != null
+                        ? 'Отменить проверку'
+                        : siteLink != null && choice == null
+                        ? 'Проверить в ${siteLink!.$1.title}'
                         : remote
                         ? 'Скачать'
                         : 'Сохранить',
@@ -410,6 +654,7 @@ class _WatchOffline extends StatefulWidget {
 
 class _WatchOfflineState extends State<_WatchOffline> {
   OfflineHost? host;
+  InAppWebViewController? player;
   String? error;
   @override
   void initState() {
@@ -430,6 +675,91 @@ class _WatchOfflineState extends State<_WatchOffline> {
     }
   }
 
+  Future<void> _captions() async {
+    final local = host, controller = player;
+    if (local == null || controller == null) return;
+    var track = local.track;
+    var delay = local.delay;
+    final choices = widget.movie.availableTracks;
+    final accepted = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: AppColors.sheet,
+      constraints: const BoxConstraints(maxWidth: 500),
+      builder: (sheet) => StatefulBuilder(
+        builder: (context, update) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Субтитры', style: AppText.display(23)),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (var i = -1; i < choices.length; i++)
+                      ChoiceChip(
+                        label: Text(i < 0 ? 'Выкл.' : choices[i].label),
+                        selected: track == i,
+                        onSelected: (_) => update(() => track = i),
+                      ),
+                  ],
+                ),
+                if (track >= 0) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Сдвиг · ${delay > 0 ? '+' : ''}${(delay / 1000).toStringAsFixed(1)} с',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Минус покажет текст раньше, плюс — позже.',
+                    style: TextStyle(color: AppColors.textDim),
+                  ),
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    children: [
+                      for (final step in [-1000, -100, 0, 100, 1000])
+                        TextButton(
+                          onPressed: () => update(() {
+                            delay = step == 0 ? 0 : (delay + step).clamp(-60000, 60000);
+                          }),
+                          child: Text(switch (step) {
+                            -1000 => '−1',
+                            -100 => '−0,1',
+                            100 => '+0,1',
+                            1000 => '+1',
+                            _ => 'Сброс',
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                FilledButton(onPressed: () => Navigator.pop(sheet, true), child: const Text('Применить')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || accepted != true) return;
+    try {
+      await local.setCaptions(track, delay);
+      if (mounted) await controller.evaluateJavascript(source: local.applyCaptions);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Не удалось настроить субтитры')));
+      }
+    }
+  }
+
   @override
   void dispose() {
     host?.close();
@@ -443,6 +773,20 @@ class _WatchOfflineState extends State<_WatchOffline> {
       backgroundColor: Colors.black,
       foregroundColor: Colors.white,
       title: Text(widget.movie.title),
+      actions: [
+        if (widget.movie.captions && host != null)
+          IconButton(
+            tooltip: 'Язык и сдвиг субтитров',
+            onPressed: _captions,
+            icon: const Icon(Icons.closed_caption_outlined),
+          ),
+        if (widget.movie.sourceFile != null)
+          IconButton(
+            tooltip: 'Источник и лицензия',
+            icon: const Icon(Icons.info_outline_rounded),
+            onPressed: () => _credits(context, widget.movie.source.credits(widget.movie.sourceFile!)),
+          ),
+      ],
     ),
     body: SafeArea(
       child: error != null
@@ -452,6 +796,7 @@ class _WatchOfflineState extends State<_WatchOffline> {
           : host == null
           ? const Center(child: CircularProgressIndicator())
           : InAppWebView(
+              onWebViewCreated: (controller) => player = controller,
               initialUrlRequest: URLRequest(url: WebUri(host!.url)),
               initialSettings: InAppWebViewSettings(
                 mediaPlaybackRequiresUserGesture: false,

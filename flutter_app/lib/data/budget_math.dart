@@ -85,9 +85,9 @@ List<TripBudgetLine> buildTripLines({
           TripCityLine(
             city: c,
             plan: c.plannedTotal,
-            spent: own
+              spent: (own
                 .where((t) => t.tripId == c.id)
-                .fold(0, (sum, t) => sum + t.expense.amount),
+                  .fold<int>(0, (sum, t) => sum + t.expense.cents) / 100).round(),
           ),
       ],
       categoryCents: Map.fromEntries(

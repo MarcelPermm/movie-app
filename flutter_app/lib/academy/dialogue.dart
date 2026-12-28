@@ -510,6 +510,15 @@ class _DialogueScreenState extends State<DialogueScreen> {
   );
 
   Widget _note(FeedbackTurn turn) {
+    if (!turn.hasFeedback) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 14, top: 4, bottom: 18),
+        child: Text(
+          'Эту фразу не удалось проверить. Можно продолжить разговор.',
+          style: TextStyle(color: AppColors.textDim, height: 1.4),
+        ),
+      );
+    }
     final fixed = turn.correction.isNotEmpty;
     return Container(
       margin: const EdgeInsets.only(bottom: 18, top: 4),

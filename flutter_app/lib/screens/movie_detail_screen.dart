@@ -12,6 +12,8 @@ import '../data/movie_repository.dart';
 import '../data/series_repository.dart';
 import '../models/movie.dart';
 import '../models/movie_details.dart';
+import '../offline/catalog.dart';
+import '../offline/library.dart';
 import '../theme.dart';
 import '../widgets/episode_card.dart';
 import '../widgets/net_image.dart';
@@ -23,7 +25,9 @@ import 'offline_screen.dart';
 /// Карточка фильма или сериала — то же, что модалка на сайте.
 class MovieDetailScreen extends StatefulWidget {
   final Movie movie;
-  const MovieDetailScreen({super.key, required this.movie});
+  final MovieFiles? library;
+  final DownloadCatalog Function()? downloadCatalog;
+  const MovieDetailScreen({super.key, required this.movie, this.library, this.downloadCatalog});
 
   @override
   State<MovieDetailScreen> createState() => _MovieDetailScreenState();
@@ -37,6 +41,10 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
   int _season = 1;
   int? _playingEpisode;
   String _source = Config.defaultWatchSource;
+  final _saved = <String, SavedMovie>{};
+  MovieFiles? _library;
+  int _libraryEpoch = 0;
+  bool _openingDownload = false;
 
   final _scroll = ScrollController();
   final _ratingKey = GlobalKey<_RatingBlockState>();
@@ -58,6 +66,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb) _loadDownloads();
     if (_mediaType == 'tv') {
       // Сериал открывается там, где остановились: сезон, серия и источник.
       final series = context.read<SeriesRepository>();
@@ -75,6 +84,96 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
       });
     }
     _load();
+  }
+
+  Future<void> _loadDownloads() async {
+    final epoch = ++_libraryEpoch;
+    final uid = context.read<MovieRepository>().session.userId;
+    if (uid == null && widget.library == null) return;
+    try {
+      final files = widget.library ?? await MovieFiles.forUser(uid!);
+      final movies = await files.list();
+      if (!mounted || epoch != _libraryEpoch || context.read<MovieRepository>().session.userId != uid) return;
+      setState(() {
+        _library = files;
+        _saved.clear();
+        for (final movie in movies) {
+          if (movie.mediaKey != null) _saved.putIfAbsent(movie.mediaKey!, () => movie);
+        }
+      });
+    } catch (_) {
+      // The online player remains available when storage is inaccessible.
+    }
+  }
+
+  DownloadTarget _target([int? episode]) {
+    final movie = _details?.movie ?? widget.movie;
+    if (!movie.isTv) {
+      return DownloadTarget(
+        movie.id,
+        movie.title,
+        minutes: _details?.runtime,
+        originalTitle: _details?.originalTitle,
+        year: movie.releaseYear,
+        imdbId: _details?.imdbId,
+      );
+    }
+    final last = episode == null ? context.read<SeriesRepository>().progressOf(movie.id) : null;
+    final season = last?.season ?? _season;
+    final number = episode ?? last?.episode ?? _playingEpisode ?? 1;
+    final current = season == _season ? _episodes.where((e) => e.episodeNumber == number).firstOrNull : null;
+    return DownloadTarget(
+      movie.id,
+      movie.title,
+      originalTitle: _details?.originalTitle,
+      imdbId: _details?.imdbId,
+      year: int.tryParse(current?.year ?? ''),
+      season: season,
+      episode: number,
+      minutes: current?.runtime,
+    );
+  }
+
+  Future<void> _download([int? episode]) async {
+    if (_openingDownload) return;
+    _openingDownload = true;
+    final target = _target(episode);
+    try {
+      if (_library == null) await _loadDownloads();
+      if (!mounted) return;
+      final library = _library;
+      if (library == null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Не удалось открыть хранилище загрузок.')));
+        return;
+      }
+      final saved = _saved[target.key];
+      if (saved != null && await saved.video.exists()) {
+        if (mounted) await playSavedMovie(context, saved);
+        return;
+      }
+      if (!mounted) return;
+      final supportsDetection = !kIsWeb &&
+          (Theme.of(context).platform == TargetPlatform.windows ||
+              Theme.of(context).platform == TargetPlatform.android);
+      final result = await showMovieDownload(
+        context,
+        target: target,
+        library: library,
+        catalog: widget.downloadCatalog,
+        watch: () => _openPlayer(episode: episode),
+        findOriginal: supportsDetection
+            ? (source) => _openPlayer(episode: episode, findDownload: true, provider: source)
+            : null,
+        findInPlayer: supportsDetection
+            ? () => _openPlayer(episode: episode, findDownload: true)
+            : null,
+      );
+      if (mounted && result != null) setState(() => _saved[target.key] = result);
+    } finally {
+      _openingDownload = false;
+    }
   }
 
   /// Отметить серию просмотренной (или снять отметку).
@@ -218,17 +317,6 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
           ),
         ),
         actions: [
-          if (!kIsWeb)
-            IconButton(
-              style: _toolbarButton,
-              tooltip: 'Сохранить для поездки',
-              icon: const Icon(Icons.download_rounded),
-              onPressed: () => Navigator.push(context, MaterialPageRoute<void>(
-                builder: (_) => OfflineScreen(title: movie.isTv
-                    ? '${movie.title} · Сезон $_season · Серия ${_playingEpisode ?? 1}'
-                    : movie.title),
-              )),
-            ),
           if (movie.isTv) _buildFollowButton(),
           if (!PlayerScreen.isSupported && _error == null)
             PopupMenuButton<String>(
@@ -239,11 +327,8 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
               onSelected: (value) => setState(() => _source = value),
               itemBuilder: (_) => Config.watchSources.entries
                   .map(
-                    (e) => CheckedPopupMenuItem(
-                      value: e.key,
-                      checked: e.key == _source,
-                      child: Text(e.value),
-                    ),
+                    (e) =>
+                        CheckedPopupMenuItem(value: e.key, checked: e.key == _source, child: Text(e.value)),
                   )
                   .toList(),
             ),
@@ -263,7 +348,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
               child: Padding(
                 padding: EdgeInsets.only(
                   left: 62,
-                  right: 12 + (kIsWeb ? 0 : 48) + (movie.isTv ? 48 : 0) + (PlayerScreen.isSupported ? 0.0 : 48.0),
+                  right: 12 + (movie.isTv ? 48 : 0) + (PlayerScreen.isSupported ? 0.0 : 48.0),
                 ),
                 child: Align(
                   alignment: Alignment.centerLeft,
@@ -302,11 +387,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
                           _buildActions(movie),
                           const SizedBox(height: 16),
                           if (hasEpisodes) _buildTabs(),
-                          Visibility(
-                            visible: !showSeries,
-                            maintainState: true,
-                            child: _buildInfo(details),
-                          ),
+                          Visibility(visible: !showSeries, maintainState: true, child: _buildInfo(details)),
                           if (showSeries) _buildSeasonHeader(details),
                         ],
                       ),
@@ -354,6 +435,12 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
               style: TextStyle(color: AppColors.red),
             ),
             const SizedBox(height: 16),
+            if (!kIsWeb && _saved.containsKey(_target().key))
+              FilledButton.icon(
+                onPressed: () => _download(),
+                icon: const Icon(Icons.offline_pin_rounded),
+                label: const Text('Смотреть офлайн'),
+              ),
             FilledButton.icon(
               onPressed: () {
                 setState(() => _error = null);
@@ -403,10 +490,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
               if (details?.imdbRating != null)
                 _Score('IMDb', details!.imdbRating!, details.imdbVoteCount ?? 0),
               if (movie.genres.isNotEmpty)
-                Text(
-                  movie.genres.join('  ·  '),
-                  style: TextStyle(color: AppColors.textDim, fontSize: 13),
-                ),
+                Text(movie.genres.join('  ·  '), style: TextStyle(color: AppColors.textDim, fontSize: 13)),
             ],
           ),
         ],
@@ -518,6 +602,19 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
 
   Widget _buildPlayButtons() {
     final label = _watchLabel;
+    final target = _target();
+    final saved = _saved.containsKey(target.key);
+    final download = FilledButton.icon(
+      onPressed: () => _download(),
+      icon: Icon(saved ? Icons.offline_pin_rounded : Icons.download_rounded, size: 21),
+      label: Text(saved ? 'Смотреть офлайн' : 'Скачать', textAlign: TextAlign.center),
+      style: FilledButton.styleFrom(
+        foregroundColor: saved ? AppColors.green : AppColors.text,
+        backgroundColor: AppColors.surfaceHigh,
+        minimumSize: const Size(0, 52),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      ),
+    );
     final watch = FilledButton.icon(
       onPressed: _openPlayer,
       icon: const Icon(Icons.play_arrow_rounded, size: 26),
@@ -543,16 +640,71 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
     return LayoutBuilder(
       builder: (context, box) {
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final required = label == 'Смотреть' ? 308 : 378;
+        if (!kIsWeb &&
+            !saved &&
+            label == 'Смотреть' &&
+            box.maxWidth >= 340 * scale &&
+            box.maxWidth < 460 * scale) {
+          Widget small(String title, IconData icon, VoidCallback? action, {bool primary = false}) {
+            return Expanded(
+              flex: primary ? 12 : 10,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  foregroundColor: primary ? AppColors.onGold : AppColors.text,
+                  backgroundColor: primary ? AppColors.gold : AppColors.surfaceHigh,
+                  minimumSize: const Size(0, 52),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                ),
+                onPressed: action,
+                label: Text(title, style: const TextStyle(fontSize: 14)),
+                icon: Icon(icon, size: 18),
+              ),
+            );
+          }
+
+          return Row(
+            children: [
+              small(label, Icons.play_arrow_rounded, _openPlayer, primary: true),
+              const SizedBox(width: 6),
+              small('Скачать', Icons.download_rounded, () => _download()),
+              const SizedBox(width: 6),
+              small('Трейлер', Icons.movie_creation_outlined, _loadingTrailer ? null : _openTrailer),
+            ],
+          );
+        }
+        final required =
+            (label == 'Смотреть' ? 310 : 410) +
+            (kIsWeb
+                ? 0
+                : saved
+                ? 216
+                : 150);
         if (box.maxWidth < required * scale) {
+          final row = box.maxWidth >= (saved ? 360 : 292) * scale;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [watch, const SizedBox(height: 8), trailer],
+            children: [
+              watch,
+              const SizedBox(height: 8),
+              if (!kIsWeb && row)
+                Row(
+                  children: [
+                    Expanded(child: download),
+                    const SizedBox(width: 8),
+                    Expanded(child: trailer),
+                  ],
+                )
+              else ...[
+                if (!kIsWeb) ...[download, const SizedBox(height: 8)],
+                trailer,
+              ],
+            ],
           );
         }
         return Row(
           children: [
             if (box.maxWidth < 520) Expanded(child: watch) else watch,
+            if (!kIsWeb) ...[const SizedBox(width: 10), download],
             const SizedBox(width: 10),
             trailer,
           ],
@@ -582,20 +734,15 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
             label: Text(inList ? 'В списке' : 'К просмотру'),
           ),
           TextButton.icon(
-            onPressed: () => watched
-                ? repo.removeFromWatched(movie.id, mediaType: _mediaType)
-                : repo.markWatched(movie),
+            onPressed: () =>
+                watched ? repo.removeFromWatched(movie.id, mediaType: _mediaType) : repo.markWatched(movie),
             style: TextButton.styleFrom(foregroundColor: watched ? AppColors.green : AppColors.textDim),
-            icon: Icon(
-              watched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
-              size: 20,
-            ),
+            icon: Icon(watched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded, size: 20),
             label: Text(watched ? 'Просмотрено' : 'Уже смотрел'),
           ),
           IconButton(
             tooltip: hidden ? 'Вернуть в рекомендации' : 'Больше не предлагать',
-            onPressed: () =>
-                hidden ? repo.undismiss(movie.id, mediaType: _mediaType) : repo.dismiss(movie),
+            onPressed: () => hidden ? repo.undismiss(movie.id, mediaType: _mediaType) : repo.dismiss(movie),
             icon: Icon(
               hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined,
               size: 20,
@@ -717,11 +864,8 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
               // связано и что ещё можно посмотреть.
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => PersonScreen(
-                    personId: person.id,
-                    name: person.name,
-                    profilePath: person.profilePath,
-                  ),
+                  builder: (_) =>
+                      PersonScreen(personId: person.id, name: person.name, profilePath: person.profilePath),
                 ),
               ),
               child: Column(
@@ -777,9 +921,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
   Widget _buildSeasonHeader(MovieDetails details) {
     final series = context.watch<SeriesRepository>();
     final total = _episodes.length;
-    final seen = _episodes
-        .where((e) => series.isSeen(widget.movie.id, _season, e.episodeNumber))
-        .length;
+    final seen = _episodes.where((e) => series.isSeen(widget.movie.id, _season, e.episodeNumber)).length;
     final allSeen = total > 0 && seen == total;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -816,9 +958,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Flexible(
-                      child: Text('Сезон $_season', style: Theme.of(context).textTheme.titleSmall),
-                    ),
+                    Flexible(child: Text('Сезон $_season', style: Theme.of(context).textTheme.titleSmall)),
                     const SizedBox(width: 8),
                     const Icon(Icons.expand_more_rounded, size: 20),
                   ],
@@ -826,10 +966,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
               ),
             ),
             if (total > 0) ...[
-              Text(
-                '$seen из $total',
-                style: TextStyle(color: allSeen ? AppColors.green : AppColors.textDim),
-              ),
+              Text('$seen из $total', style: TextStyle(color: allSeen ? AppColors.green : AppColors.textDim)),
               TextButton.icon(
                 onPressed: () => _toggleSeason(!allSeen),
                 icon: Icon(allSeen ? Icons.remove_done_rounded : Icons.done_all_rounded, size: 19),
@@ -892,6 +1029,8 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
                   watched: series.isSeen(id, _season, episode.episodeNumber),
                   onToggleWatched: () => _toggleEpisode(episode),
                   onPlay: () => _openPlayer(episode: episode.episodeNumber),
+                  onDownload: kIsWeb ? null : () => _download(episode.episodeNumber),
+                  downloaded: _saved.containsKey(_target(episode.episodeNumber).key),
                 ),
               ),
           ],
@@ -928,7 +1067,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
   ///
   /// Там, где встроенного WebView нет (Linux), остаётся прежнее поведение —
   /// внешний браузер: лучше открыть у соседа, чем не открыть вовсе.
-  Future<void> _openPlayer({int? episode}) async {
+  Future<void> _openPlayer({int? episode, bool findDownload = false, String? provider}) async {
     // Главная кнопка у начатого сериала — «Продолжить»: она ведёт на
     // запомненную серию, даже если в списке сейчас выбран другой сезон.
     final last = episode == null && _mediaType == 'tv'
@@ -960,31 +1099,37 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
       );
     }
 
-    remember(selectedSeason, selectedEpisode, _source);
+    final initialSource = provider ?? _source;
+    if (!findDownload) remember(selectedSeason, selectedEpisode, initialSource);
 
     if (PlayerScreen.isSupported) {
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => PlayerScreen(
             tmdbId: widget.movie.id,
+            findDownload: findDownload,
             mediaType: _mediaType,
-            source: _source,
+            originalTitle: _details?.originalTitle,
+            imdbId: _details?.imdbId,
+            minutes: _details?.runtime,
+            source: initialSource,
             title: widget.movie.title,
             season: selectedSeason,
             episode: selectedEpisode,
             movie:
                 _ratingKey.currentState?.savedMovie ??
                 movie.copyWith(rating: _details?.userRating, review: _details?.userReview),
-            onPlaybackChanged: remember,
+            onPlaybackChanged: findDownload ? null : remember,
             onRated: (rating) => _ratingKey.currentState?.updateRating(rating),
           ),
         ),
       );
+      if (mounted && !kIsWeb) _loadDownloads();
       return;
     }
 
     final url = Config.embedUrl(
-      _source,
+      initialSource,
       _mediaType,
       widget.movie.id,
       season: selectedSeason,
@@ -992,9 +1137,7 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
     );
     final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     if (!ok && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Не удалось открыть плеер')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не удалось открыть плеер')));
     }
   }
 
@@ -1119,11 +1262,7 @@ class _RatingBlockState extends State<_RatingBlock> {
     final rating = _rating;
     if (rating == null) return;
     final review = _review.text.trim();
-    await context.read<MovieRepository>().rate(
-      widget.movie,
-      rating,
-      review: review.isEmpty ? null : review,
-    );
+    await context.read<MovieRepository>().rate(widget.movie, rating, review: review.isEmpty ? null : review);
     if (!mounted) return;
     setState(() {
       _savedRating = rating;

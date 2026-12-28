@@ -29,31 +29,41 @@ class Config {
 
   /// Источники плеера.
   ///
-  /// Первые три — те же адреса, что на сайте: там они работают, потому что
-  /// встроены в iframe. Приложение встраивает их так же (core/player_page.dart).
-  /// Остальные — актуальные адреса из Streambert
-  /// (github.com/truelockmc/streambert, src/utils/api.js), про запас.
+  /// The providers handle audio and caption selection inside their own players.
+  /// Keep older keys for users resuming an existing show.
+  static const originalSources = {
+    'vidsrc_sh': 'VidSrc · .sh',
+    '2embed': '2Embed',
+    'vidlink': 'VidLink',
+    'vidsrc': 'VidSrc · .to',
+    'vidfast': 'VidFast',
+  };
+
   static const watchSources = {
-    'vidsrc': 'VidSrc',
+    ...originalSources,
     'vsembed': 'VidSrc · vsembed.su',
     'videasy': 'Videasy',
-    '2embed': '2Embed',
     'videasy_to': 'Videasy · .to',
     'vidking': 'Vidking',
   };
 
-  static const defaultWatchSource = 'vidsrc';
+  static const defaultWatchSource = 'vidsrc_sh';
+
+  /// Quick switching cycles through the tested providers. Keep every other
+  /// source in the menu, including legacy keys saved with a series.
+  static String nextWatchSource(String current) => switch (current) {
+    'vidsrc_sh' => '2embed',
+    '2embed' => 'vidlink',
+    _ => defaultWatchSource,
+  };
 
   /// Ссылка на плеер конкретной серии или фильма.
-  static String embedUrl(
-    String source,
-    String mediaType,
-    int tmdbId, {
-    int season = 1,
-    int episode = 1,
-  }) {
+  static String embedUrl(String source, String mediaType, int tmdbId, {int season = 1, int episode = 1}) {
     final isTv = mediaType == 'tv';
+    final path = isTv ? 'tv/$tmdbId/$season/$episode' : 'movie/$tmdbId';
     switch (source) {
+      case 'vidfast':
+        return 'https://vidfast.vc/$path?autoPlay=false';
       case 'videasy':
         return isTv
             ? 'https://player.videasy.net/tv/$tmdbId/$season/$episode'
@@ -75,10 +85,12 @@ class Config {
             ? 'https://www.vidking.net/embed/tv/$tmdbId/$season/$episode?autoPlay=true'
             : 'https://www.vidking.net/embed/movie/$tmdbId?autoPlay=true';
       case 'vidsrc':
+        return 'https://vidsrc.to/embed/$path';
+      case 'vidlink':
+        return 'https://vidlink.pro/$path?autoplay=false';
+      case 'vidsrc_sh':
       default:
-        return isTv
-            ? 'https://vidsrc.to/embed/tv/$tmdbId/$season/$episode'
-            : 'https://vidsrc.to/embed/movie/$tmdbId';
+        return 'https://vidsrc.sh/embed/$path';
     }
   }
 

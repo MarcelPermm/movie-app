@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
 Directory? _androidStorage;
+String? classicUsername() => null;
 Future<void> initLedgerStorage() async {
   if (Platform.isAndroid) _androidStorage = await getApplicationSupportDirectory();
 }

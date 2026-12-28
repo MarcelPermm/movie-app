@@ -68,6 +68,7 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 include(study_webview.cmake)
+include(player_webview.cmake)
 
 
 # === Installation ===

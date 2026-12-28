@@ -69,6 +69,13 @@ class Academy extends ChangeNotifier {
   Academy(int? user, {this.clock = DateTime.now}) {
     open(user);
     Lesson.bankRevision.addListener(_reloadBank);
+    LocalStore.progressInstalled.addListener(_reloadProgress);
+  }
+
+  void _reloadProgress() {
+    if (_user == null || !_alive) return;
+    _data = LocalStore.readMap(_key) ?? {};
+    _reloadBank();
   }
 
   String get _key => 'academy::u$_user';
@@ -362,6 +369,7 @@ class Academy extends ChangeNotifier {
     _alive = false;
     _midnight?.cancel();
     Lesson.bankRevision.removeListener(_reloadBank);
+    LocalStore.progressInstalled.removeListener(_reloadProgress);
     super.dispose();
   }
 }

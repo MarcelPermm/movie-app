@@ -111,6 +111,7 @@ class Episode {
 class MovieDetails {
   final Movie movie;
   final String? originalTitle;
+  final String? imdbId;
   final int? runtime;
   final double? imdbRating;
   final int? imdbVoteCount;
@@ -128,6 +129,7 @@ class MovieDetails {
   const MovieDetails({
     required this.movie,
     this.originalTitle,
+    this.imdbId,
     this.runtime,
     this.imdbRating,
     this.imdbVoteCount,
@@ -162,6 +164,7 @@ class MovieDetails {
     return MovieDetails(
       movie: Movie.fromJson({...j, 'media_type': mediaType}),
       originalTitle: asStringOrNull(j['original_title'] ?? j['original_name']),
+      imdbId: asStringOrNull(j['imdb_id']),
       runtime: asIntOrNull(j['runtime']),
       imdbRating: asDoubleOrNull(j['imdb_rating']),
       imdbVoteCount: asIntOrNull(j['imdb_vote_count']),

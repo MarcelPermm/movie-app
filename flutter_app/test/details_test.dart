@@ -142,7 +142,22 @@ void main() {
     });
 
     test('неизвестный источник не ломает ссылку, а падает на источник по умолчанию', () {
-      expect(Config.embedUrl('нет-такого', 'movie', 1), contains('vidsrc.to'));
+      expect(Config.embedUrl('нет-такого', 'movie', 1), Config.embedUrl(Config.defaultWatchSource, 'movie', 1));
+    });
+    test('Оригинальная дорожка открывает нужный фильм и конкретную серию', () {
+      for (final item in const {
+        'vidsrc_sh': 'https://vidsrc.sh/embed',
+        'vidlink': 'https://vidlink.pro',
+        'vidfast': 'https://vidfast.vc',
+      }.entries) {
+        final movie = Config.embedUrl(item.key, 'movie', 522402);
+        final show = Config.embedUrl(item.key, 'tv', 37680, season: 3, episode: 6);
+        expect(movie.split('?').first, '${item.value}/movie/522402');
+        expect(show.split('?').first, '${item.value}/tv/37680/3/6');
+        expect(embedAllowed(show), isTrue);
+        final host = Uri.parse(show).host;
+        expect(embedAllowed(show.replaceFirst(host, '$host.evil.org')), isFalse);
+      }
     });
   });
 

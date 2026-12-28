@@ -170,7 +170,14 @@ class Lesson extends ChangeNotifier {
   }
 
   final int user;
-  Lesson(this.user);
+  Lesson(this.user) {
+    LocalStore.progressInstalled.addListener(_installed);
+  }
+  void _installed(){
+    if (_disposed) return;
+    _readBank();
+    notifyListeners();
+  }
   StudyLanguage language = StudyLanguage.en;
   Lexicon? lexicon;
   bool loading = false, failed = false;
@@ -199,15 +206,7 @@ class Lesson extends ChangeNotifier {
     loading = true;
     failed = false;
     lexicon = null;
-    _bank.clear();
-    _missed.clear();
-    for (final row in bank(user, language)) {
-      final word = row['word'], meaning = row['meaning'];
-      if (word is String && meaning is String) {
-        _bank[word] = StudyWord(word, meaning);
-        if (row['missed'] == true) _missed.add(word);
-      }
-    }
+    _readBank();
     notifyListeners();
     try {
       final result = await Lexicon.load(lang);
@@ -218,6 +217,18 @@ class Lesson extends ChangeNotifier {
     if (!_disposed && _version == v) {
       loading = false;
       notifyListeners();
+    }
+  }
+
+  void _readBank() {
+    _bank.clear();
+    _missed.clear();
+    for (final row in bank(user, language)) {
+      final word = row['word'], meaning = row['meaning'];
+      if (word is String && meaning is String) {
+        _bank[word] = StudyWord(word, meaning);
+        if (row['missed'] == true) _missed.add(word);
+      }
     }
   }
 
@@ -289,6 +300,7 @@ class Lesson extends ChangeNotifier {
 
   @override
   void dispose() {
+    LocalStore.progressInstalled.removeListener(_installed);
     _disposed = true;
     super.dispose();
   }

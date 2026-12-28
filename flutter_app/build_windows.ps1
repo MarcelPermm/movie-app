@@ -125,7 +125,8 @@ Get-Process -Name ($ExeName -replace '\.exe$', '') -ErrorAction SilentlyContinue
 # Continue: в Windows PowerShell перенаправленный stderr иначе станет исключением.
 function Invoke-Build {
   $ErrorActionPreference = 'Continue'
-  flutter build windows --release 2>&1 | Tee-Object -Variable log | ForEach-Object { "$_" } | Out-Host
+  # Полный шрифт значков, чтобы при повторной сборке не остался старый набор.
+  flutter build windows --release --no-tree-shake-icons 2>&1 | Tee-Object -Variable log | ForEach-Object { "$_" } | Out-Host
   $script:buildLog = ($log | ForEach-Object { "$_" }) -join "`n"
   return $LASTEXITCODE
 }
@@ -147,7 +148,7 @@ if (-not (Test-Path (Join-Path $Release $ExeName))) { Fail "Сборка про�
 # Копируем всю папку: рядом с .exe лежат .dll и data — без них не запустится.
 Step "Кладу программу в $Dist"
 New-Item -ItemType Directory -Force $Dist | Out-Null
-robocopy $Release $Dist /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $Release $Dist /MIR /XD movie-tools /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Fail "Не удалось скопировать файлы в $Dist (robocopy $LASTEXITCODE)" }
 $global:LASTEXITCODE = 0
 $exe = Join-Path $Dist $ExeName

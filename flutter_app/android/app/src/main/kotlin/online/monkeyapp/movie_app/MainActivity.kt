@@ -17,6 +17,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "monkey/offline/tools")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "prepare") {
+                    result.notImplemented()
+                } else {
+                    OfflineTools.prepare(applicationContext, call.arguments == true, result)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "monkey/academy/speech")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

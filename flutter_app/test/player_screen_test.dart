@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:movie_app/core/api_client.dart';
 import 'package:movie_app/core/local_store.dart';
+import 'package:movie_app/core/playback_status.dart';
 import 'package:movie_app/core/player_host.dart';
 import 'package:movie_app/core/session.dart';
 import 'package:movie_app/data/discover_repository.dart';
@@ -38,7 +39,18 @@ class _WebView extends PlatformInAppWebViewWidget {
   T controllerFromPlatform<T>(PlatformInAppWebViewController controller) => throw UnimplementedError();
 }
 
-class _Controller extends Fake implements InAppWebViewController {}
+class _Controller extends Fake implements InAppWebViewController {
+  @override
+  dynamic getViewId() => 41;
+  final scripts = <String>[];
+  String? playback;
+  @override
+  Future<dynamic> evaluateJavascript({required String source, ContentWorld? contentWorld}) async {
+    scripts.add(source);
+    if (source.contains('__monkeyPlayback')) return playback;
+    return null;
+  }
+}
 
 class _Api extends ApiClient {
   _Api(super.session);
@@ -112,6 +124,8 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(390, 844),
     String type = 'tv',
+    String? source,
+    Future<String?> Function(String)? checkAddress,
     double scale = 1,
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -134,6 +148,8 @@ void main() {
           ),
           home: PlayerScreen(
             tmdbId: 4,
+            source: source,
+            checkAddress: checkAddress,
             title: title,
             mediaType: type,
             youtubeId: type == 'trailer' ? 'test' : null,
@@ -157,6 +173,81 @@ void main() {
   }
 
   final view = find.byType(InAppWebView);
+
+  testWidgets('Кнопка загрузки открывает меню качества VidSrc и забывает его при смене источника', (
+    tester,
+  ) async {
+    await render(tester, size: const Size(1280, 780));
+    final current = tester.widget<PlayerVideo>(find.byType(PlayerVideo));
+    expect(current.embedUrl, contains('vidsrc.sh/embed/tv/4/1/1'));
+    int clicks = 0;
+    current.onDownloadMenu!(() async {
+      clicks++;
+      return true;
+    });
+    await tester.pump();
+    await tap(tester, find.byTooltip('Скачать через VidSrc · английские субтитры'));
+    expect(clicks, 1);
+    await tap(tester, find.byTooltip('Сменить источник · 2Embed'));
+    expect(find.byTooltip('Скачать через VidSrc · английские субтитры'), findsNothing);
+    expect(find.byTooltip('Скачать фильм или серию'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Диагностика проверяет нужную серию и различает запуск и меню скачивания', (tester) async {
+    await render(tester, size: const Size(1280, 780));
+    final current = tester.widget<PlayerVideo>(find.byType(PlayerVideo));
+    current.onSources!();
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerVideo), findsOneWidget);
+    await tap(tester, find.text('Проверить запуск на всех'));
+    final preview = find.byWidgetPredicate((widget) => widget is PlayerVideo && widget.diagnostic);
+    final first = tester.widget<PlayerVideo>(preview);
+    expect(first.embedUrl, contains('vidsrc.sh/embed/tv/4/1/1'));
+    first.onDownloadMenu!(() async => true);
+    await tester.pump();
+    expect(find.textContaining('Есть кнопка в плеере'), findsOneWidget);
+    expect(find.text('Видео воспроизводилось'), findsNothing);
+    first.onStatus!(PlaybackStatus.playing);
+    await tester.pumpAndSettle();
+    expect(find.text('Видео воспроизводилось'), findsOneWidget);
+    expect(tester.widget<PlayerVideo>(preview).embedUrl, contains('2embed.cc/embedtv/4&s=1&e=1'));
+    await tap(tester, find.text('Остановить проверку'));
+    expect(preview, findsNothing);
+    expect(changes, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Встроенный плеер замечает видео и забывает ссылку при смене источника', (tester) async {
+    await render(tester, size: const Size(1180, 760));
+    final params = tester.widget<InAppWebView>(view).platform.params;
+    expect(params.initialSettings!.useShouldInterceptRequest, isTrue);
+    Future<void> request(String path, {String method = 'GET'}) async {
+      await params.shouldInterceptRequest!(
+        _Controller(),
+        WebResourceRequest(
+          url: WebUri('https://cdn.example.org/$path'),
+          method: method,
+          isForMainFrame: false,
+        ),
+      );
+      await tester.pump();
+    }
+
+    await request('ads/banner.mp4');
+    await request('movie.mp4', method: 'POST');
+    await request('subtitles.en.vtt');
+    expect(find.byTooltip('Скачать из плеера'), findsNothing);
+    await request('master.m3u8');
+    expect(find.byTooltip('Скачать из плеера'), findsOneWidget);
+    await tap(tester, find.byTooltip('Источник видео'));
+    await tap(tester, find.widgetWithText(CheckedPopupMenuItem<String>, '2Embed'));
+    expect(find.byTooltip('Скачать из плеера'), findsNothing);
+    await request('old.mp4');
+    expect(find.byTooltip('Скачать из плеера'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows, TargetPlatform.android}));
 
   testWidgets('Наведение, избранное, тест по концу серии и возврат без потери плеера', (tester) async {
     await tester.runAsync(() => Lexicon.load(StudyLanguage.en));
@@ -209,7 +300,7 @@ void main() {
     await tap(tester, find.text('Следующая'));
     expect(find.text('Как переводится слово?'), findsOneWidget);
     await tap(tester, find.byTooltip('Закрыть тест'));
-    expect(changes.last, (1, 2, 'vidsrc'));
+    expect(changes.last, (1, 2, 'vidsrc_sh'));
     expect(find.text('Cómo'), findsNothing);
     expect(tester.state<StudyBarState>(find.byType(StudyBar)).lesson.count, 0);
     await tester.pumpWidget(const SizedBox());
@@ -251,6 +342,80 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('WebView2 сохраняет плеер после отмены рекламного перехода', (tester) async {
+    await render(tester);
+    final params = tester.widget<InAppWebView>(view).platform.params;
+    final url = params.initialUrlRequest!.url!;
+    final controller = _Controller();
+    final before = tester.state(view);
+    params.onLoadStop!(controller, url);
+    await tester.pump();
+    expect(controller.scripts.any((source) => source.contains('stripOverlays')), isFalse);
+    final blocked = await params.shouldOverrideUrlLoading!(
+      controller,
+      NavigationAction(request: URLRequest(url: WebUri('https://ads.example.org/out')), isForMainFrame: true),
+    );
+    expect(blocked, NavigationActionPolicy.CANCEL);
+    final request = WebResourceRequest(url: url, isForMainFrame: true);
+    params.onReceivedError!(
+      controller,
+      request,
+      WebResourceError(type: WebResourceErrorType.CANCELLED, description: 'The operation was canceled.'),
+    );
+    await tester.pump();
+    expect(tester.state(view), same(before));
+    expect(find.text('Не удалось открыть плеер'), findsNothing);
+    params.onReceivedError!(
+      controller,
+      request,
+      WebResourceError(type: WebResourceErrorType.TIMEOUT, description: 'ERR_TIMED_OUT'),
+    );
+    await tester.pump();
+    expect(find.text('Не удалось открыть плеер'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Подсказка при сбое пропадает при старте видео и не переключает его без нажатия', (
+    tester,
+  ) async {
+    await render(tester, size: const Size(1280, 780));
+    final params = tester.widget<InAppWebView>(view).platform.params;
+    final controller = _Controller()..playback = 'unavailable';
+    params.onWebViewCreated!(controller);
+    params.onLoadStop!(controller, params.initialUrlRequest!.url!);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('Открыть 2Embed'), findsOneWidget);
+    expect(changes, isEmpty);
+    controller.playback = 'playing';
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('Открыть 2Embed'), findsNothing);
+    controller.playback = 'stalled';
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    await tap(tester, find.text('Открыть 2Embed'));
+    expect(changes, [(1, 1, '2embed')]);
+    await tap(tester, find.byTooltip('Сменить источник · VidLink'));
+    expect(changes.last, (1, 1, 'vidlink'));
+    await tap(tester, find.byTooltip('Сменить источник · VidSrc · .sh'));
+    expect(changes.last, (1, 1, 'vidsrc_sh'));
+    final current = tester.state(view);
+    final player = tester.widget<PlayerVideo>(find.byType(PlayerVideo));
+    player.onBlocked();
+    player.onBlocked();
+    await tester.pump();
+    expect(find.textContaining('нажми ▶ ещё раз'), findsOneWidget);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('нажми ▶ ещё раз'), findsNothing);
+    expect(tester.state(view), same(current));
+    await tap(tester, find.byTooltip('Сменить источник · 2Embed'));
+    expect(changes.last, (1, 1, '2embed'));
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('Только ошибка основного документа прерывает просмотр', (tester) async {
     await render(tester);
     final params = tester.widget<InAppWebView>(view).platform.params;
@@ -274,6 +439,29 @@ void main() {
     expect(view, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('Подсказка DNS не закрывает видео и позволяет вручную перейти в VidSrc', (tester) async {
+    await render(
+      tester,
+      source: 'vidking',
+      checkAddress: (url) async {
+        final host = Uri.parse(url).host;
+        return host == 'www.vidking.net' ? host : null;
+      },
+    );
+    expect(view, findsOneWidget);
+    expect(find.textContaining('DNS не нашёл адрес www.vidking.net'), findsOneWidget);
+    expect(changes, isEmpty);
+    await tap(tester, find.text('Открыть VidSrc · .sh'));
+    expect(changes, [(1, 1, 'vidsrc_sh')]);
+    expect(find.text('Открыть VidSrc · .sh'), findsNothing);
+    expect(view, findsOneWidget);
+    expect(
+      tester.widget<PlayerVideo>(find.byType(PlayerVideo)).embedUrl,
+      contains('vidsrc.sh/embed/tv/4/1/1'),
+    );
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   test('При быстрой смене серий последний запрос не обгоняет предыдущий', () async {
     api.slow = Completer();
@@ -312,7 +500,7 @@ void main() {
     expect(params.initialSettings!.contentBlockers, isEmpty);
     expect(params.shouldInterceptRequest, isNotNull);
     await tap(tester, find.byTooltip('Источник видео'));
-    expect(find.text('Сохранить для поездки'), findsOneWidget);
+    expect(find.text('Скачать'), findsOneWidget);
     await tap(tester, find.text('Режим совместимости'));
     final next = tester.widget<InAppWebView>(view).platform.params;
     expect(next.initialData, isNull);
@@ -359,7 +547,7 @@ void main() {
   testWidgets('Переход на другую серию, смена источника и граница сезонов', (tester) async {
     await render(tester);
     await tap(tester, find.text('Следующая'));
-    expect(changes.last, (1, 2, 'vidsrc'));
+    expect(changes.last, (1, 2, 'vidsrc_sh'));
     await tap(tester, find.byTooltip('Источник видео'));
     await tap(tester, find.widgetWithText(CheckedPopupMenuItem<String>, 'Videasy'));
     expect(changes.last, (1, 2, 'videasy'));

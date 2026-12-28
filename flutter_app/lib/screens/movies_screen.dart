@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -14,11 +15,12 @@ import '../widgets/sub_tabs.dart';
 import 'actors_screen.dart';
 import 'ai_suggest_screen.dart';
 import 'movie_detail_screen.dart';
+import 'offline_screen.dart';
 import 'profile_screen.dart';
 import 'recommendations_screen.dart';
 import 'search_screen.dart';
 
-/// Раздел «Кино» целиком: те же семь вкладок, что в шапке сайта.
+/// Раздел «Кино» с локальной библиотекой на телефоне и ПК.
 class MoviesScreen extends StatefulWidget {
   const MoviesScreen({super.key});
 
@@ -67,6 +69,12 @@ class _MoviesScreenState extends State<MoviesScreen> {
           count: repo.watchlist.length,
           builder: (_) => const MovieListTab(kind: MovieListKind.watchlist),
         ),
+        if (!kIsWeb)
+          SubTab(
+            label: 'Скачанное',
+            builder: (_) =>
+                OfflineScreen(embedded: true, mediaType: repo.mediaType, key: ValueKey(repo.session.userId)),
+          ),
         SubTab(
           label: 'Отклонённые',
           count: repo.dismissed.length,
@@ -94,28 +102,32 @@ class _MoviesScreenState extends State<MoviesScreen> {
 
   void _openSearch() {
     final repo = context.read<MovieRepository>();
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => SearchScreen(
-        hint: 'Название фильма или сериала',
-        onSearch: (query) async {
-          final found = await repo.search(query);
-          return found
-              .map((m) => SearchResult(
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SearchScreen(
+          hint: 'Название фильма или сериала',
+          onSearch: (query) async {
+            final found = await repo.search(query);
+            return found
+                .map(
+                  (m) => SearchResult(
                     title: m.title,
-                    subtitle: m.isTv ? ['Сериал', if (m.shortMeta.isNotEmpty) m.shortMeta].join('  ·  ') : m.shortMeta,
+                    subtitle: m.isTv
+                        ? ['Сериал', if (m.shortMeta.isNotEmpty) m.shortMeta].join('  ·  ')
+                        : m.shortMeta,
                     imageUrl: m.posterUrl,
                     payload: m,
-                  ))
-              .toList();
-        },
-        // Из поиска открываем карточку — оттуда и добавляют, и оценивают.
-        onPick: (searchContext, result) => Navigator.of(searchContext).push(
-          MaterialPageRoute(
-            builder: (_) => MovieDetailScreen(movie: result.payload as Movie),
-          ),
+                  ),
+                )
+                .toList();
+          },
+          // Из поиска открываем карточку — оттуда и добавляют, и оценивают.
+          onPick: (searchContext, result) => Navigator.of(
+            searchContext,
+          ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: result.payload as Movie))),
         ),
       ),
-    ));
+    );
   }
 }
 
@@ -151,8 +163,7 @@ class MovieListTab extends StatelessWidget {
               text: switch (kind) {
                 MovieListKind.watched => 'Пока ничего не отмечено просмотренным',
                 MovieListKind.watchlist => 'Список «к просмотру» пуст',
-                MovieListKind.dismissed =>
-                  'Здесь копится то, что ты скрыл из рекомендаций',
+                MovieListKind.dismissed => 'Здесь копится то, что ты скрыл из рекомендаций',
               },
             )
           : PosterGrid(
@@ -182,9 +193,7 @@ class MovieListTab extends StatelessWidget {
   }
 
   void _openDetails(BuildContext context, Movie movie) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie)),
-    );
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie)));
   }
 
   void _showActions(BuildContext context, Movie movie) {
@@ -212,17 +221,19 @@ class MovieListTab extends StatelessWidget {
               repo.markWatched(movie);
             },
           ),
-          ...WatchlistCategory.all.map((category) => ListTile(
-                leading: Text(category.emoji, style: const TextStyle(fontSize: 18)),
-                title: Text(category.label),
-                trailing: movie.category == category.value
-                    ? Icon(Icons.check, size: 18, color: AppColors.gold)
-                    : null,
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  repo.setWatchlistCategory(movie, category.value);
-                },
-              )),
+          ...WatchlistCategory.all.map(
+            (category) => ListTile(
+              leading: Text(category.emoji, style: const TextStyle(fontSize: 18)),
+              title: Text(category.label),
+              trailing: movie.category == category.value
+                  ? Icon(Icons.check, size: 18, color: AppColors.gold)
+                  : null,
+              onTap: () {
+                Navigator.pop(sheetContext);
+                repo.setWatchlistCategory(movie, category.value);
+              },
+            ),
+          ),
         ],
         if (kind != MovieListKind.dismissed)
           ListTile(
@@ -281,9 +292,9 @@ class _SuggestedMovieCard extends StatelessWidget {
             title: movie.title,
             subtitle: movie.shortMeta,
             imageUrl: movie.posterUrl,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie)),
-            ),
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie))),
           ),
         ),
         if (movie.aiReason != null) AiReasonNote(movie.aiReason!),

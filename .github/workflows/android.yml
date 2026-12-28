@@ -38,6 +38,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Versions 12 and 13 were distributed from the local release build.
+      - name: Номер версии после локальных APK
+        run: echo "APK_NUMBER=$((GITHUB_RUN_NUMBER + 2))" >> "$GITHUB_ENV"
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -71,7 +75,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          flutter build apk --release --build-number=${{ github.run_number }} 2>&1 | tee "$RUNNER_TEMP/build.log"
+          flutter build apk --release --build-number="$APK_NUMBER" 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       # Логи Actions видны только после входа на GitHub, а аннотации —
       # всем. При ошибке выносим хвост лога туда, чтобы причину было видно.
@@ -85,13 +89,13 @@ jobs:
       - name: Имя файла
         run: |
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/MonkeyApp-${{ github.run_number }}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/MonkeyApp-$APK_NUMBER.apk"
           ls -la dist
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-${{ github.run_number }}
-          name: Monkey App для Android — сборка ${{ github.run_number }}
+          tag_name: android-${{ env.APK_NUMBER }}
+          name: Monkey App для Android — сборка ${{ env.APK_NUMBER }}
           target_commitish: ${{ github.sha }}
           make_latest: true
           body: |
@@ -99,4 +103,4 @@ jobs:
             (один раз понадобится разрешить установку из этого источника).
 
             Коммит: ${{ github.sha }}
-          files: flutter_app/dist/MonkeyApp-${{ github.run_number }}.apk
+          files: flutter_app/dist/MonkeyApp-${{ env.APK_NUMBER }}.apk

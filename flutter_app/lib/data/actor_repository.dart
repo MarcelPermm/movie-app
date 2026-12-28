@@ -40,12 +40,13 @@ class ActorRepository extends LocalFirstRepository {
     _favorites = readCache(_favKey).map(FavoriteActor.fromJson).toList();
   }
 
-  Future<void> refresh() => runSync(() async {
+  Future<void> refresh({bool favoritesOnly = false}) => runSync(() async {
         // Избранные приходят быстро — показываем их, не дожидаясь топа.
         final favs = await api.get('/favorite-actors');
         await writeCache(_favKey, (favs as List?) ?? const [], fromServer: true);
         _favorites = readCache(_favKey).map(FavoriteActor.fromJson).toList();
         notifyListeners();
+        if(favoritesOnly)return;
 
         final top = await api.get('/watched/top-actors', query: {'limit': '30'});
         await writeCache(_topKey, (top as List?) ?? const [], fromServer: true);

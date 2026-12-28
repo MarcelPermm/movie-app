@@ -1,10 +1,12 @@
 import '../core/api_client.dart';
 import '../models/book.dart';
+import '../models/budget.dart';
 import '../models/json.dart';
 import '../models/movie.dart';
 import '../models/profile_stats.dart';
 import '../models/wrapped.dart';
 import 'local_first_repository.dart';
+import 'wrapped_budget.dart';
 
 /// Профиль: числовая статистика по просмотренному и разбор вкуса от AI.
 ///
@@ -123,18 +125,40 @@ class ProfileRepository extends LocalFirstRepository {
 
   String _wrappedKey(int year) => cacheKey('wrapped::$year');
 
+  Wrapped _withBudget(Map<String, dynamic> raw) => includeStatement(
+    raw, session.ledger, readCache(cacheKey('budget::categories')).map(BudgetCategory.fromJson).toList(),
+  );
+
   /// Итоги из кэша — чтобы экран открывался сразу, а свежие подтягивались.
   Wrapped? cachedWrapped(int year) {
     final cached = readCache(_wrappedKey(year));
-    return cached.isEmpty ? null : Wrapped.fromJson(cached.first);
+    return cached.isEmpty ? null : _withBudget(cached.first);
   }
 
   /// Итоги с сервера. Ошибку сети пробрасываем: экран покажет кэш и текст.
   Future<Wrapped> fetchWrapped(int year) async {
+    final key = _wrappedKey(year);
     final data = await api.get('/wrapped', query: {'year': '$year'});
+    if (key != _wrappedKey(year)) throw ApiException('Аккаунт изменился');
     final map = Map<String, dynamic>.from(data as Map);
-    await writeCache(_wrappedKey(year), [map], fromServer: true);
-    return Wrapped.fromJson(map);
+    if (session.ledger.regular.any((e) => e.date.startsWith('$year-')) ||
+        session.ledger.travel.any((e) => e.date.startsWith('$year-')) ||
+        session.ledger.trips.any((e) => e.startDate?.startsWith('$year-') == true)) {
+      await addRegularBreakdown(map, (m) async {
+        if (key != _wrappedKey(year)) return null;
+        try {
+          final rows = await api.get('/budget/expenses', query: {'year':'$year','month':'$m'});
+          if (rows is! List) return null;
+          return rows.whereType<Map>().map(Map<String,dynamic>.from).toList();
+        } on ApiException {
+          return null;
+        }
+      });
+    }
+    if (key != _wrappedKey(year)) throw ApiException('Аккаунт изменился');
+    await writeCache(key, [map], fromServer: true);
+    if (key != _wrappedKey(year)) throw ApiException('Аккаунт изменился');
+    return _withBudget(map);
   }
 
   /// То же самое для книг — отдельный эндпоинт, отдельная модель ответа.

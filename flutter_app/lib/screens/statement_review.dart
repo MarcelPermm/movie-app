@@ -16,12 +16,16 @@ class _Review extends StatefulWidget {
 
 class _ReviewState extends State<_Review> {
   String _query = '';
+  bool? _overlap;
+
+  bool _possibleMatch(ReviewRow e) => e.group.startsWith('Возможно, учтено');
 
   String money(int cents) => formatCents(cents, fixed: true);
 
   @override
   Widget build(BuildContext context) {
     final rows = widget.rows
+        .where((e) => _overlap == null || _possibleMatch(e) == _overlap)
         .where(
           (e) => [
             e.label,
@@ -53,9 +57,23 @@ class _ReviewState extends State<_Review> {
                         CloseButton(onPressed: () => Navigator.of(context).pop()),
                       ],
                     ),
-                  if (!compact) ...[
-                    Text('Операции из выписки за все месяцы. В бюджет они не входят.', style: dim),
-                    const SizedBox(height: 16),
+                  if (box.maxHeight >= 420) ...[
+                    Text('Эти строки не прибавляются к расходам. Часть сумм уже может входить в ручные записи.', style: dim),
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: DropdownButton<bool?>(
+                        isExpanded: true,
+                        value: _overlap,
+                        items: const [
+                          DropdownMenuItem(value: null, child: Text('Все операции')),
+                          DropdownMenuItem(value: false, child: Text('Нужно уточнить')),
+                          DropdownMenuItem(value: true, child: Text('Возможные совпадения')),
+                        ],
+                        onChanged: (v) => setState(() => _overlap = v),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                   ],
                   if (box.maxHeight > 98)
                     TextField(
@@ -84,7 +102,7 @@ class _ReviewState extends State<_Review> {
                     child: rows.isEmpty
                         ? const Center(child: Text('Ничего не найдено'))
                         : ListView.separated(
-                            key: ValueKey(_query),
+                            key: ValueKey((_query, _overlap)),
                             itemCount: rows.length,
                             separatorBuilder: (_, _) => const Divider(),
                             itemBuilder: (context, i) {

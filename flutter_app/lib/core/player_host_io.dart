@@ -15,6 +15,24 @@ import 'player_page.dart';
 class PlayerHost {
   static Future<HttpServer>? _server;
 
+  /// WebView2 can load the local wrapper successfully but display a blank
+  /// frame on DNS failure. A lookup is advisory and never stops playback.
+  static Future<String?> unresolvedHost(String embedUrl) async {
+    if (!Platform.isWindows || !embedAllowed(embedUrl)) return null;
+    final host = Uri.parse(embedUrl).host;
+    // The old Videasy endpoint redirects to the .to player.
+    for (final address in [host, if (host == 'player.videasy.net') 'player.videasy.to']) {
+      try {
+        await InternetAddress.lookup(address).timeout(const Duration(seconds: 6));
+      } on SocketException {
+        return address;
+      } on TimeoutException {
+        return null;
+      }
+    }
+    return null;
+  }
+
   static Future<String?> pageUrl(String embedUrl) async {
     try {
       final server = await (_server ??= _start());

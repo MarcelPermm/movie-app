@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="ru">
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -18,18 +18,29 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Кино, языки, бюджет и планы в одном аккаунте Monkey App.">
+  <meta name="theme-color" content="#101114">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="movie_app">
+  <meta name="apple-mobile-web-app-title" content="Monkey App">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>movie_app</title>
+  <title>Monkey App</title>
+  <style>
+    body { margin:0;background:#101114;color:#f0ede7;font:16px system-ui }
+    #loading { position:fixed; inset:0; display:grid; place-content:center; text-align:center }
+    #loading img { margin:auto; border-radius:24px }
+    #loading strong {font-size:25px; margin:16px 0 9px}
+    #loading small {color:#b6b5b4}
+    #loading a {color:#ffcb74; margin-top:32px; font-size:14px}
+  </style>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
@@ -41,6 +52,12 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <div id="loading"><img width="92" height="92" src="icons/Icon-192.png" alt="">
+    <strong>Monkey App</strong><small>Загружаем приложение…</small>
+    <a href="/?classic=1">Открыть прежний сайт</a></div>
+  <script>
+    window.addEventListener('flutter-first-frame',()=>document.getElementById('loading')?.remove(),{once:true});
+  </script>
   <script src="assets/packages/flutter_inappwebview_web/assets/web/web_support.js"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>

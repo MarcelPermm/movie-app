@@ -41,7 +41,7 @@ class ChatGateway {
     }
   }
 
-  Future<Map> request(Map<String, dynamic> body) async {
+  Future<Map> request(Map<String, dynamic> body, {Duration timeout = const Duration(seconds: 60)}) async {
     if (_closed) throw const ChatFailure('Диалог закрыт.');
     final client = _open();
     _clients.add(client);
@@ -76,7 +76,7 @@ class ChatGateway {
     }
 
     try {
-      return await read().timeout(const Duration(seconds: 60));
+      return await read().timeout(timeout);
     } on ChatFailure {
       rethrow;
     } on TimeoutException {

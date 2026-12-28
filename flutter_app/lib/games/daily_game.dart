@@ -30,8 +30,13 @@ class _DailyState extends State<DailyScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     load();
+    LocalStore.progressInstalled.addListener(_installed);
     WidgetsBinding.instance.addObserver(this);
     wake = Timer.periodic(const Duration(minutes: 1), (_) => refresh());
+  }
+
+  void _installed() {
+    if (mounted) setState(load);
   }
 
   void load() {
@@ -62,6 +67,7 @@ class _DailyState extends State<DailyScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     wake.cancel();
+    LocalStore.progressInstalled.removeListener(_installed);
     WidgetsBinding.instance.removeObserver(this);
     keys.dispose();
     super.dispose();

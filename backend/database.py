@@ -1928,6 +1928,10 @@ def init_budget_tables():
             )
         """)
         cur.execute("ALTER TABLE budget_expenses ADD COLUMN IF NOT EXISTS merchant TEXT")
+        cur.execute("ALTER TABLE budget_expenses ADD COLUMN IF NOT EXISTS amount_cents BIGINT")
+        cur.execute("ALTER TABLE budget_expenses ADD COLUMN IF NOT EXISTS statement_ref TEXT")
+        cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS budget_expenses_import_idx
+                       ON budget_expenses (user_id, statement_ref)""")
         cur.execute("ALTER TABLE budget_categories ADD COLUMN IF NOT EXISTS plan_max INTEGER DEFAULT 0")
         conn.commit()
     finally:
@@ -2013,6 +2017,60 @@ def add_budget_expense(user_id: int, date: str, amount: int,
         conn.close()
 
 
+def import_budget_expenses(user_id: int, items: list) -> dict:
+    """Validate first, then save the user's selection in one transaction."""
+    from datetime import date
+    from decimal import Decimal, InvalidOperation
+    import re
+    if not isinstance(items, list) or not items:
+        raise ValueError("Выберите операции")
+    batch = []
+    for index, item in enumerate(items, 1):
+        try:
+            day = date.fromisoformat(item["date"])
+            value = Decimal(str(item["amount"]))
+            if not value.is_finite() or not (0 < value <= 2147483647):
+                raise ValueError()
+            minor = value * 100
+            ref = item["statement_ref"]
+            if minor != int(minor) or not re.fullmatch(r"[0-9a-f]{64}", ref):
+                raise ValueError()
+            cat = item.get("category") or "Другое"
+            emoji = item.get("emoji") or "💰"
+            note = item.get("description") or ""
+            merchant = item.get("merchant") or ""
+            if not all(isinstance(s, str) for s in (cat, emoji, note, merchant)) or len(emoji) > 10:
+                raise ValueError()
+            batch.append((day, int(minor), ref, cat, emoji, note, merchant))
+        except (TypeError, ValueError, KeyError, InvalidOperation, OverflowError):
+            raise ValueError(f"Проверьте строку {index}. Импорт отменён") from None
+    with _Conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT id, name FROM budget_categories WHERE user_id=%s ORDER BY id", (user_id,))
+        categories = {}
+        for row in cur.fetchall():
+            categories.setdefault(row["name"], row["id"])
+        cur.execute("SELECT statement_ref FROM budget_expenses WHERE user_id=%s AND statement_ref=ANY(%s)",
+                    (user_id, [row[2] for row in batch]))
+        seen = {r["statement_ref"] for r in cur.fetchall()}
+        saved = 0
+        for day, minor, ref, cat, emoji, note, merchant in batch:
+            if ref in seen:
+                continue
+            if cat not in categories:
+                cur.execute("INSERT INTO budget_categories (user_id,name,emoji) VALUES (%s,%s,%s) RETURNING id",
+                            (user_id, cat, emoji))
+                categories[cat] = cur.fetchone()["id"]
+            cur.execute("""
+                INSERT INTO budget_expenses (user_id,date,amount,amount_cents,category_id,note,merchant,statement_ref)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (user_id,statement_ref) DO NOTHING
+            """, (user_id, day, (minor + 50) // 100, minor, categories[cat], note, merchant, ref))
+            saved += cur.rowcount
+            seen.add(ref)
+        conn.commit()
+    return {"saved": saved, "duplicates": len(batch) - saved}
+
+
 def get_merchant_suggestions(user_id: int) -> list:
     """Уникальные merchant-ы пользователя для автодополнения."""
     conn = _get_conn()
@@ -2053,9 +2111,11 @@ def update_budget_expense(exp_id: int, user_id: int,
     try:
         cur = conn.cursor()
         set_clause = ", ".join(f"{k}=%s" for k in fields)
+        if amount is not None:
+            set_clause += ", amount_cents=CASE WHEN amount=%s THEN amount_cents ELSE NULL END"
         cur.execute(
             f"UPDATE budget_expenses SET {set_clause} WHERE id=%s AND user_id=%s RETURNING *",
-            (*fields.values(), exp_id, user_id)
+            (*fields.values(), *((amount,) if amount is not None else ()), exp_id, user_id)
         )
         row = cur.fetchone()
         conn.commit()
@@ -2156,6 +2216,36 @@ def get_trips(user_id: int) -> list:
         return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
+
+def budget_month_payments(user_id: int, year: int, month: int) -> dict:
+    """One snapshot for the month. Include a route even if only its payment falls in the month."""
+    from datetime import date
+    start = date(year, month, 1)
+    end = date(year + int(month == 12), month % 12 + 1, 1)
+    with _Conn() as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            WITH owned AS (
+                SELECT * FROM trips WHERE user_id = %s
+            ), paid AS (
+                SELECT e.* FROM trip_expenses e
+                JOIN owned o ON o.id = e.trip_id AND o.user_id = e.user_id
+                WHERE e.amount > 0 AND e.date >= %s AND e.date < %s
+            ), roots AS (
+                SELECT DISTINCT COALESCE(parent_id, id) AS root FROM owned
+                WHERE (start_date < %s AND COALESCE(end_date, start_date) >= %s)
+                   OR id IN (SELECT trip_id FROM paid)
+            ), included AS (
+                SELECT o.*, COALESCE(p.total, 0) AS actual_total FROM owned o
+                LEFT JOIN (SELECT trip_id, SUM(amount) AS total FROM paid GROUP BY trip_id) p
+                  ON o.id=p.trip_id
+                WHERE COALESCE(o.parent_id, o.id) IN (SELECT root FROM roots)
+            )
+            SELECT COALESCE((SELECT json_agg(i ORDER BY i.start_date DESC, i.id) FROM included i), '[]') AS events,
+                   COALESCE((SELECT json_agg(p ORDER BY p.date, p.id) FROM paid p), '[]') AS expenses
+        """, (user_id, start, end, end, start))
+        return dict(cur.fetchone())
+
 
 def get_trips_for_month(user_id: int, year: int, month: int) -> list:
     """Возвращает поездки/события, чьи даты пересекаются с указанным месяцем.

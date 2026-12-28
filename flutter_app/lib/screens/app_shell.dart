@@ -59,13 +59,24 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
+  late final Session _session;
+  late final Future<void> Function(Set<String>) _refresh;
   @override
   void initState() {
     super.initState();
+    _session=context.read<Session>();
+    _refresh=(groups)=>refreshSections(context,groups);
+    _session.refreshSections=_refresh;
     // Первый кадр рисуется из кэша, а свежие данные подтягиваются следом.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) warmUp(context);
     });
+  }
+
+  @override
+  void dispose(){
+    if(_session.refreshSections==_refresh)_session.refreshSections=null;
+    super.dispose();
   }
 
   /// Выбранный раздел боковой панели (широкий экран).
@@ -456,6 +467,15 @@ class _ProfileMenu extends StatelessWidget {
       tooltip: name,
       offset: const Offset(0, 44),
       onSelected: (value) {
+        if (value == 'syncAll') {
+          final messenger=ScaffoldMessenger.of(context);
+          final user=session.userId;
+          session.syncAll().then((_){
+            if(messenger.mounted && session.userId==user){
+              messenger.showSnackBar(SnackBar(content:Text(session.budgetStatus.value)));
+            }
+          });
+        }
         if (value == 'downloads') {
           Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const OfflineScreen()));
         }
@@ -472,6 +492,21 @@ class _ProfileMenu extends StatelessWidget {
           child: Text(name, style: TextStyle(color: AppColors.textDim, fontSize: 13)),
         ),
         const PopupMenuDivider(),
+        if (session.syncBudget != null)
+          PopupMenuItem(
+            value:'syncAll',
+            child:ValueListenableBuilder<String>(
+              valueListenable:session.budgetStatus,
+              builder:(_,status,_)=>Row(children:[
+                const Icon(Icons.sync_rounded,size:19),
+                const SizedBox(width:10),
+                Flexible(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  const Text('Синхронизировать всё'),
+                  Text(status,style:TextStyle(color:AppColors.textDim,fontSize:12)),
+                ])),
+              ]),
+            ),
+          ),
         PopupMenuItem(enabled: false, height: 30, child: Text('ТЕМА', style: kEyebrowStyle)),
         for (final spec in AppTheme.specs.values)
           PopupMenuItem(

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +13,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// нативное key-value на Android/Windows). Интерфейс намеренно узкий,
 /// чтобы позже подменить его на SQLite без правок в остальном коде.
 class LocalStore {
+  static final progressChanged = ValueNotifier<int>(0);
+  static final progressInstalled = ValueNotifier<int>(0);
+  static const deviceKeys = ['games::stars','games::best','games::word-day','app::theme'];
+  static int? _owner;
+  static int? get activeOwner => _owner;
+  static String _scoped(String key) =>
+      _owner != null && deviceKeys.contains(key) ? '$key::u$_owner' : key;
+
+  /// Migrate the old unscoped game records once to the signed-in profile.
+  static void bind(int? user) {
+    _owner = user;
+    if (user == null || _prefs == null) return;
+    for (final key in deviceKeys) {
+      final raw = _p.getString(key);
+      if (raw == null || _p.containsKey(_scoped(key))) continue;
+      _p.setString(_scoped(key),raw).then((ok) {
+        if (ok && _p.getString(key) == raw) _p.remove(key);
+      });
+    }
+  }
+
+  static void _changed(String key) {
+    if (RegExp(r'^(?:academy|study::(?:en|es)|games::(?:stars|best|word-day)|app::theme)::u[0-9]+$').hasMatch(key)) {
+      progressChanged.value++;
+    }
+  }
   static SharedPreferences? _prefs;
 
   static Future<void> init() async {
@@ -30,7 +57,7 @@ class LocalStore {
 
   /// Мгновенное чтение закэшированного списка. null — кэша ещё нет.
   static List<Map<String, dynamic>>? readList(String key) {
-    final raw = _p.getString(key);
+    final raw = _p.getString(_scoped(key));
     if (raw == null) return null;
     try {
       final decoded = jsonDecode(raw);
@@ -46,15 +73,18 @@ class LocalStore {
   /// момент последней синхронизации. Локальные правки отметку не двигают:
   /// иначе своя же оценка «продлевала» бы свежесть кэша и откладывала
   /// следующий поход за чужими изменениями.
-  static Future<void> writeList(String key, List<dynamic> value, {bool fromServer = false}) async {
-    await _p.setString(key, jsonEncode(value));
+  static Future<void> writeList(String key, List<dynamic> value, {bool fromServer = false, bool installing = false}) async {
+    key=_scoped(key);
+    final ok=await _p.setString(key, jsonEncode(value));
+    if (!ok) throw StateError('Не удалось сохранить список');
+    if (!installing) _changed(key);
     if (fromServer) await _touch(key);
   }
 
   // ─── Отдельные объекты ──────────────────────────────────────────────
 
   static Map<String, dynamic>? readMap(String key) {
-    final raw = _p.getString(key);
+    final raw = _p.getString(_scoped(key));
     if (raw == null) return null;
     try {
       final decoded = jsonDecode(raw);
@@ -70,7 +100,9 @@ class LocalStore {
     Map<String, dynamic> value, {
     bool fromServer = false,
     bool requireSuccess = false,
+    bool installing = false,
   }) async {
+    key=_scoped(key);
     final before = requireSuccess ? _p.getString(key) : null;
     final encoded = jsonEncode(value);
     try {
@@ -92,6 +124,7 @@ class LocalStore {
       }
       rethrow;
     }
+    if (!installing) _changed(key);
     if (fromServer) await _touch(key);
   }
 
@@ -116,7 +149,10 @@ class LocalStore {
   }
 
   /// Стереть все настройки и кэш.
-  static Future<void> clear() => _p.clear();
+  static Future<void> clear() {
+    _owner=null;
+    return _p.clear();
+  }
 
   static Map<String,dynamic> budgetPlans(int user) => {
     for(final key in _p.getKeys())
@@ -127,7 +163,7 @@ class LocalStore {
   /// Курсы, словарь и месячные лимиты хранятся на устройстве. Выход
   /// сбрасывает сессию и кэш, но оставляет эти данные для следующего входа.
   static Future<void> clearSession() async {
-    final personal = RegExp(r'^(?:academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2})::u[0-9]+$');
+    final personal = RegExp(r'^(?:academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
     final keys = _p.getKeys();
     if (!keys.any(personal.hasMatch)) return clear();
     await Future.wait(keys.where((k) => !personal.hasMatch(k)).map(_p.remove));
@@ -136,6 +172,18 @@ class LocalStore {
   // ─── Время последнего ответа сервера ────────────────────────────────
 
   static String _syncKey(String key) => '$key::synced_at';
+
+  static Future<void> invalidate(int user, Set<String> groups) async {
+    const families = {
+      'money': ['budget::','trip::','trips::','wrapped::'],
+      'cinema': ['watchlist::','dismissed::','watched::','actors::','tv_','progress::','wrapped::','profile::'],
+      'tasks': ['tasks::'], 'goals':['goals::'], 'notes':['notebook::'],
+      'books':['books::read','books::wishlist','wrapped::'], 'wishlist':['wishlist::'],
+    };
+    final heads=groups.expand((g)=>families[g]??const <String>[]).map((p)=>'cache::$p').toList();
+    final stale=_p.getKeys().where((k)=>k.endsWith('::u$user::synced_at') && heads.any(k.startsWith));
+    await Future.wait(stale.map(_p.remove));
+  }
 
   static Future<void> _touch(String key) => _p.setInt(_syncKey(key), DateTime.now().millisecondsSinceEpoch);
 

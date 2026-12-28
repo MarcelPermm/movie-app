@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
 import '../core/session.dart';
+import '../core/ledger_file_io.dart' if (dart.library.js_interop) '../core/ledger_file_web.dart';
 import '../theme.dart';
 import '../widgets/connection_dialog.dart';
 
@@ -14,7 +15,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _username = TextEditingController();
+  final _username = TextEditingController(text:classicUsername());
   final _password = TextEditingController();
   final _displayName = TextEditingController();
 
@@ -145,7 +146,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 TextField(
                   controller: _password,
                   obscureText: true,
-                  decoration: const InputDecoration(hintText: 'Пароль'),
+                  decoration: InputDecoration(hintText: _registering ? 'Пароль' : 'Пароль, если задан'),
                   onSubmitted: (_) => _busy ? null : _submit(),
                 ),
                 if (_error != null) ...[

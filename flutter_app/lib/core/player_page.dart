@@ -25,6 +25,7 @@ bool embedAllowed(String url) {
   final uri = Uri.tryParse(url);
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.port != 443) return false;
   final host = uri.host.toLowerCase();
+  if (const {'vidsrc.sh', 'vidlink.pro', 'vidfast.vc'}.contains(host)) return true;
   final parts = host.split('.');
   final site = parts.length <= 2 ? host : parts.sublist(parts.length - 2).join('.');
   // VidSrc часто переезжает: vidsrc.to, vidsrc.xyz, vidsrc-embed.ru…

@@ -222,6 +222,19 @@ class TripRepository extends LocalFirstRepository {
         _trips = readCache(_tripsKey).map(Trip.fromJson).toList();
       });
 
+  Future<void> refreshWithExpenses() async {
+    final owner=session.userId;
+    await refresh();
+    if(lastError!=null || owner!=session.userId)return;
+    for(final id in _expenses.keys.toList()){
+      if(owner!=session.userId)return;
+      if(id>0 && tripById(id)!=null){
+        await loadExpenses(id,forceRefresh:true);
+        if(lastError!=null)return;
+      }
+    }
+  }
+
   Future<void> _saveTrips() =>
       writeCache(_tripsKey, _trips.map((t) => t.toJson()).toList());
 

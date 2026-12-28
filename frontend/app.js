@@ -79,8 +79,7 @@ function switchAppMode(mode) {
     cinemaTab.classList.add("active");
     cinemaTab.style.display = "";
     $("search-input").placeholder = "Найти фильм, сериал…";
-    $("home-content").style.display = "";
-    $("search-content").style.display = "none";
+    loadHomepage();
   } else if (mode === "books") {
     $("search-input").placeholder = "Найти книгу, автора…";
     openBooksTab(state.activeBooksTab || "discover");
@@ -808,6 +807,7 @@ document.querySelectorAll(".tab-mode-toggle").forEach(toggle => {
 
 function reloadStudios(mediaType) {
   apiFetch(`/studios?media_type=${mediaType}`).then(list => {
+    if (state.recsMode !== mediaType) return;
     const sel = $("filter-studio");
     if (!sel) return;
     const label = mediaType === "tv" ? "Все сети" : "Все студии";
@@ -993,6 +993,13 @@ function renderHomepageData(movies, tvShows, recs) {
   }
 }
 
+function homeFeed(hp) {
+  return hp.pending ??= Promise.all([
+    apiFetch("/popular?media_type=movie"),
+    apiFetch("/popular?media_type=tv"),
+  ]);
+}
+
 async function loadHomepage() {
   $("search-content").style.display = "none";
   const isMono = document.body.classList.contains("theme-mono");
@@ -1020,10 +1027,8 @@ async function loadHomepage() {
       $("home-content-mono").innerHTML = `<div class="fun-loader"><div class="fun-piano"><div class="fun-monkey">🐵</div><div class="fun-shadow"></div><div class="fun-dots"><span></span><span></span><span></span></div></div><div class="fun-text">ЗАГРУЖАЕМ ИНДЕКС</div></div>`;
     }
     try {
-      const [movies, tvShows] = await Promise.all([
-        apiFetch("/popular?media_type=movie"),
-        apiFetch("/popular?media_type=tv"),
-      ]);
+      const [movies, tvShows] = await homeFeed(hp);
+      if (state.cache.homepage !== hp || !document.body.classList.contains("theme-mono")) return;
       hp.movies = movies; hp.tv = tvShows; hp.ts = Date.now();
       renderMonoHomepage(movies, tvShows, hp.recs, hp.recsTv);
 
@@ -1034,13 +1039,16 @@ async function loadHomepage() {
           apiFetch("/recommendations?media_type=tv").catch(() => null),
         ];
         Promise.all(recPromises).then(([recs, recsTv]) => {
+          if (state.cache.homepage !== hp || !document.body.classList.contains("theme-mono")) return;
           if (recs)   hp.recs   = recs;
           if (recsTv) hp.recsTv = recsTv;
           renderMonoHomepage(hp.movies, hp.tv, hp.recs, hp.recsTv);
         });
       }
     } catch {
-      if (!hp.movies) $("home-content-mono").innerHTML = `<div class="empty-state"><p>Не удалось загрузить</p></div>`;
+      if (state.cache.homepage === hp && !hp.movies) $("home-content-mono").innerHTML = `<div class="empty-state"><p>Не удалось загрузить</p></div>`;
+    } finally {
+      hp.pending = null;
     }
     return;
   }
@@ -1078,10 +1086,8 @@ async function loadHomepage() {
   try {
     // Параллельно: popular movies + tv. Recs стартует одновременно, но рендерится отдельно
     // чтобы не блокировать первые два ряда (recs может тянуться ~5-10 сек).
-    const [movies, tvShows] = await Promise.all([
-      apiFetch("/popular?media_type=movie"),
-      apiFetch("/popular?media_type=tv"),
-    ]);
+    const [movies, tvShows] = await homeFeed(hp);
+    if (state.cache.homepage !== hp || document.body.classList.contains("theme-mono")) return;
     hp.movies = movies;
     hp.tv     = tvShows;
     hp.ts     = Date.now();
@@ -1094,6 +1100,7 @@ async function loadHomepage() {
       $("home-row-recs").style.display = "";
       $("scroll-recs").innerHTML = `<div class="loader" style="padding:40px 20px">Подбираем для тебя…</div>`;
       apiFetch("/recommendations?media_type=movie").then(recs => {
+        if (state.cache.homepage !== hp) return;
         hp.recs = recs;
         if (recs?.length) {
           renderScrollRow("scroll-recs", recs.slice(0, 20), "movie");
@@ -1102,17 +1109,19 @@ async function loadHomepage() {
           $("home-row-recs").style.display = "none";
         }
       }).catch(() => {
-        $("home-row-recs").style.display = "none";
+        if (state.cache.homepage === hp) $("home-row-recs").style.display = "none";
       });
     } else {
       $("home-row-recs").style.display = "none";
     }
   } catch {
-    if (!hp.movies) {  // только если не было кэша
+    if (state.cache.homepage === hp && !hp.movies) {  // только если не было кэша
       $("home-hero").innerHTML = `<div class="empty-state" style="height:380px;display:flex;flex-direction:column;align-items:center;justify-content:center"><div class="empty-monkey"><div class="em-icon">🙈</div><div class="em-shadow"></div></div><p>Не удалось загрузить — попробуй обновить</p></div>`;
       $("scroll-movies").innerHTML = "";
       $("scroll-tv").innerHTML     = "";
     }
+  } finally {
+    hp.pending = null;
   }
 }
 
@@ -1606,7 +1615,10 @@ async function loadWatched() {
   }
 }
 
+let diaryObserver;
 function applyDiaryFilters(rawItems) {
+  diaryObserver?.disconnect();
+  diaryObserver = null;
   const filterRatingVal = $("watched-rating-filter")?.value || "";
   const filterRating    = filterRatingVal === "" ? null : parseInt(filterRatingVal);
   const filterTitle     = $("watched-search")?.value || "";
@@ -1662,7 +1674,37 @@ function applyDiaryFilters(rawItems) {
     renderDiaryTimeline(container, items);
   } else {
     container.innerHTML = `<div class="movies-grid" id="watched-grid"></div>`;
-    renderMovies($("watched-grid"), items, "watched");
+    renderDiaryGrid($("watched-grid"), items);
+  }
+}
+
+// Keep filtering and totals over the complete library. Only create cards near
+// the viewport. The button remains usable without IntersectionObserver.
+function renderDiaryGrid(grid, items) {
+  const more = document.createElement("button");
+  more.className = "diary-more";
+  more.type = "button";
+  let shown = 0;
+  function append() {
+    if (!grid.isConnected || shown >= items.length) return;
+    more.remove();
+    const batch = items.slice(shown, shown + 36);
+    renderMovies(grid, batch, "watched", shown > 0);
+    shown += batch.length;
+    if (shown === items.length) {
+      diaryObserver?.disconnect();
+      return;
+    }
+    more.textContent = `Показать ещё · ${shown} из ${items.length}`;
+    grid.append(more);
+  }
+  more.addEventListener("click", append);
+  append();
+  if (shown < items.length && "IntersectionObserver" in window) {
+    diaryObserver = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) append();
+    }, {rootMargin:"500px 0px"});
+    diaryObserver.observe(more);
   }
 }
 
@@ -2251,17 +2293,18 @@ function getCountryFlag(code) {
 }
 
 // ─── Рендер карточек ───────────────────────────────────────────────────────
-function renderMovies(container, movies, mode = "discover") {
+function renderMovies(container, movies, mode = "discover", append = false) {
   if (!movies?.length) {
     container.innerHTML = `<div class="empty-state"><span class="empty-icon">◌</span><p>Ничего не найдено</p></div>`;
     return;
   }
-  container.innerHTML = "";
-
+  if (!append) container.replaceChildren();
+  const batch = document.createDocumentFragment();
   movies.forEach((movie, index) => {
     const card     = document.createElement("div");
     card.className = "movie-card";
-    card.style.animationDelay = `${Math.min(index, 20) * 40}ms`;
+    if (append || index >= 12) card.style.animation = "none";
+    else card.style.animationDelay = `${index * 14}ms`;
 
     const posterUrl   = movie.poster_path ? `${TMDB_CARD}${movie.poster_path}` : null;
     const year        = (movie.release_date || "").slice(0, 4) || "—";
@@ -2329,8 +2372,9 @@ function renderMovies(container, movies, mode = "discover") {
         dismissMovie(movieId, card, mode === "recommendations", cardMediaType);
       });
     }
-    container.appendChild(card);
+    batch.appendChild(card);
   });
+  container.appendChild(batch);
 }
 
 // ─── Стек модалок ──────────────────────────────────────────────────────────
@@ -2359,6 +2403,7 @@ async function openMovieModal(movie, isBack = false) {
   if (!isBack) {
     $("modal-overlay").classList.add("open");
     document.body.style.overflow = "hidden";
+    $("modal").scrollTop = 0;
   }
   $("similar-section").style.display = "none";
   $("modal-content").innerHTML = `<div style="height:400px;display:flex;align-items:center;justify-content:center;color:var(--text-dim)">Загружаем…</div>`;
@@ -2393,7 +2438,7 @@ function renderSeasonsHTML(movie) {
     const meta = [year, epCount].filter(Boolean).join(" · ");
     return `<div class="season-row" data-show-id="${movie.id || movie.movie_id}" data-season="${s.season_number}">
       <button class="season-toggle">
-        <span class="season-name">${s.name || `Сезон ${s.season_number}`}</span>
+        <span class="season-name">${escapeHtml(s.name || `Сезон ${s.season_number}`)}</span>
         <span class="season-meta">${meta}</span>
         <span class="season-arrow">▸</span>
       </button>
@@ -2438,7 +2483,7 @@ function bindSeasonsEvents(movieId, onPlayEpisode) {
           const overview = e.overview || "";
           const isLong = overview.length > 100;
           const shortOverview = isLong ? overview.slice(0, 100).trim() + "…" : overview;
-          return `<div class="episode-item" data-season="${season}" data-episode="${e.episode_number}">
+          return `<div class="episode-item" tabindex="0" data-season="${season}" data-episode="${e.episode_number}">
             <div class="ep-thumb">
               ${stillUrl ? `<img src="${stillUrl}" alt="" loading="lazy" />` : `<div class="ep-thumb-empty">🎬</div>`}
               <span class="ep-num-badge">E${String(e.episode_number).padStart(2, "0")}</span>
@@ -2458,6 +2503,12 @@ function bindSeasonsEvents(movieId, onPlayEpisode) {
         }).join("")}</div>`;
 
         ep.querySelectorAll(".episode-item").forEach(card => {
+          card.addEventListener("keydown", evt => {
+            if (evt.target === card && (evt.key === "Enter" || evt.key === " ")) {
+              evt.preventDefault();
+              card.click();
+            }
+          });
           card.addEventListener("click", evt => {
             if (evt.target.closest(".ep-more-btn")) return;
             if (onPlayEpisode) onPlayEpisode(Number(card.dataset.season), Number(card.dataset.episode));
@@ -2476,8 +2527,9 @@ function bindSeasonsEvents(movieId, onPlayEpisode) {
           });
         });
 
-        const curSeason = $("watch-season")?.value, curEpisode = $("watch-episode")?.value;
-        if (curSeason && curEpisode) highlightActiveEpisode(curSeason, curEpisode);
+        if (ep.isConnected && !$("watch-player").hidden && !$("watch-controls").hidden) {
+          highlightActiveEpisode($("watch-season").value, $("watch-episode").value);
+        }
       } catch {
         ep.innerHTML = `<div class="ep-loading">Ошибка загрузки</div>`;
       }
@@ -2487,6 +2539,9 @@ function bindSeasonsEvents(movieId, onPlayEpisode) {
 
 function buildEmbedUrl(source, mediaType, tmdbId, season, episode) {
   const isTv = mediaType === "tv";
+  if (source === "vsembed") {
+    return isTv ? `https://vsembed.su/embed/tv/${tmdbId}/${season}/${episode}` : `https://vsembed.su/embed/movie/${tmdbId}`;
+  }
   if (source === "vidsrc") {
     return isTv ? `https://vidsrc.to/embed/tv/${tmdbId}/${season}/${episode}` : `https://vidsrc.to/embed/movie/${tmdbId}`;
   }
@@ -2497,6 +2552,254 @@ function buildEmbedUrl(source, mediaType, tmdbId, season, episode) {
     return isTv ? `https://www.2embed.cc/embedtv/${tmdbId}&s=${season}&e=${episode}` : `https://www.2embed.cc/embed/${tmdbId}`;
   }
   return "";
+}
+
+function cinemaIcon(name) {
+  const paths = {
+    play: '<path d="M6 4v16l14-8Z" fill="currentColor"/>',
+    trailer: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4l2 5m4-5 2 5"/>',
+    list: '<path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/>',
+    back: '<path d="M20 12H4m7-7-7 7 7 7"/>',
+    prev: '<path d="m15 5-7 7 7 7"/>',
+    next: '<path d="m9 5 7 7-7 7"/>',
+    refresh: '<path d="M20 5v6h-6m6 0a8 8 0 1 0-1.5 6"/>',
+    expand: '<path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6"/>',
+    shrink: '<path d="M10 4v6H4m16 0h-6V4M4 14h6v6m4 0v-6h6"/>',
+  };
+  return `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+}
+
+function renderPlayerHTML(isTv) {
+  return `<section id="watch-player" class="watch-player" aria-label="Видеоплеер" hidden>
+    <div class="watch-heading">
+      <button id="watch-close-btn" aria-label="Вернуться к описанию" title="Вернуться к описанию">${cinemaIcon("back")}</button>
+      <strong id="watch-title" aria-live="polite"></strong>
+      <button id="watch-reload" aria-label="Перезагрузить видео" title="Перезагрузить видео">${cinemaIcon("refresh")}</button>
+      <button id="watch-wide" aria-label="Режим кинотеатра" title="Режим кинотеатра" aria-pressed="false">${cinemaIcon("expand")}</button>
+    </div>
+    <div class="watch-stage" id="watch-stage"></div>
+    <div class="watch-controls" id="watch-controls">
+      <label class="watch-sources">Источник
+        <select id="watch-source">
+          <option value="vidsrc">VidSrc</option>
+          <option value="vsembed">VidSrc · vsembed.su</option>
+          <option value="videasy">Videasy</option>
+          <option value="2embed">2Embed</option>
+        </select>
+      </label>
+      ${isTv ? `<div class="watch-ep-picker">
+        <button id="watch-prev" title="Предыдущая серия" aria-label="Предыдущая серия">${cinemaIcon("prev")}</button>
+        <span id="watch-seasons"></span>
+        <span id="watch-episodes"></span>
+        <button id="watch-next" title="Следующая серия" aria-label="Следующая серия">${cinemaIcon("next")}</button>
+      </div>` : ""}
+    </div>
+  </section>`;
+}
+
+// При быстром переключении серий первый PUT может закончиться после
+// последнего. Выполняем по порядку, пропуская уже ненужные промежуточные записи.
+const pendingProgress = new Map();
+function savePlayerProgress(movieId, data) {
+  const userId = getUID();
+  const key = `${userId}:${movieId}`;
+  const pending = pendingProgress.get(key) || Promise.resolve();
+  const write = pending.then(async () => {
+    if (pendingProgress.get(key) !== write) return;
+    try {
+      await apiFetch(`/tv/progress/${movieId}?user_id=${userId}`, {
+        method: "PUT", body: JSON.stringify({...data, user_id: userId}),
+      });
+    } catch {
+      if (pendingProgress.get(key) === write && getUID() === userId) toast("Не удалось сохранить серию", "error");
+    } finally {
+      if (pendingProgress.get(key) === write) pendingProgress.delete(key);
+    }
+  });
+  pendingProgress.set(key, write);
+}
+
+// Фильм и трейлер используют одну область. При смене видео старый iframe
+// удаляется, чтобы звук не продолжал играть под новой карточкой.
+function bindPlayer(movie, movieId, mediaType) {
+  const player = $("watch-player");
+  const stage = $("watch-stage");
+  const hero = $("modal-hero");
+  const watch = $("watch-play-btn");
+  const trailer = $("trailer-play-btn");
+  const source = $("watch-source");
+  const wide = $("watch-wide");
+  const isTv = mediaType === "tv";
+  const seasons = (movie.seasons || []).filter(s => s.season_number > 0);
+  let season = seasons[0]?.season_number || 1;
+  let episode = 1;
+  let started = false;
+  let request = 0;
+
+  function episodeCount(number) {
+    return seasons.find(s => s.season_number === number)?.episode_count || 0;
+  }
+
+  // Если в карточке нет разбивки по сезонам, оставляем ручной ввод.
+  function picker(id, label, value, numbers) {
+    if (!numbers.length) {
+      return `<label>${label} <input type="number" min="1" id="${id}" value="${value}"></label>`;
+    }
+    return `<select id="${id}" aria-label="${label}">${numbers.map(n =>
+      `<option value="${n}" ${value === n ? "selected" : ""}>${label} ${n}</option>`
+    ).join("")}</select>`;
+  }
+
+  function updateEpisode() {
+    const index = seasons.findIndex(s => s.season_number === season);
+    const count = episodeCount(season);
+    if (!$("watch-season")) {
+      $("watch-seasons").innerHTML = picker("watch-season", "Сезон", season, seasons.map(s => s.season_number));
+    }
+    $("watch-season").value = season;
+    const prevCount = $("watch-episode")?.options?.length || 0;
+    if (!$("watch-episode") || count !== prevCount) {
+      $("watch-episodes").innerHTML = picker("watch-episode", "Серия", episode, Array.from({length: count}, (_, i) => i + 1));
+    }
+    $("watch-episode").value = episode;
+    $("watch-prev").disabled = episode === 1 && (index < 1 || !seasons[index - 1].episode_count);
+    $("watch-next").disabled = count > 0 && episode >= count && index === seasons.length - 1;
+    watch.querySelector("span").textContent = started ? `Продолжить · S${season} E${episode}` : "Смотреть";
+  }
+
+  function showVideo(url, isTrailer) {
+    request++;
+    const opening = player.hidden;
+    player.hidden = false;
+    hero.hidden = true;
+    $("watch-controls").hidden = isTrailer;
+    const title = isTrailer ? `Трейлер · ${movie.title}` : movie.title;
+    $("watch-title").textContent = title;
+    const frame = document.createElement("iframe");
+    frame.id = "watch-iframe";
+    frame.title = isTv && !isTrailer ? `${title} · Сезон ${season} · Серия ${episode}` : title;
+    frame.allow = "accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen";
+    frame.allowFullscreen = true;
+    stage.setAttribute("aria-busy", "true");
+    frame.onload = () => {
+      if (stage.firstElementChild === frame) stage.removeAttribute("aria-busy");
+    };
+    frame.src = url;
+    stage.replaceChildren(frame);
+    $("modal").scrollTop = 0;
+    if (opening) $("watch-close-btn").focus({preventScroll: true});
+  }
+
+  function play() {
+    started = true;
+    showVideo(buildEmbedUrl(source.value, mediaType, movieId, season, episode), false);
+    if (!isTv) return;
+    updateEpisode();
+    highlightActiveEpisode(season, episode);
+    if (state.user) {
+      savePlayerProgress(movieId, {
+        title: movie.title, poster_path: movie.poster_path, backdrop_path: movie.backdrop_path,
+        season, episode, source: source.value,
+      });
+    }
+  }
+
+  function setWide(enabled) {
+    player.classList.toggle("is-wide", enabled);
+    wide.setAttribute("aria-pressed", String(enabled));
+    wide.title = enabled ? "Свернуть" : "Режим кинотеатра";
+    wide.innerHTML = cinemaIcon(enabled ? "shrink" : "expand");
+    $("modal").scrollTop = 0;
+  }
+
+  watch.onclick = play;
+  source.onchange = play;
+  wide.onclick = () => setWide(!player.classList.contains("is-wide"));
+  $("watch-reload").onclick = () => {
+    const frame = stage.firstElementChild;
+    if (frame) showVideo(frame.src, $("watch-controls").hidden);
+  };
+  $("watch-close-btn").onclick = () => {
+    stage.replaceChildren();
+    setWide(false);
+    player.hidden = true;
+    hero.hidden = false;
+    highlightActiveEpisode(null, null);
+    ($("watch-controls").hidden ? trailer : watch).focus({preventScroll: true});
+  };
+
+  trailer.onclick = async () => {
+    const token = ++request;
+    trailer.disabled = true;
+    trailer.querySelector("span").textContent = "Ищем…";
+    try {
+      const data = await apiFetch(`/trailer/${movieId}?media_type=${mediaType}`);
+      if (!data.key) throw new Error();
+      if (token === request && player.isConnected && $("modal-overlay").classList.contains("open")) {
+        showVideo(`https://www.youtube.com/embed/${encodeURIComponent(data.key)}?autoplay=1&rel=0`, true);
+      }
+    } catch {
+      if (token === request && player.isConnected) toast("Трейлер не найден", "error");
+    } finally {
+      trailer.disabled = false;
+      trailer.querySelector("span").textContent = "Трейлер";
+    }
+  };
+
+  if (!isTv) return;
+  updateEpisode();
+  async function restoreProgress() {
+    try {
+      await pendingProgress.get(`${getUID()}:${movieId}`);
+      if (started || !player.isConnected) return;
+      const items = await apiFetch("/tv/progress?limit=30");
+      if (started || !player.isConnected) return;
+      const saved = items.find(item => item.show_id === Number(movieId));
+      if (!saved || saved.season < 1 || (seasons.length && !seasons.some(s => s.season_number === saved.season))) return;
+      if (episodeCount(saved.season) && saved.episode > episodeCount(saved.season)) return;
+      season = saved.season;
+      episode = saved.episode;
+      if ([...source.options].some(o => o.value === saved.source)) source.value = saved.source;
+      started = true;
+      updateEpisode();
+    } catch {} // Старый сервер может не поддерживать прогресс.
+  }
+  if (state.user) restoreProgress();
+
+  function selectEpisode(s, e) {
+    season = s;
+    episode = e;
+    play();
+  }
+  $("watch-seasons").onchange = () => {
+    const input = $("watch-season");
+    if (input.value && input.validity.valid) selectEpisode(Number(input.value), 1);
+    else input.value = season;
+  };
+  $("watch-episodes").onchange = () => {
+    const input = $("watch-episode");
+    if (input.value && input.validity.valid) selectEpisode(season, Number(input.value));
+    else input.value = episode;
+  };
+  $("watch-prev").onclick = () => {
+    if (episode > 1) return selectEpisode(season, episode - 1);
+    const prev = seasons[seasons.findIndex(s => s.season_number === season) - 1];
+    if (prev) selectEpisode(prev.season_number, prev.episode_count);
+  };
+  $("watch-next").onclick = () => {
+    const next = seasons[seasons.findIndex(s => s.season_number === season) + 1];
+    if (next && episode === episodeCount(season)) selectEpisode(next.season_number, 1);
+    else selectEpisode(season, episode + 1);
+  };
+  if ($("show-seasons")) $("show-seasons").onclick = () => {
+    const row = document.querySelector(`.season-row[data-season="${season}"]`);
+    if (!row) return;
+    const toggle = row.querySelector(".season-toggle");
+    if (row.querySelector(".season-episodes").hidden) toggle.click();
+    toggle.focus({preventScroll: true});
+    row.scrollIntoView({block: "start"});
+  };
+  bindSeasonsEvents(movieId, selectEpisode);
 }
 
 function formatDate(iso) {
@@ -2576,121 +2879,47 @@ function renderMovieContent(movie) {
 
   $("modal-content").innerHTML = `
     <div class="modal-hero" id="modal-hero">
-      ${backdropUrl ? `<img class="modal-backdrop" src="${backdropUrl}" alt="" />` : `<div style="height:280px;background:var(--border)"></div>`}
+      ${backdropUrl ? `<img class="modal-backdrop" src="${backdropUrl}" alt="" />` : ""}
       <div class="modal-backdrop-overlay"></div>
-      ${posterUrl ? `<div class="modal-poster-wrap"><img class="modal-poster" src="${posterUrl}" /></div>` : ""}
-      <div class="modal-play-btns">
-        <button class="watch-play-btn" id="watch-play-btn"><span class="trailer-play-icon">▶</span><span>Смотреть</span></button>
-        <button class="trailer-play-btn" id="trailer-play-btn"><span class="trailer-play-icon">▶</span><span>Трейлер</span></button>
-      </div>
-    </div>
-    <div class="trailer-player" id="trailer-player" style="display:none">
-      <iframe id="trailer-iframe" width="100%" height="380" frameborder="0"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-      <button class="trailer-close-btn" id="trailer-close-btn">✕ Закрыть трейлер</button>
-    </div>
-    <div class="watch-player" id="watch-player" style="display:none">
-      <div class="watch-controls">
-        <div class="watch-sources" id="watch-sources">
-          <button class="watch-source-btn active" data-src="vidsrc">VidSrc</button>
-          <button class="watch-source-btn" data-src="videasy">Videasy</button>
-          <button class="watch-source-btn" data-src="2embed">2Embed</button>
+      <div class="movie-heading">
+        <div class="movie-kicker">${escapeHtml([mediaType === "tv" ? "Сериал" : "Фильм", year, runtime].filter(Boolean).join(" · "))}</div>
+        <h2 class="modal-title">${escapeHtml(movie.title)}</h2>
+        ${movie.original_title && movie.original_title !== movie.title ? `<div class="modal-original-title">${escapeHtml(movie.original_title)}</div>` : ""}
+        <div class="modal-play-btns">
+          <button class="watch-play-btn" id="watch-play-btn">${cinemaIcon("play")}<span>Смотреть</span></button>
+          <button id="trailer-play-btn">${cinemaIcon("trailer")}<span>Трейлер</span></button>
+          ${mediaType === "tv" && movie.seasons?.some(s => s.season_number > 0)
+            ? `<button id="show-seasons">${cinemaIcon("list")}<span>Серии</span></button>` : ""}
         </div>
-        ${mediaType === "tv" ? `
-        <div class="watch-ep-picker">
-          <label>Сезон <input type="number" id="watch-season" min="1" value="1" class="watch-ep-input" /></label>
-          <label>Серия <input type="number" id="watch-episode" min="1" value="1" class="watch-ep-input" /></label>
-        </div>` : ""}
       </div>
-      <iframe id="watch-iframe" width="100%" height="480" frameborder="0"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-      <button class="trailer-close-btn" id="watch-close-btn">✕ Закрыть плеер</button>
     </div>
-    <div class="modal-body">
-      <h2 class="modal-title">${movie.title}</h2>
-      ${movie.original_title && movie.original_title !== movie.title ? `<div class="modal-original-title">${movie.original_title}</div>` : ""}
-      ${genres.length ? `<div class="modal-tags">${genres.map(g => `<span class="modal-tag">${g}</span>`).join("")}</div>` : ""}
-      <div class="modal-stats">
-        <div class="modal-stat"><span class="modal-stat-label">TMDB</span><span class="modal-stat-value">★ ${rating}<span class="stat-votes"> ${tmdbVotesL}</span></span></div>
-        ${imdbStat}
-        <div class="modal-stat"><span class="modal-stat-label">Год</span><span class="modal-stat-value">${year}</span></div>
-        ${runtime ? `<div class="modal-stat"><span class="modal-stat-label">Длительность</span><span class="modal-stat-value">${runtime}</span></div>` : ""}
-        ${movie.director ? `<div class="modal-stat"><span class="modal-stat-label">Режиссёр</span><button class="director-btn" data-person-id="${movie.director_id}">${movie.director}</button></div>` : ""}
-        ${movie.similarity_score ? `<div class="modal-stat"><span class="modal-stat-label">Совпадение</span><span class="modal-stat-value">${Math.round(movie.similarity_score * 100)}%</span></div>` : ""}
+    ${renderPlayerHTML(mediaType === "tv")}
+    <div class="modal-body movie-body">
+      <div class="movie-summary">
+        ${posterUrl ? `<img class="modal-poster" src="${posterUrl}" alt="" />` : ""}
+        <div class="movie-info-col">
+          ${genres.length ? `<div class="modal-tags">${genres.map(g => `<span class="modal-tag">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
+          <div class="modal-stats">
+            <div class="modal-stat"><span class="modal-stat-label">TMDB</span><span class="modal-stat-value">★ ${rating}<span class="stat-votes"> ${tmdbVotesL}</span></span></div>
+            ${imdbStat}
+            ${movie.director ? `<div class="modal-stat"><span class="modal-stat-label">${mediaType === "tv" ? "Создатель" : "Режиссёр"}</span><button class="director-btn" data-person-id="${movie.director_id}">${escapeHtml(movie.director)}</button></div>` : ""}
+            ${movie.similarity_score ? `<div class="modal-stat"><span class="modal-stat-label">Совпадение</span><span class="modal-stat-value">${Math.round(movie.similarity_score * 100)}%</span></div>` : ""}
+          </div>
+          ${movie.overview ? `<p class="modal-overview">${escapeHtml(movie.overview)}</p>` : ""}
+        </div>
       </div>
-      ${movie.overview ? `<p class="modal-overview">${movie.overview}</p>` : ""}
       ${studiosHTML ? `<div class="studios-row">${studiosHTML}</div>` : ""}
       <div class="modal-actions">
         <button class="modal-watched-btn ${isWatched ? "remove" : ""}" id="modal-watched-btn">${isWatched ? "✓ Просмотрено" : "✓ Отметить просмотренным"}</button>
         <button class="modal-watch-btn ${isWatch ? "remove" : ""}" id="modal-watch-btn">${isWatch ? "✕ Убрать из списка" : "🕐 К просмотру"}</button>
       </div>
+      ${mediaType === "tv" && movie.seasons?.length ? renderSeasonsHTML(movie) : ""}
       ${ratingHTML}
       ${castHTML ? `<div class="cast-section"><h3 class="cast-title">В ролях</h3><div class="cast-grid">${castHTML}</div></div>` : ""}
-      ${mediaType === "tv" && movie.seasons?.length ? renderSeasonsHTML(movie) : ""}
     </div>
   `;
 
-  // Трейлер
-  $("trailer-play-btn").addEventListener("click", async () => {
-    const btn = $("trailer-play-btn");
-    btn.innerHTML = `<span>⏳</span><span>Загружаем…</span>`; btn.disabled = true;
-    try {
-      const data = await apiFetch(`/trailer/${movieId}?media_type=${mediaType}`);
-      $("modal-hero").style.display = "none";
-      $("trailer-player").style.display = "block";
-      $("trailer-iframe").src = `https://www.youtube.com/embed/${data.key}?autoplay=1&rel=0`;
-    } catch {
-      toast("Трейлер не найден", "error");
-      btn.innerHTML = `<span class="trailer-play-icon">▶</span><span>Трейлер</span>`; btn.disabled = false;
-    }
-  });
-  $("trailer-close-btn").addEventListener("click", () => {
-    $("trailer-iframe").src = "";
-    $("trailer-player").style.display = "none";
-    $("modal-hero").style.display = "block";
-    $("trailer-play-btn").innerHTML = `<span class="trailer-play-icon">▶</span><span>Трейлер</span>`;
-    $("trailer-play-btn").disabled = false;
-  });
-
-  // Смотреть (плеер)
-  let watchSource = "vidsrc";
-  const loadWatchIframe = () => {
-    const season  = $("watch-season")?.value || 1;
-    const episode = $("watch-episode")?.value || 1;
-    $("watch-iframe").src = buildEmbedUrl(watchSource, mediaType, movieId, season, episode);
-    if (mediaType === "tv") highlightActiveEpisode(season, episode);
-  };
-  $("watch-play-btn").addEventListener("click", () => {
-    $("modal-hero").style.display = "none";
-    $("trailer-player").style.display = "none";
-    $("watch-player").style.display = "block";
-    loadWatchIframe();
-  });
-  $("watch-close-btn").addEventListener("click", () => {
-    $("watch-iframe").src = "";
-    $("watch-player").style.display = "none";
-    $("modal-hero").style.display = "block";
-  });
-  document.querySelectorAll("#watch-sources .watch-source-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("#watch-sources .watch-source-btn").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      watchSource = btn.dataset.src;
-      loadWatchIframe();
-    });
-  });
-  if (mediaType === "tv") {
-    $("watch-season")?.addEventListener("change", loadWatchIframe);
-    $("watch-episode")?.addEventListener("change", loadWatchIframe);
-    bindSeasonsEvents(movieId, (season, episode) => {
-      $("watch-season").value = season;
-      $("watch-episode").value = episode;
-      $("modal-hero").style.display = "none";
-      $("trailer-player").style.display = "none";
-      $("watch-player").style.display = "block";
-      loadWatchIframe();
-    });
-  }
+  bindPlayer(movie, movieId, mediaType);
 
   // Просмотрено
   $("modal-watched-btn").addEventListener("click", async () => {
@@ -3014,8 +3243,7 @@ function renderMoviesInline(container, movies) {
 
 // ─── Закрыть модалку ──────────────────────────────────────────────────────
 function closeModal() {
-  const iframe = $("trailer-iframe");
-  if (iframe) iframe.src = "";
+  $("watch-stage")?.replaceChildren();
   $("modal-overlay").classList.remove("open");
   document.body.style.overflow = "";
   state.modalStack = [];
@@ -3024,7 +3252,13 @@ function closeModal() {
 
 $("modal-close").addEventListener("click", closeModal);
 $("modal-overlay").addEventListener("click", e => { if (e.target === $("modal-overlay")) closeModal(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !$("modal-overlay").classList.contains("open")) return;
+  const player = $("watch-player");
+  if (player && !player.hidden) {
+    $(player.classList.contains("is-wide") ? "watch-wide" : "watch-close-btn").click();
+  } else closeModal();
+});
 
 // ─── Просмотрено ───────────────────────────────────────────────────────────
 async function toggleWatched(movieId, btn, containerToRefresh = null, mediaType = null) {
@@ -3104,7 +3338,7 @@ function getUID() {
 }
 
 async function apiFetch(path, options = {}) {
-  const headers = { "Content-Type": "application/json", ...options.headers };
+  const headers = { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers };
 
   // Inject user_id into URL query string
   const uid = getUID();
@@ -3158,59 +3392,40 @@ function toast(message, type = "") {
 
 // ─── Инициализация ─────────────────────────────────────────────────────────
 async function init() {
-  try {
-    // Параллельно: обе типа списков + студии/жанры по дефолтному типу (movie) для recs
-    const [
-      watchedMv, watchedTv,
-      watchlistMv, watchlistTv,
-      dismissedMv, dismissedTv,
-      studios, genreList, favActorList,
-    ] = await Promise.all([
-      apiFetch(mtq("/watched",   "movie")),
-      apiFetch(mtq("/watched",   "tv")),
-      apiFetch(mtq("/watchlist", "movie")),
-      apiFetch(mtq("/watchlist", "tv")),
-      apiFetch(mtq("/dismissed", "movie")),
-      apiFetch(mtq("/dismissed", "tv")),
-      apiFetch(mtq("/studios",   state.recsMode)),
-      apiFetch(mtq("/genres",    state.recsMode)).catch(() => []),
-      apiFetch("/favorite-actors").catch(() => []),
-    ]);
-    const allWatched   = [...watchedMv,   ...watchedTv];
-    const allWatchlist = [...watchlistMv, ...watchlistTv];
-    const allDismissed = [...dismissedMv, ...dismissedTv];
-    state.favActors = new Set((favActorList || []).map(a => a.actor_id));
-    state.watched   = new Map(allWatched.map(m => [m.movie_id, m.user_rating]));
-    state.watchlist = new Set(allWatchlist.map(m => m.movie_id));
-    state.dismissed = new Set(allDismissed.map(m => m.movie_id));
-    // Заполняем кэш для мгновенного переключения типа во вкладках
-    state.cache.watched.movie   = watchedMv;
-    state.cache.watched.tv      = watchedTv;
-    state.cache.watchlist.movie = watchlistMv;
-    state.cache.watchlist.tv    = watchlistTv;
-    state.cache.dismissed.movie = dismissedMv;
-    state.cache.dismissed.tv    = dismissedTv;
-    $("watch-count").textContent     = allWatched.length;
-    $("watchlist-count").textContent = allWatchlist.length;
-    const dc = document.getElementById("dismissed-count");
-    if (dc) dc.textContent = allDismissed.length;
+  const {cache, user} = state;
+  // Overlap popular titles with personal lists. Hidden titles are filtered
+  // before the first render, even if the popular requests finish first.
+  if (state.appMode === "cinema") homeFeed(cache.homepage).catch(() => {});
+  const keys = ["watched", "watchlist", "dismissed"];
+  await Promise.all(keys.flatMap(key => ["movie", "tv"].map(async type => {
+    try {
+      const rows = await apiFetch(mtq("/" + key, type));
+      if (Array.isArray(rows) && cache[key][type] === null) cache[key][type] = rows;
+    } catch { /* A failed list can retry when its tab opens. */ }
+  })));
+  if (user !== state.user || cache !== state.cache) return;
+  const all = key => [...(cache[key].movie || []), ...(cache[key].tv || [])];
+  state.watched = new Map(all("watched").map(m => [m.movie_id, m.user_rating]));
+  state.watchlist = new Set(all("watchlist").map(m => m.movie_id));
+  state.dismissed = new Set(all("dismissed").map(m => m.movie_id));
+  $("watch-count").textContent = all("watched").length;
+  $("watchlist-count").textContent = all("watchlist").length;
+  $("dismissed-count").textContent = all("dismissed").length;
+  if (state.appMode === "cinema" && !$("search-input").value.trim()) loadHomepage();
 
-    const studioSelect = $("filter-studio");
-    studios?.forEach(s => {
-      const opt = document.createElement("option");
-      opt.value = s.id; opt.textContent = s.name;
-      studioSelect.appendChild(opt);
-    });
-
-    if (genreList?.length) {
-      mfItems.genre = genreList.map(g => ({ value: g.name, label: g.name }));
-    }
-  } catch {}
-
-  // Инициализируем панели фильтров (статические списки)
+  // Filter metadata and actor preferences don't block the homepage.
+  const type = state.recsMode;
   buildMfPanel("country");
   buildMfPanel("genre");
-  loadHomepage();
+  reloadStudios(type);
+  apiFetch(mtq("/genres", type)).then(genres => {
+    if (state.recsMode !== type || genres?.length === 0) return;
+    mfItems.genre = genres.map(g => ({ value:g.name, label:g.name }));
+    buildMfPanel("genre");
+  }).catch(() => {});
+  apiFetch("/favorite-actors").then(actors => {
+    if (state.user === user) state.favActors = new Set(actors.map(a => a.actor_id));
+  }).catch(() => {});
 }
 
 
@@ -3422,11 +3637,9 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const user = JSON.parse(saved);
       setUser(user);
-      init().then(() => {
-        if (["books", "notebook", "games", "wishlist"].includes(state.appMode)) {
-          setTimeout(() => switchAppMode(state.appMode), 100);
-        }
-      });
+      init();
+      // All mode-specific globals have been initialized by the end of the script.
+      if (state.appMode !== "cinema") queueMicrotask(() => switchAppMode(state.appMode));
       return;
     } catch {}
   }
@@ -4813,8 +5026,8 @@ async function loadMiniBudget() {
     const y = now.getFullYear(), m = now.getMonth() + 1;
     const [cats, expenses, events] = await Promise.all([
       apiFetch("/budget/categories"),
-      apiFetch(`/budget/expenses?year=${y}&month=${m}`),
-      apiFetch(`/budget/events?year=${y}&month=${m}`).catch(() => []),
+      monthlyBudgetExpenses(y, m),
+      monthlyBudgetEvents(y, m),
     ]);
     const planReg = cats.reduce((s, c) => s + (c.plan_monthly || 0), 0);
     const topEvents = (events || []).filter(e => !e.parent_id);
@@ -5715,20 +5928,42 @@ const CATEGORY_PRESETS = [
 
 const budgetState = { year: new Date().getFullYear(), month: new Date().getMonth() + 1 };
 
+async function monthlyBudgetExpenses(year, month) {
+  const rows = await apiFetch(`/budget/expenses?year=${year}&month=${month}`);
+  return rows.map(e => Number.isSafeInteger(e.amount_cents) ? {...e, amount: e.amount_cents / 100} : e);
+}
+
+async function monthlyBudgetEvents(year, month) {
+  const data = await apiFetch(`/budget/events?year=${year}&month=${month}&with_payments=true`);
+  if (Array.isArray(data)) return data; // Предыдущая версия API
+  const routes = new Map(data.events.map(e => [e.id, e]));
+  const period = year + "-" + String(month).padStart(2, "0");
+  return data.events.map(e => {
+    const route = routes.get(e.parent_id) || e;
+    return route.start_date && !route.start_date.startsWith(period) ? {...e, planned_total: 0} : e;
+  });
+}
+
 async function loadBudget() {
   renderBudgetHeader();
   const { year, month } = budgetState;
   try {
     const [cats, expenses, events] = await Promise.all([
       apiFetch("/budget/categories"),
-      apiFetch(`/budget/expenses?year=${year}&month=${month}`),
-      apiFetch(`/budget/events?year=${year}&month=${month}`).catch(() => []),
+      monthlyBudgetExpenses(year, month),
+      monthlyBudgetEvents(year, month),
     ]);
+    if (year !== budgetState.year || month !== budgetState.month) return;
     renderBudgetSummary(cats, expenses, events);
     renderBudgetAccordion(cats, expenses);
     renderBudgetEvents(events);
     renderUnplanned(expenses, cats);
-  } catch(e) { console.error(e); }
+  } catch(e) {
+    if (year === budgetState.year && month === budgetState.month) {
+      const summary = $("budget-summary");
+      if (summary) summary.textContent = "Не удалось обновить бюджет. Повторите загрузку месяца.";
+    }
+  }
   initBudgetAddButtons();
   initBudgetEventBtn();
 }
@@ -7968,7 +8203,8 @@ function showImportReview(transactions) {
       <div class="import-modal-head">
         <div>
           <div class="import-modal-title">Импорт выписки</div>
-          <div class="import-modal-meta">Найдено ${transactions.length} операций · ${total.toLocaleString("ru")} ₽</div>
+          <div class="import-modal-meta">Списаний · ${transactions.length} · ${total.toLocaleString("ru")} ₽</div>
+          <div class="import-modal-meta">Отметьте только новые траты. Проверьте возвраты, переводы и записи из приложения.</div>
         </div>
         <button class="import-modal-close" id="import-close">×</button>
       </div>
@@ -7976,7 +8212,7 @@ function showImportReview(transactions) {
         <table class="import-table">
           <thead>
             <tr>
-              <th><input type="checkbox" id="import-check-all" checked style="cursor:pointer;accent-color:var(--terracotta)" /></th>
+              <th><input type="checkbox" id="import-check-all" aria-label="Выбрать все" style="cursor:pointer;accent-color:var(--terracotta)" /></th>
               <th>Дата</th>
               <th>Описание</th>
               <th>Категория</th>
@@ -8009,18 +8245,22 @@ function showImportReview(transactions) {
     const dateDisplay = `${d}.${mo}`;
 
     tr.innerHTML = `
-      <td><input type="checkbox" class="import-cb" checked data-idx="${idx}" /></td>
+      <td><input type="checkbox" class="import-cb" data-idx="${idx}" /></td>
       <td style="white-space:nowrap;font-family:'JetBrains Mono',monospace;font-size:12px">${dateDisplay}</td>
-      <td><div class="import-desc" title="${t.description}">${t.description}</div></td>
+      <td><div class="import-desc"></div></td>
       <td>
         <div class="import-cat-wrap">
-          <span class="import-cat-emoji" id="import-emoji-${idx}">${t.emoji}</span>
+          <span class="import-cat-emoji" id="import-emoji-${idx}"></span>
           <select class="import-cat-select" id="import-cat-${idx}">
             ${catOptions}
           </select>
         </div>
       </td>
-      <td class="import-amount">${Math.round(t.amount).toLocaleString("ru")} ₽</td>`;
+      <td class="import-amount">${t.amount.toLocaleString("ru", {minimumFractionDigits: 2})} ₽</td>`;
+    const desc = tr.querySelector(".import-desc");
+    desc.title = desc.textContent = t.description;
+    tr.querySelector(".import-cat-emoji").textContent = t.emoji;
+    tr.classList.add("skip-row");
 
     // Ставим текущую категорию как selected
     const sel = tr.querySelector(`#import-cat-${idx}`);
@@ -8043,11 +8283,17 @@ function showImportReview(transactions) {
 
   // Чекбоксы
   const updateInfo = () => {
-    const checked = overlay.querySelectorAll(".import-cb:checked").length;
+    const selected = [...overlay.querySelectorAll(".import-cb:checked")];
+    const checked = selected.length;
+    const cents = selected.reduce((s, cb) => s + Math.round(transactions[cb.dataset.idx].amount * 100), 0);
+    const master = overlay.querySelector("#import-check-all");
+    master.indeterminate = checked > 0 && checked < transactions.length;
+    master.checked = checked === transactions.length;
     overlay.querySelector("#import-info").textContent =
-      `Выбрано: ${checked} / ${transactions.length}`;
+      `Выбрано ${checked} из ${transactions.length} · ${(cents / 100).toLocaleString("ru")} ₽`;
     overlay.querySelector("#import-save").disabled = checked === 0;
   };
+  updateInfo();
 
   overlay.querySelector("#import-check-all").addEventListener("change", e => {
     overlay.querySelectorAll(".import-cb").forEach(cb => {
@@ -8092,7 +8338,7 @@ function showImportReview(transactions) {
       // Небольшое уведомление
       const toast = document.createElement("div");
       toast.style.cssText = `position:fixed;bottom:24px;right:24px;z-index:600;background:var(--terracotta);color:#fff;padding:12px 20px;border-radius:10px;font-family:'Fraunces',Georgia,serif;font-size:14px;box-shadow:0 4px 20px rgba(0,0,0,.2)`;
-      toast.textContent = `✅ Сохранено ${res.saved} операций`;
+      toast.textContent = `Сохранено · ${res.saved}  ·  Уже были в импорте · ${res.duplicates ?? 0}`;
       document.body.appendChild(toast);
       setTimeout(() => toast.remove(), 3000);
     } catch {
@@ -8156,7 +8402,45 @@ function _showChessScreen(id) {
   });
 }
 
+const gameScripts = new Map();
+let gameSelection = 0;
+function gameScript(url) {
+  if (!gameScripts.has(url)) {
+    const script = document.createElement("script");
+    script.src = url;
+    gameScripts.set(url, new Promise((resolve, reject) => {
+      script.onload = resolve;
+      script.onerror = () => {
+        gameScripts.delete(url);
+        script.remove();
+        reject(new Error("Game module unavailable"));
+      };
+      document.head.appendChild(script);
+    }));
+  }
+  return gameScripts.get(url);
+}
+
+function bindGame(name, url, start) {
+  const card = $(name + "-open-card");
+  if (!card) return;
+  card.onclick = async () => {
+    const token = ++gameSelection;
+    const user = state.user;
+    card.setAttribute("aria-busy", "true");
+    try {
+      if (url) await gameScript(url);
+      if (token === gameSelection && state.appMode === "games" && user === state.user) start();
+    } catch {
+      if (token === gameSelection && state.appMode === "games") toast("Не удалось загрузить игру. Нажми ещё раз.", "error");
+    } finally {
+      card.removeAttribute("aria-busy");
+    }
+  };
+}
+
 function initGamesMode() {
+  gameSelection++;
   // Локальные игры (шахматы на одном экране) доступны без входа.
   // Онлайн-режимы проверяют логин в момент создания/входа в партию.
   const uid = (state.user && state.user.id) || null;
@@ -8178,28 +8462,14 @@ function initGamesMode() {
   _chess.myUserId = uid;
   if (typeof _bil !== "undefined") _bil.myUserId = uid;
   _showChessScreen("games-lobby");
-  const card = $("chess-open-card");
-  if (card && !card._init) { card._init = true; card.addEventListener("click", openChessEntry); }
-  const durakCard = $("durak-open-card");
-  if (durakCard && !durakCard._init) {
-    durakCard._init = true;
-    durakCard.addEventListener("click", function() { initDurakMode(); });
-  }
-  const unoCard = $("uno-open-card");
-  if (unoCard && !unoCard._init) {
-    unoCard._init = true;
-    unoCard.addEventListener("click", function() { initUnoMode(); });
-  }
-  const g101Card = $("g101-open-card");
-  if (g101Card && !g101Card._init) {
-    g101Card._init = true;
-    g101Card.addEventListener("click", function() { initG101Mode(); });
-  }
-  const billiardsCard = $("billiards-open-card");
-  if (billiardsCard && !billiardsCard._init) {
-    billiardsCard._init = true;
-    billiardsCard.addEventListener("click", function() { initBilliardsMode(); });
-  }
+  bindGame("chess", "https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.12.0/chess.min.js", openChessEntry);
+  bindGame("durak", null, initDurakMode);
+  bindGame("uno", "cardgames_module.js?v=14", () => initUnoMode());
+  bindGame("g101", "cardgames_module.js?v=14", () => initG101Mode());
+  bindGame("billiards", "billiards_module.js?v=14", () => {
+    _bil.myUserId = state.user?.id ?? null;
+    initBilliardsMode();
+  });
   loadGamesHistory(uid);
 }
 

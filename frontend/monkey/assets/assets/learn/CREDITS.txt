@@ -1,0 +1,10 @@
+Словари EN → RU и ES → RU в Monkey App
+Авторы статей русского Викисловаря https://ru.wiktionary.org/
+Исходные данные https://kaikki.org/ruwiktionary/rawdata.html
+Извлечение Wiktextract (Tatu Ylonen и участники проекта), Kaikki.org.
+В файлах en.tsv и es.tsv оставлены краткие значения и формы, удалены примеры,
+часть помет и редких значений, записи приведены к нижнему регистру.
+История правок и авторы по каждому слову доступны на странице
+https://ru.wiktionary.org/wiki/СЛОВО по ссылке «История».
+Данные и их переработка распространяются по CC BY-SA 4.0
+https://creativecommons.org/licenses/by-sa/4.0/

@@ -2,17 +2,24 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
+  <script>
+    if (!new URLSearchParams(location.search).has('classic')) {
+      location.replace('/monkey/' + location.search + location.hash);
+    }
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FilmByMihaylov</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>%F0%9F%90%92</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500&family=Inter:wght@400;500;700;800;900&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,700&family=JetBrains+Mono:wght@400;500;700&family=Caveat:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=14" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500&family=Inter:wght@400;500;700;800;900&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,700&family=JetBrains+Mono:wght@400;500;700&family=Caveat:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="style.css?v=16" />
 </head>
 <body>
   <div class="grain"></div>
 
   <header class="header">
+    <a href="/monkey/" style="color:var(--terracotta);font-weight:600;white-space:nowrap">Monkey App ↗</a>
     <div class="header-top">
       <div class="logo"><span class="logo-icon">◈</span><span class="logo-text" id="logo-text">FilmByMihaylov</span></div>
       <div class="theme-switcher" id="theme-switcher" title="Переключить оформление">
@@ -631,7 +638,7 @@
   <div class="modal-overlay" id="modal-overlay">
     <div class="modal" id="modal">
       <button class="modal-back-btn" id="modal-back-btn" style="display:none">← Назад</button>
-      <button class="modal-close" id="modal-close">✕</button>
+      <button class="modal-close" id="modal-close" aria-label="Закрыть окно">✕</button>
       <div class="modal-content" id="modal-content"></div>
       <div class="similar-section" id="similar-section" style="display:none">
         <h3 class="similar-title">Похожие фильмы</h3>
@@ -1193,10 +1200,7 @@
   </section>
 
   <div class="toast-container" id="toast-container"></div>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.12.0/chess.min.js"></script>
   <script src="config.js?v=14"></script>
-  <script src="app.js?v=15"></script>
-  <script src="cardgames_module.js?v=14"></script>
-  <script src="billiards_module.js?v=14"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>

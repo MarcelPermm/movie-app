@@ -18,7 +18,7 @@ function(monkey_study_webview target)
     return()
   endif()
   set(add_native [=[
-    if (userScript->groupName == "monkey-captions" && webView_ && webView_->webView) {
+    if ((userScript->groupName == "monkey-captions" || userScript->groupName == "monkey-playback") && webView_ && webView_->webView) {
       auto hr = webView_->webView->AddScriptToExecuteOnDocumentCreated(
         utf8_to_wide(userScript->source).c_str(),
         Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
@@ -31,7 +31,7 @@ function(monkey_study_webview target)
     }
   ]=])
   set(remove_native [=[
-    if (userScript->groupName == "monkey-captions") {
+    if (userScript->groupName == "monkey-captions" || userScript->groupName == "monkey-playback") {
       if (!userScript->id.empty()) {
         webView_->webView->RemoveScriptToExecuteOnDocumentCreated(utf8_to_wide(userScript->id).c_str());
       }

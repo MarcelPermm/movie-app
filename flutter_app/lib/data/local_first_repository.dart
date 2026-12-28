@@ -24,7 +24,7 @@ abstract class LocalFirstRepository extends ChangeNotifier {
 
   bool get syncing => _syncing;
   String? get lastError => _lastError;
-  int get pendingWrites => SyncQueue.pendingCount;
+  int get pendingWrites => SyncQueue.pendingFor(session.userId);
 
   /// Ключи разделены по пользователям, чтобы чужие данные не смешивались.
   String cacheKey(String name) => 'cache::$name::u${session.userId}';

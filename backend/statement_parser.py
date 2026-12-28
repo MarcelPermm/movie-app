@@ -7,7 +7,9 @@
 и торговую точку (merchant).
 """
 
+import hashlib
 import re
+from collections import Counter
 import io
 import pdfplumber
 from typing import Optional
@@ -376,6 +378,7 @@ def _clean(text: str) -> str:
 def parse_ozon_pdf(file_bytes: bytes) -> list:
     """Парсит PDF-выписку Озон Банка. Возвращает список расходов."""
     transactions = []
+    occurrences = Counter()
 
     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
         full_text = ""
@@ -414,7 +417,14 @@ def parse_ozon_pdf(file_bytes: bytes) -> list:
         merchant = _extract_merchant(description, category)
 
         d, mo, y = date_str.split('.')
+        # Keep equal debits distinct, including two purchases in the same second.
+        # Neither PDF page nor a user-edited category is part of the identifier.
+        clock = re.search(r'\b\d{2}:\d{2}:\d{2}\b', block)
+        identity = f"ozon:{date_str}:{clock[0] if clock else ''}:{amount:.2f}"
+        occurrences[identity] += 1
+        ref = hashlib.sha256(f"{identity}:{occurrences[identity]}".encode()).hexdigest()
         transactions.append({
+            "statement_ref": ref,
             "date":        f"{y}-{mo}-{d}",
             "description": description[:120],
             "amount":      round(abs(amount), 2),

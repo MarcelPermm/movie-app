@@ -226,10 +226,11 @@ class BudgetRepository extends LocalFirstRepository {
     _tripSpending = readCache(_tripKey).map(TripSpending.fromJson).toList();
     _events = readCache(_eventsKey).map(Trip.fromJson).toList();
     notifyListeners();
-    if (forceRefresh || isStale(_expKey)) await refresh();
+    if (forceRefresh || isStale(_expKey) || isStale(_tripKey) || pendingWrites > 0) await refresh();
   }
 
   Future<void> refresh() => syncPeriod(() => _expKey, (key) async {
+        if (pendingWrites > 0) throw ApiException('Ожидается отправка изменений');
         final results = await Future.wait([
           api.get('/budget/categories'),
           api.get('/budget/expenses', query: {
@@ -238,7 +239,7 @@ class BudgetRepository extends LocalFirstRepository {
           }),
           api.get('/budget/merchants'),
         ]);
-        if (_expKey != key) return;
+        if (_expKey != key || pendingWrites > 0) return;
         // Мерчанты приходят простым списком строк, а кэш умеет только
         // список объектов — оборачиваем, чтобы не заводить второе хранилище.
         final rawMerchants = (results[2] as List?) ?? const [];
@@ -248,7 +249,7 @@ class BudgetRepository extends LocalFirstRepository {
           writeCache(_merchKey, rawMerchants.map((m) => {'name': '$m'}).toList(), fromServer: true),
         ]);
 
-        if (_expKey != key) return;
+        if (_expKey != key || pendingWrites > 0) return;
         _categories = readCache(_catKey).map(BudgetCategory.fromJson).toList();
         _expenses = readCache(_expKey).map(Expense.fromJson).toList();
         _merchants = readCache(_merchKey).map((m) => asString(m['name'])).toList();
@@ -260,39 +261,68 @@ class BudgetRepository extends LocalFirstRepository {
 
   /// Поездки месяца и их траты, чьи даты попали в открытый месяц.
   ///
-  /// Сервер отдаёт поездки месяца одним запросом (с городами групп), а
-  /// траты — по одной поездке. Запросы трат идут параллельно.
+  /// Оплата может пройти раньше бронирования или позже самой поездки.
+  /// Сохраняем только полный месяц, чтобы сбой не занулил расходы.
   Future<void> _refreshTripSpending() async {
     final key = _tripKey;
     try {
-      final events = await api.get('/budget/events', query: {
+      final data = await api.get('/budget/events', query: {
         'year': '${_month.year}',
         'month': '${_month.month}',
+        'with_payments': 'true',
       });
       if (_tripKey != key) return;
-      final rawEvents = ((events as List?) ?? const []).whereType<Map>().toList();
-      await writeCache(_eventsKey, rawEvents, fromServer: true);
-      if (_tripKey != key) return;
-      final trips = readCache(_eventsKey).map(Trip.fromJson).toList();
-
-      // У группы своих трат обычно нет — они в городах, — но сайт позволяет
-      // записать трату и на саму группу, поэтому спрашиваем всех.
-      final results = await Future.wait(
-        trips.map((t) => api.get('/trips/${t.id}/expenses')),
-      );
+      final bundled = data is Map && data['expenses'] is List;
+      final events = bundled ? data['events'] : data;
+      if (events is! List) throw ApiException('Нет списка поездок');
+      final byId = <int, Trip>{};
+      for (final raw in events) {
+        final t = Trip.fromJson(Map<String, dynamic>.from(raw));
+        byId[t.id] = t;
+      }
+      final selected = byId.keys.toSet();
+      final payments = <int, List<dynamic>>{};
+      if (bundled) {
+        for (final e in data['expenses']) {
+          (payments[asInt(e['trip_id'])] ??= []).add(e);
+        }
+      } else {
+        // Старый API фильтрует по датам маршрута. До обновления сервера
+        // добираем оплаченные поездки, ограничивая число одновременных запросов.
+        if (session.userId != null) {
+          final all = await api.get('/trips');
+          if (_tripKey != key) return;
+          if (all is! List) throw ApiException('Нет списка поездок');
+          for (final raw in all) {
+            final t = Trip.fromJson(Map<String, dynamic>.from(raw));
+            byId.putIfAbsent(t.id, () => t);
+          }
+        }
+        final ids = byId.values.where((t) => selected.contains(t.id) || t.actualTotal > 0)
+            .map((t) => t.id).toList();
+        for (int i = 0; i < ids.length; i += 4) {
+          if (_tripKey != key) return;
+          await Future.wait(ids.skip(i).take(4).map((id) async {
+            final paid = await api.get('/trips/$id/expenses');
+            if (paid is! List) throw ApiException('Нет списка оплат');
+            payments[id] = paid;
+          }));
+        }
+      }
 
       if (_tripKey != key) return;
       final collected = <TripSpending>[];
-      for (var i = 0; i < trips.length; i++) {
-        final trip = trips[i];
-        for (final item in ((results[i] as List?) ?? const []).whereType<Map>()) {
+      for (final trip in byId.values) {
+        for (final item in payments[trip.id] ?? const []) {
           final expense = TripExpense.fromJson(Map<String, dynamic>.from(item));
-          if (expense.amount <= 0) continue; // только план, денег ещё не было
+          if (!expense.isPaid) continue; // только план, денег ещё не было
 
           final date = parseDate(expense.date);
           if (date == null) continue;
           if (date.year != _month.year || date.month != _month.month) continue;
 
+          selected.add(trip.id);
+          if (trip.parentId != null) selected.add(trip.parentId!);
           collected.add(TripSpending(
             tripId: trip.id,
             tripName: trip.name,
@@ -302,6 +332,10 @@ class BudgetRepository extends LocalFirstRepository {
         }
       }
 
+      if (_tripKey != key || pendingWrites > 0) return;
+      final trips = byId.values.where((t) => selected.contains(t.id)).toList();
+      await writeCache(_eventsKey, trips.map((t) => t.toJson()).toList(), fromServer: true);
+      if (_tripKey != key || pendingWrites > 0) return;
       await writeCache(
         key,
         collected.map((t) => t.toJson()).toList(),
@@ -311,8 +345,7 @@ class BudgetRepository extends LocalFirstRepository {
       _tripSpending = collected;
       _events = trips;
     } on ApiException {
-      // Не смогли получить поездки — месяц всё равно показываем,
-      // просто без их трат.
+      if (_tripKey == key) throw ApiException('Поездки не обновились. Итог может быть неполным');
     }
   }
 

@@ -277,6 +277,9 @@ class AppTheme {
   /// Выбор из прошлого запуска. Вызывается после LocalStore.init().
   static void restore() {
     final saved = LocalStore.readMap(_storeKey)?['id'];
+    if(saved==null && LocalStore.activeOwner!=null) {
+      notifier.value=AppThemeId.glass;
+    }
     for (final id in AppThemeId.values) {
       if (id.name == saved) notifier.value = id;
     }

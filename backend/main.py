@@ -143,6 +143,7 @@ async def ai_complete(prompt: str, max_tokens: int = 2500, temperature: float = 
 
 app = FastAPI(title="Movie Recommender API")
 app.include_router(budget_cloud.routes)
+app.middleware("http")(budget_cloud.observe_changes)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # Общий HTTP-клиент с переиспользуемым пулом соединений (избегаем нового
@@ -2421,34 +2422,10 @@ async def parse_statement(file: UploadFile):
 @app.post("/budget/import")
 def import_expenses(req: dict, user_id: int = 1):
     """Сохраняет подтверждённые транзакции из выписки в budget_expenses."""
-    items = req.get("transactions", [])
-    saved = 0
-    for t in items:
-        try:
-            # Ищем категорию по имени или создаём «Из выписки»
-            cats = database.get_budget_categories(user_id)
-            cat_id = None
-            cat_name = t.get("category", "Другое")
-            cat_emoji = t.get("emoji", "💰")
-            for c in cats:
-                if c["name"] == cat_name:
-                    cat_id = c["id"]
-                    break
-            if cat_id is None:
-                new_cat = database.add_budget_category(user_id, cat_name, cat_emoji, 0)
-                cat_id = new_cat["id"]
-            database.add_budget_expense(
-                user_id,
-                t["date"],
-                int(t["amount"]),
-                cat_id,
-                t.get("description", ""),
-                t.get("merchant", ""),
-            )
-            saved += 1
-        except Exception:
-            continue
-    return {"saved": saved}
+    try:
+        return database.import_budget_expenses(user_id, req.get("transactions"))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 # ─── Тетрадь: Поездки ─────────────────────────────────────────────────────────
@@ -2479,8 +2456,12 @@ def get_trips(user_id: int = 1):
     return database.get_trips(user_id)
 
 @app.get("/budget/events")
-def get_budget_events(year: int, month: int, user_id: int = 1):
+def get_budget_events(year: int, month: int, user_id: int = 1, with_payments: bool = False):
     """Поездки и события пересекающиеся с указанным месяцем."""
+    if with_payments:
+        if not (1 <= year <= 9998 and 1 <= month <= 12):
+            raise HTTPException(422, "Некорректный месяц")
+        return database.budget_month_payments(user_id, year, month)
     return database.get_trips_for_month(user_id, year, month)
 
 @app.post("/trips")

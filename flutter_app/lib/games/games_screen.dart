@@ -301,6 +301,7 @@ class _GamesScreenState extends State<GamesScreen> {
 
   @override
   void dispose() {
+    LocalStore.progressInstalled.removeListener(_installed);
     _scroll.dispose();
     super.dispose();
   }
@@ -338,8 +339,18 @@ class _GamesScreenState extends State<GamesScreen> {
   @override
   void initState() {
     super.initState();
+    LocalStore.progressInstalled.addListener(_installed);
+    _loadStars();
+  }
+
+  void _installed() {
+    if (mounted) setState(_loadStars);
+  }
+
+  void _loadStars() {
     try {
       final names = LocalStore.readMap(_key)?['titles'];
+      _stars.clear();
       if (names is List) _stars.addAll(names.whereType<String>());
     } on StateError {
       // The catalog is also usable without local storage.

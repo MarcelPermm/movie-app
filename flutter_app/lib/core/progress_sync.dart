@@ -1,0 +1,197 @@
+import 'dart:convert';
+import 'dart:math';
+import 'package:flutter/foundation.dart';
+import 'local_store.dart';
+
+typedef ProgressMap = Map<String, dynamic>;
+ProgressMap _map(Object? v) => v is Map ? Map<String, dynamic>.from(v) : {};
+
+bool sameProgress(dynamic a, dynamic b) {
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.keys.every((k) => b.containsKey(k) && sameProgress(a[k], b[k]));
+  }
+  if (a is List && b is List) return listEquals(a, b);
+  return a == b;
+}
+
+/// Merge by word, chapter, language, day, level and record. A missing key
+/// after a common snapshot is a deletion, not an invitation to re-add it.
+ProgressMap mergeProgress(
+  ProgressMap? base,
+  ProgressMap local,
+  ProgressMap remote,
+) {
+  dynamic merge(
+    List<String> path,
+    dynamic previous,
+    dynamic here,
+    dynamic there,
+  ) {
+    if (sameProgress(here, there)) return here;
+    if (sameProgress(here, previous)) return there;
+    if (sameProgress(there, previous)) return here;
+    if (path.length == 1 && path.first == 'daily') {
+      final l = _map(here), r = _map(there);
+      final ld = l['day'] ?? -1, rd = r['day'] ?? -1;
+      if (ld != rd) return ld > rd ? l : r;
+      final lm = (l['moves'] as List?)?.length ?? 0,
+          rm = (r['moves'] as List?)?.length ?? 0;
+      return lm > rm ? l : r;
+    }
+    if (here is Map && there is Map) {
+      final old = _map(previous), out = <String, dynamic>{};
+      for (final k in <String>{
+        ...there.keys.cast<String>(),
+        ...here.keys.cast<String>(),
+      }) {
+        final next = merge([...path, k], old[k], here[k], there[k]);
+        if (next != null) out[k] = next;
+      }
+      return out;
+    }
+    if (here is int && there is int) {
+      if (path.first == 'best') {
+        final lower = RegExp(
+          r'^(circuit_|pairs_|ricochet_|reflex|mines|sudoku)',
+        ).hasMatch(path.last);
+        return lower ? min(here, there) : max(here, there);
+      }
+      if (path.contains('scores') ||
+          path.contains('history') ||
+          const [
+            'xp',
+            'hits',
+            'attempts',
+            'coins',
+            'stage',
+            'reward',
+            'step',
+            'correct',
+          ].contains(path.last)) {
+        return max(here, there);
+      }
+    }
+    // Concurrent preferences (theme, selected lesson, language) converge on the
+    // server's choice. A first-time empty device cannot reset it.
+    return there ?? here;
+  }
+
+  final result =
+      jsonDecode(jsonEncode(merge([], base, local, remote))) as ProgressMap;
+  for (final lang in ['en', 'es']) {
+    final group = _map(_map(result['academy'])[lang]);
+    for (final level in ['basic', 'medium', 'hard']) {
+      final track = _map(group[level]);
+      final scores = _map(track['scores']);
+      final drafts = track['drafts'];
+      if (drafts is Map) {
+        for (final id in scores.keys) {
+          final old = _map(
+            _map(_map(_map(base?['academy'])[lang])[level])['scores'],
+          );
+          if (base != null && !old.containsKey(id)) drafts.remove(id);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+class ProgressStore {
+  final int user;
+  ProgressStore(this.user);
+  String get _key => 'progressBase::u$user';
+  ProgressMap? get base => LocalStore.readMap(_key);
+  static const _keys = {
+    'academy': 'academy',
+    'theme': 'app::theme',
+    'best': 'games::best',
+    'daily': 'games::word-day',
+    'stars': 'games::stars',
+    'en': 'study::en',
+    'es': 'study::es',
+  };
+  String _localKey(String k) => '$k::u$user';
+
+  ProgressMap snapshot() {
+    final data = <String, dynamic>{};
+    for (final e in _keys.entries) {
+      final key = _localKey(e.value);
+      if (e.key == 'en' || e.key == 'es') {
+        final rows = LocalStore.readList(key);
+        if (rows != null) {
+          data[e.key] = <String, dynamic>{
+            for (final w in rows)
+              if (w['word'] is String && w['meaning'] is String)
+                w['word']: {
+                  'word': w['word'],
+                  'meaning': w['meaning'],
+                  'missed': w['missed'] == true,
+                },
+          };
+        }
+      } else {
+        final item = LocalStore.readMap(key);
+        if (item == null) continue;
+        if (e.key == 'stars') {
+          data[e.key] = <String, dynamic>{
+            for (final v
+                in (item['titles'] as List? ?? const []).whereType<String>())
+              v: true,
+          };
+        } else {
+          data[e.key] = item;
+        }
+      }
+    }
+    return data;
+  }
+
+  Future<bool> install(
+    ProgressMap before,
+    ProgressMap merged,
+    int revision,
+    bool Function() current,
+  ) async {
+    bool changed = false;
+    try {
+      for (final e in _keys.entries) {
+        if (!current()) return false;
+        final value = merged[e.key];
+        if (value == null || sameProgress(before[e.key], value)) continue;
+        if (!sameProgress(snapshot()[e.key], before[e.key])) return false;
+        final key = _localKey(e.value);
+        if (e.key == 'en' || e.key == 'es') {
+          await LocalStore.writeList(
+            key,
+            _map(value).values.toList(),
+            installing: true,
+          );
+        } else {
+          await LocalStore.writeMap(
+            key,
+            e.key == 'stars'
+                ? {'titles': _map(value).keys.toList()}
+                : _map(value),
+            requireSuccess: true,
+            installing: true,
+          );
+        }
+        changed = true;
+      }
+      if (!current() || !sameProgress(snapshot(), merged)) return false;
+      final old = base;
+      if (old?['revision'] != revision ||
+          !sameProgress(old?['document'], merged)) {
+        await LocalStore.writeMap(_key, {
+          'revision': revision,
+          'document': merged,
+        }, requireSuccess: true);
+      }
+      return true;
+    } finally {
+      if (changed && current()) LocalStore.progressInstalled.value++;
+    }
+  }
+}

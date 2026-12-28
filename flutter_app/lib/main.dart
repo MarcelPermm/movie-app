@@ -47,14 +47,16 @@ Future<void> main() async {
   await LocalStore.init();
   await initLedgerStorage();
   await initNetwork();
-  AppTheme.restore();
   // Карточки фильмов и серии копятся в кэше бесконечно, а он целиком
   // переписывается на каждое сохранение. Держим только свежие.
   unawaited(LocalStore.prune('::details::', keep: 80));
   unawaited(LocalStore.prune('::episodes::', keep: 40));
 
   final session = Session()..restore();
-  if(!kIsWeb && (defaultTargetPlatform==TargetPlatform.windows || defaultTargetPlatform==TargetPlatform.android)){
+  AppTheme.restore();
+  LocalStore.progressInstalled.addListener(AppTheme.restore);
+  session.addListener(AppTheme.restore);
+  if(kIsWeb || defaultTargetPlatform==TargetPlatform.windows || defaultTargetPlatform==TargetPlatform.android){
     AccountSync(session).start();
   }
   final api = ApiClient(session);
@@ -169,6 +171,7 @@ class _MonkeyAppState extends State<MonkeyApp> with WidgetsBindingObserver {
     await refreshNetwork();
     if (!mounted || !context.read<Session>().isLoggedIn) return;
     unawaited(context.read<Session>().syncBudget?.call());
+    unawaited(SyncQueue.flush(context.read<ApiClient>()));
     warmUp(context);
     // ActorRepository здесь намеренно нет: топ актёров пересчитывается по
     // всему просмотренному и стоит дорого. Он обновляется при открытии

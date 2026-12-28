@@ -7,12 +7,16 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/config.dart';
+import '../core/playback_status.dart';
 import '../core/player_host.dart';
 import '../core/session.dart';
 import '../learning/lesson.dart';
 import '../learning/study_bar.dart';
 import '../data/movie_repository.dart';
 import '../models/movie.dart';
+import '../offline/catalog.dart';
+import '../offline/library.dart';
+import '../offline/player_media.dart';
 import '../theme.dart';
 import '../widgets/net_image.dart';
 import '../widgets/player_episodes.dart';
@@ -26,6 +30,9 @@ class PlayerScreen extends StatefulWidget {
   final int tmdbId;
   final String mediaType;
   final String title;
+  final String? originalTitle, imdbId;
+  final int? minutes;
+  final bool findDownload;
 
   /// Для сериала: какую серию открыть.
   final int season;
@@ -33,6 +40,7 @@ class PlayerScreen extends StatefulWidget {
 
   /// С какого источника начать (см. [Config.watchSources]).
   final String? source;
+  final Future<String?> Function(String)? checkAddress;
 
   final Movie? movie;
   final ValueChanged<int>? onRated;
@@ -50,11 +58,16 @@ class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
     required this.title,
+    this.originalTitle,
+    this.imdbId,
+    this.minutes,
+    this.findDownload = false,
     this.tmdbId = 0,
     this.mediaType = 'movie',
     this.season = 1,
     this.episode = 1,
     this.source,
+    this.checkAddress = PlayerHost.unresolvedHost,
     this.movie,
     this.onRated,
     this.onPlaybackChanged,
@@ -109,35 +122,148 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Config.embedUrl(_source, widget.mediaType, widget.tmdbId, season: _season, episode: _episode);
   }
 
-  bool _compatibilityMode=false;
+  bool _compatibilityMode = false;
   bool _inDownloads = false;
-  void _offerVideo(String url) {
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    final bar = ScaffoldMessenger.of(context);
-    bar.hideCurrentSnackBar();
-    bar.showSnackBar(SnackBar(
-      content: Text('Видео с ${Uri.parse(url).host} доступно для загрузки'),
-      action: SnackBarAction(label: 'Открыть', onPressed: () => _downloads(url)),
-    ));
-  }
-
-  Future<void> _downloads([String? url]) async {
-    if (!mounted || _inDownloads || ModalRoute.of(context)?.isCurrent != true) return;
-    final name = _series ? '${widget.title} · Сезон $_season · Серия $_episode' : widget.title;
-    setState(() => _inDownloads = true);
-    try {
-      await Navigator.push(context, MaterialPageRoute<void>(
-        builder: (_) => OfflineScreen(title: name, videoUrl: url),
-      ));
-    } finally {
-      if (mounted) setState(() => _inDownloads = false);
+  final _media = PlayerMedia();
+  late bool _finding = widget.findDownload;
+  final _playback = <String, PlaybackStatus>{};
+  final _downloadStatus = <String, DownloadStatus>{};
+  Future<bool> Function()? _openQuality;
+  bool get _vidSrc => _source == 'vidsrc_sh' || _source == 'vidsrc';
+  void _foundMenu(Future<bool> Function() open) {
+    _recordDownload(_source, DownloadStatus.menu);
+    if (!_vidSrc) return;
+    setState(() => _openQuality = open);
+    if (_finding && !_inDownloads && ModalRoute.of(context)?.isCurrent == true) {
+      _finding = false;
+      _downloadButton();
     }
   }
+
+  Future<void> _downloadButton() async {
+    final open = _openQuality;
+    final session = (_embedUrl, _retry);
+    if (open != null && await open()) return;
+    if (mounted && session == (_embedUrl, _retry)) await _downloads();
+  }
+
+  void _recordDownload(String key, DownloadStatus status) {
+    if ((_downloadStatus[key]?.index ?? -1) < status.index) _downloadStatus[key] = status;
+  }
+
+  String get _nextKey => Config.nextWatchSource(_source);
+  String get _nextLabel => Config.watchSources[_nextKey]!;
+  void _switchSource() => _play(_season, _episode, _nextKey);
+
+  void _recordStatus(PlaybackStatus status) {
+    // Only remember observed results for the currently open film or episode.
+    if (status != PlaybackStatus.paused) _playback[_source] = status;
+  }
+
+  void _onBlocked() {
+    setState(() => _blocked++);
+    if (_blocked != 1 ||
+        _source != 'vidsrc_sh' ||
+        _playback[_source] == PlaybackStatus.playing ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Всплывающее окно заблокировано. Если видео не началось, нажми ▶ ещё раз.'),
+        duration: Duration(seconds: 3),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _media.dispose();
+    super.dispose();
+  }
+
+  void _observe(Uri uri) {
+    if (!mounted || widget.isSingleSource) return;
+    final hadVideo = _media.value != null;
+    _media.observe(uri);
+    if (_media.value != null) _recordDownload(_source, DownloadStatus.candidate);
+    if (hadVideo || _media.value == null || !_finding || _inDownloads) return;
+    final session = (_embedUrl, _retry);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          session == (_embedUrl, _retry) &&
+          _media.value != null &&
+          _finding &&
+          ModalRoute.isCurrentOf(context) == true) {
+        _downloads();
+      }
+    });
+  }
+
+  void _reload() {
+    _media.clear();
+    _openQuality = null;
+    _retry++;
+  }
+
+  Future<void> _downloads([VideoChoice? incoming]) async {
+    if (!mounted || _inDownloads || ModalRoute.of(context)?.isCurrent != true) return;
+    final target = DownloadTarget(
+      widget.tmdbId,
+      widget.title,
+      originalTitle: widget.originalTitle,
+      imdbId: widget.imdbId,
+      year: _series ? null : widget.movie?.releaseYear,
+      minutes: _series ? null : widget.minutes,
+      season: _series ? _season : null,
+      episode: _series ? _episode : null,
+    );
+    final uid = context.read<MovieRepository>().session.userId;
+    if (uid == null) return;
+    final session = (_embedUrl, _retry);
+    _inDownloads = true;
+    if (incoming != null) _recordDownload(_source, DownloadStatus.offered);
+    try {
+      final library = await MovieFiles.forUser(uid);
+      if (!mounted || session != (_embedUrl, _retry) || ModalRoute.isCurrentOf(context) != true) return;
+      if (_finding) setState(() => _finding = false);
+      final saved = await showMovieDownload(
+        context,
+        target: target,
+        library: library,
+        incoming: incoming,
+        provider: _source,
+        media: _media,
+      );
+      if (mounted && saved != null && session == (_embedUrl, _retry)) {
+        _recordDownload(_source, DownloadStatus.saved);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Не удалось открыть загрузки.')));
+      }
+    } finally {
+      _inDownloads = false;
+    }
+  }
+
   Future<void> _checkSources() async {
-    final key = await showDialog<String>(context: context, builder: (_) => const SourceCheck());
+    final key = await showDialog<String>(
+      context: context,
+      builder: (_) => SourceCheck(
+        playback: Map.unmodifiable(_playback),
+        downloads: Map.unmodifiable(_downloadStatus),
+        embed: (key) =>
+            Config.embedUrl(key, widget.mediaType, widget.tmdbId, season: _season, episode: _episode),
+        onResult: (key, status) => _playback[key] = status,
+        onDownload: _recordDownload,
+      ),
+    );
     if (!mounted || key == null) return;
     if (key == _source) {
-      setState(() => _retry++);
+      setState(_reload);
     } else {
       await _play(_season, _episode, key);
     }
@@ -156,8 +282,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (!mounted) return;
     }
+    _media.clear();
     setState(() {
+      if (season != _season || episode != _episode) {
+        _finding = false;
+        _playback.clear();
+        _downloadStatus.clear();
+      }
       _holding = false;
+      _openQuality = null;
       _source = source;
       _season = season;
       _episode = episode;
@@ -232,19 +365,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       top: header,
                       bottom: studyHeight + (showPanel && !side ? panelHeight : 0),
                       right: showPanel && side ? panelWidth : 0,
-                      child: _inDownloads ? const SizedBox.shrink() : PlayerVideo(
+                      child: PlayerVideo(
                         key: ValueKey((_embedUrl, _retry)),
                         embedUrl: _embedUrl,
-                        compatibilityMode:_compatibilityMode,
+                        compatibilityMode: _compatibilityMode,
                         onSources: widget.isSingleSource || kIsWeb ? null : _checkSources,
-                        onVideoDownload: kIsWeb || widget.isSingleSource ? null : _offerVideo,
+                        checkAddress:
+                            widget.isSingleSource || kIsWeb || defaultTargetPlatform != TargetPlatform.windows
+                            ? null
+                            : widget.checkAddress,
+                        onAlternative: widget.isSingleSource ? null : _switchSource,
+                        alternativeTitle: _nextLabel,
+                        onStatus: widget.isSingleSource || kIsWeb ? null : _recordStatus,
+                        onDownloadMenu: _foundMenu,
+                        onVideoDownload: kIsWeb || widget.isSingleSource ? null : _downloads,
+                        onMediaRequest: kIsWeb || widget.isSingleSource ? null : _observe,
+                        onPlayerReset: () {
+                          _media.clear();
+                          setState(() => _openQuality = null);
+                        },
                         language: _language,
                         hold: _holding,
                         onCaption: widget.isSingleSource
                             ? null
                             : (value) => _study.currentState?.receive(value),
                         backdrop: widget.movie?.backdropUrl,
-                        onBlocked: () => setState(() => _blocked++),
+                        onBlocked: _onBlocked,
                       ),
                     ),
                     Positioned(
@@ -343,7 +489,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
               maxLines: 1,
               style: AppText.display(wide ? 20 : 16, color: Colors.white, height: 1.15),
             ),
-            if (_series)
+            if (_finding)
+              const Text(
+                'Нажмите Play для поиска потока',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Color(0xffffcc73), fontSize: 12),
+              )
+            else if (_series)
               Text(
                 width < 380 ? 'S$_season · E$_episode' : 'Сезон $_season · Серия $_episode',
                 maxLines: 1,
@@ -355,6 +508,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     ];
     final controls = <Widget>[
+      if (!kIsWeb && !widget.isSingleSource)
+        ValueListenableBuilder<DownloadOffer?>(
+          valueListenable: _media,
+          builder: (context, match, _) => IconButton(
+            tooltip: _openQuality != null
+                ? 'Скачать через VidSrc · английские субтитры'
+                : match != null
+                ? 'Скачать из плеера'
+                : _finding
+                ? 'Запустите видео для поиска потока'
+                : 'Скачать фильм или серию',
+            constraints: const BoxConstraints(minWidth: 38, minHeight: 40),
+            visualDensity: VisualDensity.compact,
+            onPressed: _downloadButton,
+            color: match != null || _openQuality != null ? AppColors.gold : Colors.white,
+            icon: Icon(
+              match != null || _openQuality != null
+                  ? Icons.download_for_offline_rounded
+                  : Icons.download_rounded,
+            ),
+          ),
+        ),
       if (wide && _blocked > 0)
         Tooltip(
           message: 'Заблокировано попыток открыть рекламу',
@@ -404,23 +579,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
         PopupMenuButton<String>(
           tooltip: 'Источник видео',
           onSelected: (s) {
-            if (s == 'download') {
+            if (s == 'next') {
+              _switchSource();
+            } else if (s == 'download') {
               _downloads();
-            } else if(s=='mode'){
-              setState((){_compatibilityMode=!_compatibilityMode;_retry++;_holding=false;});
-            }else if(s=='check'){
+            } else if (s == 'mode') {
+              setState(() {
+                _compatibilityMode = !_compatibilityMode;
+                _reload();
+                _holding = false;
+              });
+            } else if (s == 'check') {
               _checkSources();
-            }else if(s==_source){
-              setState(()=>_retry++);
-            }else{_play(_season,_episode,s);}
+            } else if (s == _source) {
+              setState(_reload);
+            } else {
+              _play(_season, _episode, s);
+            }
           },
           itemBuilder: (_) => [
+            if (!wide) PopupMenuItem(value: 'next', child: Text('Переключить на $_nextLabel')),
             for (final item in Config.watchSources.entries)
               CheckedPopupMenuItem(value: item.key, checked: item.key == _source, child: Text(item.value)),
             if (!kIsWeb) const PopupMenuItem(value: 'check', child: Text('Проверить источники')),
-            if (!kIsWeb) const PopupMenuItem(value: 'download', child: Text('Сохранить для поездки')),
-            if(!kIsWeb && defaultTargetPlatform==TargetPlatform.android)
-              PopupMenuItem(value:'mode',child:Text(_compatibilityMode?'Основной режим Android':'Режим совместимости')),
+            if (!kIsWeb) const PopupMenuItem(value: 'download', child: Text('Скачать')),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              PopupMenuItem(
+                value: 'mode',
+                child: Text(_compatibilityMode ? 'Основной режим Android' : 'Режим совместимости'),
+              ),
             if (!wide && _blocked > 0) PopupMenuItem(enabled: false, child: Text('Заблокировано: $_blocked')),
           ],
           child: Container(
@@ -454,12 +641,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
         ),
+      if (wide && !widget.isSingleSource)
+        IconButton(
+          tooltip: 'Сменить источник · $_nextLabel',
+          icon: const Icon(Icons.swap_horiz_rounded),
+          onPressed: _switchSource,
+        ),
       action(
         'Вернуться к плееру',
         Icons.refresh_rounded,
         () => setState(() {
           _holding = false;
-          _retry++;
+          _reload();
         }),
       ),
       action('Открыть в браузере', Icons.open_in_new_rounded, _openExternally),

@@ -71,6 +71,7 @@ class ApiClient {
     bool queueOnFailure = false,
   }) async {
     final isWrite = method != 'GET';
+    final user = session.userId;
     final payload = <String, dynamic>{...?body};
     // Тело изменяющих запросов тоже несёт user_id — как на сайте.
     if (isWrite && body != null && session.userId != null) {
@@ -91,6 +92,7 @@ class ApiClient {
         response = await readResponse(_http, uri);
       }
 
+      if (session.userId != user) throw ApiException('Аккаунт изменился');
       if (response.statusCode >= 200 && response.statusCode < 300) {
         if (response.body.isEmpty) return null;
         return jsonDecode(utf8.decode(response.bodyBytes));
@@ -104,7 +106,7 @@ class ApiClient {
       rethrow;
     } on TimeoutException {
       return _handleOffline(
-        method, path, payload, query, queueOnFailure,
+        method, path, payload, query, queueOnFailure, user,
         'Сервер не ответил за ${Config.requestTimeout.inSeconds} с',
       );
     } on SocketException catch (e) {
@@ -112,24 +114,24 @@ class ApiClient {
       // отказ в соединении, неизвестный адрес и запрет фаервола выглядят
       // на экране одинаково, а лечатся совершенно по-разному.
       return _handleOffline(
-        method, path, payload, query, queueOnFailure,
+        method, path, payload, query, queueOnFailure, user,
         'Нет соединения: ${e.osError?.message ?? e.message}',
       );
     } on HandshakeException catch (e) {
       return _handleOffline(
-        method, path, payload, query, queueOnFailure,
+        method, path, payload, query, queueOnFailure, user,
         'Не удалось установить защищённое соединение: ${e.message}',
       );
     } on http.ClientException catch (e) {
       return _handleOffline(
-        method, path, payload, query, queueOnFailure,
+        method, path, payload, query, queueOnFailure, user,
         'Нет соединения: ${e.message}',
       );
     } catch (e) {
       // Раньше всё неопознанное всплывало наружу необработанным и роняло
       // экран без единой подсказки о причине.
       return _handleOffline(
-        method, path, payload, query, queueOnFailure,
+        method, path, payload, query, queueOnFailure, user,
         'Сбой запроса: $e',
       );
     }
@@ -141,6 +143,7 @@ class ApiClient {
     Map<String, dynamic> body,
     Map<String, String>? query,
     bool queueOnFailure,
+    int? user,
     String message,
   ) async {
     if (queueOnFailure && method != 'GET') {
@@ -149,7 +152,7 @@ class ApiClient {
         path: path,
         body: body.isEmpty ? null : body,
         query: query,
-      ));
+      ), user: user);
       return null; // изменение сохранено локально, уйдёт позже
     }
     throw ApiException(message);

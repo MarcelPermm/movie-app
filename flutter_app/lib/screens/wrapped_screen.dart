@@ -30,6 +30,7 @@ class _WrappedScreenState extends State<WrappedScreen> {
 
   final _pages = PageController();
   int _page = 0;
+  int _request = 0;
 
   @override
   void initState() {
@@ -44,6 +45,7 @@ class _WrappedScreenState extends State<WrappedScreen> {
   }
 
   Future<void> _load() async {
+    final request = ++_request;
     final repo = context.read<ProfileRepository>();
     setState(() {
       _data = repo.cachedWrapped(_year);
@@ -54,11 +56,11 @@ class _WrappedScreenState extends State<WrappedScreen> {
     if (_pages.hasClients) _pages.jumpToPage(0);
     try {
       final fresh = await repo.fetchWrapped(_year);
-      if (mounted) setState(() => _data = fresh);
+      if (mounted && request == _request) setState(() => _data = fresh);
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted && request == _request) setState(() => _error = e.message);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && request == _request) setState(() => _loading = false);
     }
   }
 
@@ -848,7 +850,7 @@ class _MoneySlide extends StatelessWidget {
           if (m.biggestMonth != null) ...[
             const SizedBox(height: 6),
             Text(
-              'Самый дорогой месяц — ${m.biggestMonth!.name} (${formatMoney(m.biggestMonth!.value)})',
+              'Самый дорогой месяц без поездок — ${m.biggestMonth!.name} (${formatMoney(m.biggestMonth!.value)})',
               style: _body,
             ),
           ],

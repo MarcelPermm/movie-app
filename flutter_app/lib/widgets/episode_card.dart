@@ -10,6 +10,8 @@ class EpisodeCard extends StatefulWidget {
   final Episode episode;
   final bool isPlaying;
   final VoidCallback onPlay;
+  final VoidCallback? onDownload;
+  final bool downloaded;
 
   /// Серия отмечена просмотренной — галочка в углу кадра.
   final bool watched;
@@ -20,6 +22,8 @@ class EpisodeCard extends StatefulWidget {
     required this.episode,
     required this.isPlaying,
     required this.onPlay,
+    this.onDownload,
+    this.downloaded = false,
     this.watched = false,
     this.onToggleWatched,
   });
@@ -77,11 +81,7 @@ class _EpisodeCardState extends State<EpisodeCard> {
                       ),
                       child: Text(
                         '${ep.episodeNumber}',
-                        style: TextStyle(
-                          color: AppColors.gold,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                        ),
+                        style: TextStyle(color: AppColors.gold, fontSize: 12, fontWeight: FontWeight.w800),
                       ),
                     ),
                   ),
@@ -117,6 +117,25 @@ class _EpisodeCardState extends State<EpisodeCard> {
                       ),
                     ),
                   // Поверх затемнения, чтобы галочка работала и на текущей серии.
+                  if (widget.onDownload != null)
+                    Positioned(
+                      right: 4,
+                      bottom: 4,
+                      child: IconButton(
+                        tooltip: widget.downloaded
+                            ? 'Смотреть серию ${ep.episodeNumber} офлайн'
+                            : 'Скачать серию ${ep.episodeNumber}',
+                        onPressed: widget.onDownload,
+                        style: IconButton.styleFrom(
+                          backgroundColor: AppColors.bg.withValues(alpha: 0.85),
+                          foregroundColor: widget.downloaded ? AppColors.green : AppColors.text,
+                        ),
+                        icon: Icon(
+                          widget.downloaded ? Icons.offline_pin_rounded : Icons.download_rounded,
+                          size: 21,
+                        ),
+                      ),
+                    ),
                   if (widget.onToggleWatched != null)
                     Positioned(
                       right: 4,
