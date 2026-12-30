@@ -10,6 +10,8 @@ import '../learning/lesson.dart' show questions;
 import '../models/trip.dart';
 import '../theme.dart';
 import 'art.dart';
+import 'atlas/atlas_panel.dart';
+import '../core/life_store.dart';
 import 'course.dart';
 import 'dialogue.dart';
 import 'models.dart';
@@ -354,21 +356,22 @@ class _AcademyScreenState extends State<AcademyScreen> {
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1390),
-              child: ListView(
+              child: SingleChildScrollView(
                 controller: _scroll,
                 padding: EdgeInsets.fromLTRB(inset, small ? 10 : 28, inset, 46),
-                children: [
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Wrap(
                     alignment: WrapAlignment.spaceBetween,
                     spacing: 20,
                     runSpacing: 12,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 10,
+                        runSpacing: 8,
                         children: [
                           Text('Языки', style: AppText.display(small ? 29 : 36, height: 1.2)),
-                          const SizedBox(width: 16),
                           FilledButton.tonalIcon(
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
@@ -397,11 +400,11 @@ class _AcademyScreenState extends State<AcademyScreen> {
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
-                          for (final (i, text) in ['Курс', 'Словарь', 'Прогресс'].indexed)
+                          for (final (i, text) in const [(0,'Курс'), (3,'Все темы'), (4,'Рассказы'), (1,'Словарь'), (2,'Прогресс')])
                             Padding(
                               padding: EdgeInsets.only(right: small ? 16 : 28),
                               child: Semantics(
-                                selected: section == i,
+                                selected: (section == 5 ? 3 : section) == i,
                                 child: InkWell(
                                   onTap: () => go(i),
                                   child: AnimatedContainer(
@@ -410,7 +413,7 @@ class _AcademyScreenState extends State<AcademyScreen> {
                                     decoration: BoxDecoration(
                                       border: Border(
                                         bottom: BorderSide(
-                                          color: i == section ? AppColors.gold : Colors.transparent,
+                                          color: i == (section == 5 ? 3 : section) ? AppColors.gold : Colors.transparent,
                                           width: 3,
                                         ),
                                       ),
@@ -421,7 +424,7 @@ class _AcademyScreenState extends State<AcademyScreen> {
                                         Text(
                                           text,
                                           style: TextStyle(
-                                            color: i == section ? AppColors.gold : AppColors.textDim,
+                                            color: i == (section == 5 ? 3 : section) ? AppColors.gold : AppColors.textDim,
                                             fontWeight: FontWeight.w600,
                                             fontSize: small ? 15 : 16,
                                           ),
@@ -471,9 +474,13 @@ class _AcademyScreenState extends State<AcademyScreen> {
                         ?current,
                       ],
                     ),
-                    child: KeyedSubtree(key: ValueKey((a.language, a.level, section)), child: page),
+                    child: AtlasPanel(
+                      key: ValueKey((LifeStore.user, a.language,a.level,section)),
+                      language:a.language, level:a.level.index,section:section,
+                      onTab:go,onLevels:()=>levels(a),legacy:page,prioritizeLegacy:shelf!=_Shelf.all,
+                    ),
                   ),
-                ],
+                ]),
               ),
             ),
           );

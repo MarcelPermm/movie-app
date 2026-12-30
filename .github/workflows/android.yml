@@ -38,9 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Versions 12 and 13 were distributed from the local release build.
+      # Versions 12, 13 and 16 were already built locally.
       - name: Номер версии после локальных APK
-        run: echo "APK_NUMBER=$((GITHUB_RUN_NUMBER + 2))" >> "$GITHUB_ENV"
+        run: echo "APK_NUMBER=$((GITHUB_RUN_NUMBER + 3))" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v5
         with:

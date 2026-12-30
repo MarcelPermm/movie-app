@@ -16,7 +16,8 @@ for sub in ("", "chromium/", "webparagraph/"):
     for ext in ("js", "wasm"):
         keep.add(f"canvaskit/{sub}canvaskit.{ext}")
 for file in (source / "assets").rglob("*"):
-    if file.is_file() and (file.name == "NOTICES" or file.suffix in
+    if file.is_file() and ((file.parent == source / "assets/assets/atlas" and file.suffix == ".webp")
+                           or file.name == "NOTICES" or file.suffix in
                             {".bin", ".json", ".tsv", ".txt", ".ttf", ".otf", ".js", ".html", ".css", ".frag"}):
         keep.add(file.relative_to(source).as_posix())
 if '<base href="/monkey/">' not in (source / "index.html").read_text("utf8"):

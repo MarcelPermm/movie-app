@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/session.dart';
+import '../diary/diary_screen.dart';
 import '../core/organizer.dart';
 import '../academy/academy_screen.dart';
 import '../data/book_repository.dart';
@@ -141,6 +142,12 @@ class _AppShellState extends State<AppShell> {
       icon: Icons.check_circle_outline,
       screen: const TasksScreen(),
       repo: (c) => c.watch<TaskRepository>(),
+    ),
+    _Section(
+      label: 'Дневник',
+      icon: Icons.auto_stories_outlined,
+      screen: const DiaryScreen(),
+      repo: (c) => c.watch<ProfileRepository>(),
     ),
     _Section(
       label: 'Тетрадь',

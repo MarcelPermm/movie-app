@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../games/games_screen.dart';
 import '../academy/academy_screen.dart';
 import '../theme.dart';
+import '../diary/diary_screen.dart';
 import '../core/organizer.dart';
 import 'movies_screen.dart';
 import 'books_screen.dart';
@@ -81,6 +82,7 @@ class MoreScreen extends StatelessWidget {
       'На день и цели недели, личное и работа',
       () => sectionRoute(const TasksScreen()),
     ),
+    _MoreItem(Icons.auto_stories_outlined, 'Дневник', 'Настроение, записи и итоги недели', () => sectionRoute(const DiaryScreen())),
     _MoreItem(Icons.menu_book_outlined, 'Тетрадь', 'Заметки и списки', () => sectionRoute(const NotebookScreen())),
     _MoreItem(Icons.flag_outlined, 'Цели', 'На неделю, месяц и год', () => sectionRoute(const GoalsScreen())),
     _MoreItem(

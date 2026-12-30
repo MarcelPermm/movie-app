@@ -17,6 +17,7 @@ class LocalStore {
   static final progressChanged = ValueNotifier<int>(0);
   static final progressInstalled = ValueNotifier<int>(0);
   static const deviceKeys = ['games::stars','games::best','games::word-day','app::theme'];
+  static final ownerChanged = ValueNotifier<int>(0);
   static int? _owner;
   static int? get activeOwner => _owner;
   static String _scoped(String key) =>
@@ -24,7 +25,10 @@ class LocalStore {
 
   /// Migrate the old unscoped game records once to the signed-in profile.
   static void bind(int? user) {
-    _owner = user;
+    if (_owner != user) {
+      _owner = user;
+      ownerChanged.value++;
+    }
     if (user == null || _prefs == null) return;
     for (final key in deviceKeys) {
       final raw = _p.getString(key);
@@ -164,7 +168,7 @@ class LocalStore {
   /// Курсы, словарь и месячные лимиты хранятся на устройстве. Выход
   /// сбрасывает сессию и кэш, но оставляет эти данные для следующего входа.
   static Future<void> clearSession() async {
-    final personal = RegExp(r'^(?:localPostcard--?[0-9]+|reading|practice|organizer|academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
+    final personal = RegExp(r'^(?:localPostcard--?[0-9]+|diaryHidden|reading|practice|organizer|academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
     final keys = _p.getKeys();
     if (!keys.any(personal.hasMatch)) return clear();
     await Future.wait(keys.where((k) => !personal.hasMatch(k)).map(_p.remove));

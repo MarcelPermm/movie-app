@@ -11,7 +11,8 @@ bool sameProgress(dynamic a, dynamic b) {
         a.keys.every((k) => b.containsKey(k) && sameProgress(a[k], b[k]));
   }
   if (a is List && b is List) {
-    return a.length==b.length && a.asMap().entries.every((e)=>sameProgress(e.value,b[e.key]));
+    return a.length == b.length &&
+        a.asMap().entries.every((e) => sameProgress(e.value, b[e.key]));
   }
   return a == b;
 }
@@ -39,6 +40,49 @@ ProgressMap mergeProgress(
       final lm = (l['moves'] as List?)?.length ?? 0,
           rm = (r['moves'] as List?)?.length ?? 0;
       return lm > rm ? l : r;
+    }
+    // Each journal entry is an atomic event. If two devices changed the
+    // same entry while offline, retain both complete versions, never splice
+    // the text of one into the other one's answers or mood.
+    if (path.length == 2 && path[0] == 'organizer' && path[1] == 'diaryV6') {
+      final old = _map(previous), left = _map(here), right = _map(there);
+      final result = <String, dynamic>{};
+      for (final id in {...left.keys, ...right.keys}) {
+        final l = left[id], r = right[id], b = old[id];
+        if (sameProgress(l, b)) {
+          if (r != null) result[id] = r;
+        } else if (sameProgress(r, b) || sameProgress(l, r)) {
+          if (l != null) result[id] = l;
+        } else if (l == null || r == null) {
+          // An explicit edit concurrent with deletion remains recoverable.
+          result[id] = l ?? r;
+        } else {
+          result[id] = r;
+          final change = _map(l)['revisionId'];
+          final fork = '${id}_${change ?? 'copy'}';
+          result[fork] = l;
+        }
+      }
+      return result;
+    }
+    if (path.length == 5 && path[0] == 'organizer' && path[1] == 'atlasV6') {
+      if (path[3] == 'records' && here is Map && there is Map) {
+        // Keep interval, last review and due date from the same answer.
+        final l = _map(here), r = _map(there), b = _map(previous);
+        final latest = (l['rounds'] as int? ?? 0) > (r['rounds'] as int? ?? 0)
+            ? l
+            : r;
+        return {
+          ...latest,
+          'saved': l['saved'] != b['saved'] ? l['saved'] : r['saved'],
+        };
+      }
+      if (path[3] == 'books' && here is Map && there is Map) {
+        return {
+          'pos': max(here['pos'] as int? ?? 0, there['pos'] as int? ?? 0),
+          'done': here['done'] == true || there['done'] == true,
+        };
+      }
     }
     if (here is Map && there is Map) {
       final old = _map(previous), out = <String, dynamic>{};
@@ -106,7 +150,9 @@ class ProgressStore {
   ProgressMap? get base => LocalStore.readMap(_key);
   static const _keys = {
     'academy': 'academy',
-    'reading':'reading', 'practice':'practice', 'organizer':'organizer',
+    'reading': 'reading',
+    'practice': 'practice',
+    'organizer': 'organizer',
     'theme': 'app::theme',
     'best': 'games::best',
     'daily': 'games::word-day',
