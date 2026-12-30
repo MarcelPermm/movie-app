@@ -46,7 +46,7 @@ class ReadingCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Expanded(child: Text('Читаю сейчас', style: Theme.of(context).textTheme.titleMedium)),
+                  Expanded(child: Text('Читаю сейчас', style: AppText.display(25, height: 1.25))),
                   if (records.length > 1)
                     TextButton(
                       onPressed: () => showModalBottomSheet<void>(
@@ -86,33 +86,137 @@ class ReadingCard extends StatelessWidget {
     final current = book ?? record.book;
     final cover = current.coverUrl;
     final pages = record.notes.keys.map(int.parse).toList()..sort();
+    if (book == null) {
+      final note = record.notes['${record.page}'];
+      final fraction = record.fraction;
+      return LayoutBuilder(
+        builder: (context, box) {
+          final wide = box.maxWidth >= 660;
+          final coverWidth = wide ? 108.0 : 66.0;
+          final open = onOpen == null ? () => _edit(context, uid, current, record) : () => onOpen!(current);
+          return Material(
+            color: AppColors.surface,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              side: BorderSide(color: AppColors.border),
+              borderRadius: BorderRadius.circular(AppRadius.large),
+            ),
+            child: InkWell(
+              onTap: open,
+              child: Padding(
+                padding: EdgeInsets.all(wide ? 22 : 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: coverWidth,
+                      height: coverWidth * 1.5,
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(AppRadius.small),
+                        gradient: LinearGradient(
+                          colors: [AppColors.goldWash(.32), AppColors.surfaceHigh],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                      child: cover == null
+                          ? Icon(Icons.auto_stories_rounded, size: 34, color: AppColors.gold)
+                          : NetImage(
+                              imageUrl: cover,
+                              errorWidget: (_, _, _) =>
+                                  Icon(Icons.auto_stories_rounded, color: AppColors.gold),
+                            ),
+                    ),
+                    SizedBox(width: wide ? 22 : 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (current.author?.isNotEmpty == true)
+                            Text(
+                              current.author!,
+                              style: TextStyle(color: AppColors.textDim, fontSize: 13),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          Text(
+                            current.title,
+                            style: AppText.display(wide ? 30 : 20, height: 1.25),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  record.total == null
+                                      ? record.label
+                                      : '${record.page} из ${record.total} стр.',
+                                  style: TextStyle(
+                                    color: AppColors.gold,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              if (fraction != null)
+                                Text(
+                                  '${(fraction * 100).round()}%',
+                                  style: AppText.number(15, color: AppColors.gold),
+                                ),
+                            ],
+                          ),
+                          if (fraction != null) ...[
+                            const SizedBox(height: 8),
+                            LinearProgressIndicator(
+                              value: fraction,
+                              minHeight: 6,
+                              color: AppColors.gold,
+                              backgroundColor: AppColors.border,
+                              borderRadius: BorderRadius.circular(AppRadius.pill),
+                            ),
+                          ],
+                          if (note != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              note,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: AppColors.textDim, fontStyle: FontStyle.italic),
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: () => _edit(context, uid, current, record),
+                            icon: const Icon(Icons.bookmark_rounded, size: 16),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 9),
+                            ),
+                            label: const Text('Изменить страницу'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
     return Material(
       color: AppColors.surfaceHigh,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(AppRadius.large),
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             onTap: onOpen == null ? () => _edit(context, uid, current, record) : () => onOpen!(current),
-            leading: book == null && cover != null
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: SizedBox(
-                      width: 38,
-                      height: 56,
-                      child: NetImage(
-                        imageUrl: cover,
-                        errorWidget: (_, _, _) => const Icon(Icons.menu_book_rounded),
-                      ),
-                    ),
-                  )
-                : null,
-            title: Text(
-              book == null ? current.title : 'Моя закладка',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
+            title: const Text('Моя закладка'),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -135,7 +239,7 @@ class ReadingCard extends StatelessWidget {
               icon: Icon(Icons.bookmark_rounded, color: AppColors.gold),
             ),
           ),
-          if (book != null && pages.isNotEmpty)
+          if (pages.isNotEmpty)
             ExpansionTile(
               title: Text('Заметки и цитаты · ${pages.length}'),
               children: [
@@ -147,11 +251,6 @@ class ReadingCard extends StatelessWidget {
                     onTap: () => _edit(context, uid, current, record, notePage: page),
                   ),
               ],
-            )
-          else if (book == null && record.notes.containsKey('${record.page}'))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(15, 0, 15, 13),
-              child: Text(record.notes['${record.page}']!, maxLines: 2, overflow: TextOverflow.ellipsis),
             ),
         ],
       ),

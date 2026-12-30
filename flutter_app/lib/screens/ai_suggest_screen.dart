@@ -71,7 +71,12 @@ class _AiSuggestTabState<T> extends State<AiSuggestTab<T>> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        AiQueryBar(hint: widget.hint, busy: _busy, examples: widget.examples, onSubmit: _run),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 940),
+            child: AiQueryBar(hint: widget.hint, busy: _busy, examples: widget.examples, onSubmit: _run),
+          ),
+        ),
         const Divider(height: 1),
         Expanded(child: _buildBody()),
       ],
@@ -130,20 +135,37 @@ class _Message extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(emoji, style: const TextStyle(fontSize: 30)),
-            const SizedBox(height: 12),
-            Text(
-              text,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: color ?? AppColors.textDim, fontSize: 13.5, height: 1.5),
+      child: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.goldWash(.12)),
+                  child: Icon(
+                    switch (emoji) {
+                      '📚' => Icons.auto_stories_rounded,
+                      '⚠' => Icons.error_outline_rounded,
+                      _ => Icons.auto_awesome_rounded,
+                    },
+                    size: 29,
+                    color: color ?? AppColors.gold,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: color ?? AppColors.textDim, fontSize: 15, height: 1.5),
+                ),
+                if (action != null) ...[const SizedBox(height: 8), action!],
+              ],
             ),
-            if (action != null) ...[const SizedBox(height: 8), action!],
-          ],
+          ),
         ),
       ),
     );

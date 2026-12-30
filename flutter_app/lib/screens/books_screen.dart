@@ -8,6 +8,7 @@ import '../theme.dart';
 import '../widgets/ai_panel.dart';
 import '../widgets/common.dart';
 import '../widgets/poster_card.dart';
+import '../widgets/media_header.dart';
 import '../widgets/rating_sheet.dart';
 import '../widgets/reading_card.dart';
 import '../widgets/sub_tabs.dart';
@@ -38,42 +39,47 @@ class _BooksScreenState extends State<BooksScreen> {
     final repo = context.watch<BookRepository>();
 
     return SubTabView(
-      header: SectionHeader(
+      header: MediaHeader(
         title: 'Книги',
-        actions: [
-          IconButton(
-            tooltip: 'Поиск',
-            icon: Icon(Icons.search, color: AppColors.textDim),
-            onPressed: _openSearch,
-          ),
-        ],
+        searchLabel: 'Поиск книг',
+        onSearch: _openSearch,
+        onSuggest: _openAdvice,
       ),
       tabs: [
-        SubTab(label: 'Открытие', builder: (_) => const BooksDiscoverTab()),
+        SubTab(label: 'Моя полка', builder: (_) => const BooksDiscoverTab()),
         SubTab(label: 'Дневник', count: repo.read.length, builder: (_) => const BookListTab(showRead: true)),
         SubTab(
           label: 'Хочу прочесть',
           count: repo.wishlist.length,
           builder: (_) => const BookListTab(showRead: false),
         ),
-        SubTab(
-          label: '✦ Посоветуй',
-          builder: (_) => AiSuggestTab<Book>(
-            hint: 'Например: нон-фикшн про космос, но не сухо',
+        SubTab(label: 'Профиль', builder: (_) => const BookProfileTab()),
+      ],
+    );
+  }
+
+  void _openAdvice() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Что почитать')),
+          body: AiSuggestTab<Book>(
+            hint: 'Например, короткая история в дорогу',
             examples: const [
-              'что-то короткое и лёгкое',
-              'научпоп про мозг',
-              'как «Дюна», но не фантастика',
-              'русская проза XX века',
+              'Фантастика',
+              'На вечер',
+              'В дорогу',
+              'Научпоп про мозг',
+              'Как «Дюна», но не фантастика',
+              'Русская проза XX века',
             ],
             emptyEmoji: '📚',
-            prompt: 'Расскажи, что хочется почитать. Учту твои любимые книги и прочитанное.',
+            prompt: 'Какая книга тебе сейчас подойдёт? Выбери тему или опиши, что хочется почитать.',
             fetch: (query) => context.read<ProfileRepository>().suggestBooks(query: query),
             cardBuilder: (context, book) => _SuggestedBookCard(book: book),
           ),
         ),
-        SubTab(label: 'Профиль', builder: (_) => const BookProfileTab()),
-      ],
+      ),
     );
   }
 
@@ -173,7 +179,7 @@ class _BooksDiscoverTabState extends State<BooksDiscoverTab> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(22, 20, 22, 14),
-                child: Text('Популярные книги', style: Theme.of(context).textTheme.titleMedium),
+                child: Text('Популярные книги', style: AppText.display(25, height: 1.3)),
               ),
             ),
             SliverPadding(
@@ -197,6 +203,12 @@ class _BooksDiscoverTabState extends State<BooksDiscoverTab> {
                       // Отметка «уже читал» приходит с сервера вместе с подборкой,
                       // но локальные списки свежее — сверяемся с ними.
                       badge: repo.ratingOf(book.bookId),
+                      bookmarked: repo.isInWishlist(book.bookId),
+                      onBookmark: repo.isRead(book.bookId)
+                          ? null
+                          : () => repo.isInWishlist(book.bookId)
+                                ? repo.removeFromWishlist(book.bookId)
+                                : repo.addToWishlist(book),
                       onTap: () => Navigator.of(
                         context,
                       ).push(MaterialPageRoute(builder: (_) => BookDetailScreen(book: book))),

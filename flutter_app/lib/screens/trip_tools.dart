@@ -11,6 +11,7 @@ import '../widgets/task_bits.dart' show monthGenitive;
 import '../widgets/trip_cover.dart';
 import '../academy/academy_screen.dart';
 import '../theme.dart';
+import '../widgets/planner.dart';
 import 'offline_screen.dart';
 
 List<MapEntry<String, String>> stopsFor(Trip trip, {Map<String, dynamic>? data}) {
@@ -19,7 +20,7 @@ List<MapEntry<String, String>> stopsFor(Trip trip, {Map<String, dynamic>? data})
   for (final e in (data ?? Organizer.data).entries) {
     if (e.key.startsWith(prefix) &&
         e.value is String &&
-        e.key.split('/')[1].length>=16 &&
+        e.key.split('/')[1].length >= 16 &&
         DateTime.tryParse(e.key.substring(prefix.length).split('/').first) != null) {
       result.add(MapEntry(e.key, e.value as String));
     }
@@ -41,7 +42,10 @@ String? nextStop(Trip trip, {DateTime? now, Map<String, dynamic>? data}) {
 
 class TripTools extends StatelessWidget {
   final Trip trip;
-  const TripTools(this.trip, {super.key});
+  final bool packing;
+  final String? focus;
+  final ValueChanged<String>? onDay;
+  const TripTools(this.trip, {super.key, this.packing = false, this.onDay, this.focus});
   Future<void> _edit(BuildContext context, [MapEntry<String, String>? existing]) async {
     final owner = Organizer.user;
     final now = DateTime.now();
@@ -49,6 +53,8 @@ class TripTools extends StatelessWidget {
     final end = parseDate(trip.endDate) ?? start;
     final when = existing != null
         ? _when(existing.key)
+        : focus != null
+        ? parseDate(focus) ?? start
         : now.isAfter(start) && now.isBefore(end)
         ? now
         : start;
@@ -73,7 +79,13 @@ class TripTools extends StatelessWidget {
       confirmLabel: 'Сохранить',
     );
     if (name == null || name.trim().isEmpty || owner != Organizer.user) return;
-    final stamp = DateTime(date.year, date.month, date.day, time.hour, time.minute).toIso8601String().substring(0, 16);
+    final stamp = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    ).toIso8601String().substring(0, 16);
     await Organizer.update({
       if (existing != null) existing.key: null,
       'stop-${trip.id}/$stamp/${DateTime.now().microsecondsSinceEpoch}': name.trim(),
@@ -84,72 +96,122 @@ class TripTools extends StatelessWidget {
   Widget build(BuildContext context) {
     final events = stopsFor(trip);
     final next = nextStop(trip);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (next != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(next, style: AppText.display(18)),
-          ),
-        Material(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(18),
-          clipBehavior: Clip.antiAlias,
-          child: ExpansionTile(
-            key: PageStorageKey('travel-${trip.id}'),
-            tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-            title: const Text('План поездки', style: TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(
-              events.isEmpty ? 'Брони, список вещей, уроки' : 'Событий · ${events.length}',
-              style: TextStyle(color: AppColors.textDim, fontSize: 13),
+    final dates = <String, List<MapEntry<String, String>>>{};
+    for (final e in events) {
+      (dates[ymd(_when(e.key))] ??= []).add(e);
+    }
+    if (focus != null && parseDate(focus) != null) {
+      dates.putIfAbsent(focus!, () => []);
+    }
+    final days = dates.keys.toList()..sort();
+    if (packing) {
+      return PlannerPanel(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Сборы в дорогу', style: AppText.display(22)),
+            const SizedBox(height: 8),
+            _Packing(trip),
+            const Divider(),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.translate, color: AppColors.gold),
+              title: const Text('Язык в дороге'),
+              onTap: () => openTravelCourse(context, trip),
             ),
+            if (!kIsWeb)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.download_done, color: AppColors.gold),
+                title: const Text('Видео на этом устройстве'),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineScreen())),
+              ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.photo_outlined, color: AppColors.gold),
+              title: const Text('Выбрать обложку'),
+              onTap: () => chooseCover(context, trip),
+            ),
+            if (LocalLedger.owns(trip.id))
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.cloud_outlined),
+                title: Text('Поездка из выписки'),
+                subtitle: Text('Города для таких поездок указываются в самих тратах.'),
+              ),
+          ],
+        ),
+      );
+    }
+    return PlannerPanel(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              for (final e in events)
-                ListTile(
-                  title: Text(e.value),
-                  subtitle: Text(e.key.split('/')[1].replaceFirst('T', ' · ')),
-                  onTap: () => _edit(context, e),
-                  trailing: IconButton(
-                    tooltip: 'Удалить событие',
-                    onPressed: () async {
-                      if (await allowRemoval(context, e.value)) await Organizer.set(e.key, null);
-                    },
-                    icon: const Icon(Icons.delete_outline),
-                  ),
-                ),
-              ListTile(
-                leading: const Icon(Icons.add_alarm),
-                title: const Text('Добавить событие или бронь'),
-                onTap: () => _edit(context),
+              Expanded(child: Text('План поездки', style: AppText.display(22))),
+              IconButton(
+                tooltip: 'Добавить событие или бронь',
+                onPressed: () => _edit(context),
+                icon: Icon(Icons.add_alarm_outlined, color: AppColors.gold),
               ),
-              _Packing(trip),
-              ListTile(
-                leading: const Icon(Icons.translate),
-                title: const Text('Язык в дороге'),
-                onTap: () => openTravelCourse(context, trip),
-              ),
-              if (!kIsWeb)
-                ListTile(
-                  leading: const Icon(Icons.download_done),
-                  title: const Text('Видео на этом устройстве'),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineScreen())),
-                ),
-              ListTile(
-                leading: const Icon(Icons.photo_outlined),
-                title: const Text('Выбрать обложку'),
-                onTap: () => chooseCover(context, trip),
-              ),
-              if (LocalLedger.owns(trip.id))
-                const ListTile(
-                  leading: Icon(Icons.cloud_outlined),
-                  title: Text('Поездка из выписки'),
-                  subtitle: Text('Города для таких поездок указываются в самих тратах.'),
-                ),
             ],
           ),
-        ),
-      ],
+          if (next != null) Text(next, style: TextStyle(color: AppColors.gold)),
+          if (days.isEmpty)
+            Text(
+              'Добавь время выезда, бронь или место, куда хочешь зайти.',
+              style: TextStyle(color: AppColors.textDim, fontSize: 14),
+            ),
+          for (final day in days) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${parseDate(day)!.day} ${monthGenitive[parseDate(day)!.month - 1]}',
+                    style: AppText.display(17, color: focus == day ? AppColors.gold : AppColors.text),
+                  ),
+                ),
+                if (onDay != null)
+                  TextButton.icon(
+                    onPressed: () => onDay!(day),
+                    icon: const Icon(Icons.account_balance_wallet_outlined, size: 15),
+                    label: const Text('Траты'),
+                  ),
+              ],
+            ),
+            for (final e in dates[day]!)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Text(
+                  e.key.split('/')[1].substring(11, 16),
+                  style: TextStyle(color: AppColors.gold, fontWeight: FontWeight.w700),
+                ),
+                title: Text(e.value),
+                onTap: () => _edit(context, e),
+                trailing: IconButton(
+                  tooltip: 'Удалить событие',
+                  onPressed: () async {
+                    final user = Organizer.user;
+                    if (await allowRemoval(context, e.value) && user == Organizer.user) {
+                      await Organizer.set(e.key, null);
+                    }
+                  },
+                  icon: const Icon(Icons.delete_outline, size: 19),
+                ),
+              ),
+            if (dates[day]!.isEmpty) Text('Событий пока нет', style: TextStyle(color: AppColors.textDim)),
+          ],
+          TextButton.icon(
+            onPressed: () => _edit(context),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Событие или бронь'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -223,11 +285,21 @@ class _PackingState extends State<_Packing> {
           leading: const Icon(Icons.checklist),
           title: Text(list?.name ?? 'Привязать список вещей'),
           subtitle: Text(
-            list == null ? 'Из тетради' : 'Собрано ${repo.doneCountOf(list.id)} из ${repo.itemsOf(list.id).length}',
+            list == null
+                ? 'Из тетради'
+                : 'Собрано ${repo.doneCountOf(list.id)} из ${repo.itemsOf(list.id).length}',
           ),
           onTap: () => _pick(repo),
         ),
         if (list != null) ...[
+          if (repo.itemsOf(list.id).isNotEmpty)
+            LinearProgressIndicator(
+              value: repo.doneCountOf(list.id) / repo.itemsOf(list.id).length,
+              color: AppColors.green,
+              backgroundColor: AppColors.border,
+              minHeight: 5,
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+            ),
           for (final row in repo.itemsOf(list.id))
             CheckboxListTile(value: row.done, title: Text(row.title), onChanged: (_) => repo.toggleItem(row)),
           TextButton.icon(

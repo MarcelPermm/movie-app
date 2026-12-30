@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -10,6 +9,7 @@ import '../models/movie.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/media_rail.dart';
+import '../widgets/net_image.dart';
 import 'collection_screen.dart';
 import 'movie_detail_screen.dart';
 import 'search_screen.dart';
@@ -20,7 +20,9 @@ import 'search_screen.dart';
 /// новых запросов к серверу главная не делает.
 class OverviewScreen extends StatefulWidget {
   final Widget? intro;
-  const OverviewScreen({super.key, this.intro});
+  final VoidCallback? onActors;
+  final VoidCallback? onAlgorithm;
+  const OverviewScreen({super.key, this.intro, this.onActors, this.onAlgorithm});
 
   @override
   State<OverviewScreen> createState() => _OverviewScreenState();
@@ -64,18 +66,37 @@ class _OverviewScreenState extends State<OverviewScreen> {
     );
   }
 
-  void _open(Movie movie) {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie)));
+  void _open(Movie movie, {bool watch = false}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MovieDetailScreen(movie: movie, playImmediately: watch),
+      ),
+    );
+  }
+
+  bool _isSaved(Movie movie) {
+    final repo = context.read<MovieRepository>();
+    return repo.mediaType == movie.mediaType ? repo.isInWatchlist(movie.id) : movie.isWatchlist;
   }
 
   void _quickAdd(Movie movie) {
-    context.read<MovieRepository>().addToWatchlist(movie);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('«${movie.title}» — в список к просмотру'),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    final repo = context.read<MovieRepository>();
+    final saved = _isSaved(movie);
+    if (saved) {
+      repo.removeFromWatchlist(movie.id, mediaType: movie.mediaType);
+    } else {
+      repo.addToWatchlist(movie);
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            saved ? '«${movie.title}» убрано из списка' : '«${movie.title}» — в список к просмотру',
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
   }
 
   @override
@@ -114,29 +135,111 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
   List<Widget> _buildRails(DiscoverRepository repo, MovieRepository movies) {
     final slides = _slides(repo, movies);
-    final rails = <Widget>[?widget.intro];
+    final rails = <Widget>[];
+    final tv = widget.intro != null && movies.mediaType == 'tv';
+    final popular = tv ? repo.popularTv : repo.popularMovies;
+    final pool = _unique(
+      [
+        ...repo.popularMovies,
+        ...repo.popularTv,
+        ...repo.recommendations,
+        ...repo.recommendationsTv,
+      ].where((m) => widget.intro == null || m.mediaType == movies.mediaType).toList(),
+    );
+    final recent =
+        pool
+            .where(
+              (m) =>
+                  m.releaseYear != null &&
+                  m.releaseYear! >= DateTime.now().year - 1 &&
+                  m.releaseYear! <= DateTime.now().year,
+            )
+            .toList()
+          ..sort((a, b) => b.releaseYear!.compareTo(a.releaseYear!));
+    final acclaimed = pool.where((m) => m.voteAverage >= 7.5).toList()
+      ..sort((a, b) => b.voteAverage.compareTo(a.voteAverage));
+    final gems = acclaimed.where((m) => m.voteCount >= 25 && m.voteCount < 1500).toList();
 
-    void add(String title, String eyebrow, List<Movie> items, {bool forYou = false}) {
+    void add(String title, String eyebrow, List<Movie> items, {bool forYou = false, bool ranked = false}) {
       if (items.isEmpty || (widget.intro != null && items.first.mediaType != movies.mediaType)) return;
       rails.add(
         MediaRail(
+          key: ValueKey('${movies.mediaType}-$title'),
           title: title,
           eyebrow: eyebrow,
           movies: items,
+          ranked: ranked,
+          isSaved: _isSaved,
+          isSeen: (m) => m.mediaType == movies.mediaType ? movies.isWatched(m.id) : m.isWatched,
           onOpen: _open,
           onQuickAdd: _quickAdd,
-          // «Все» открывает ту же подборку плиткой — с поиском, сортировкой
-          // и фильтром по жанрам, как раздел на сайте.
           onShowAll: () => _openCollection(title, eyebrow, items, forYou: forYou),
         ),
       );
     }
 
-    if (widget.intro != null) add('Из твоего списка', 'к просмотру', movies.watchlist);
-    if (slides.isNotEmpty) {
-      rails.add(_buildHero(slides));
-      rails.add(const SizedBox(height: 26));
+    if (slides.isNotEmpty) rails.add(_buildHero(slides));
+    if (widget.intro != null) {
+      rails.add(Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: widget.intro));
     }
+    final chips = <(String, IconData, VoidCallback)>[
+      if (popular.isNotEmpty)
+        (
+          'Популярное',
+          Icons.local_fire_department_outlined,
+          () => _openCollection('Популярное', 'На этой неделе', popular),
+        ),
+      if (widget.onAlgorithm != null) ('Алгоритм', Icons.tune_rounded, widget.onAlgorithm!),
+      if (recent.isNotEmpty)
+        (
+          'Новинки',
+          Icons.new_releases_outlined,
+          () => _openCollection('Новинки', 'За этот и прошлый год', recent),
+        ),
+      if (pool.isNotEmpty)
+        ('Жанры', Icons.category_outlined, () => _openCollection('По жанрам', 'Выбери жанр', pool)),
+      if (gems.isNotEmpty)
+        (
+          'Жемчужины',
+          Icons.diamond_outlined,
+          () => _openCollection('Скрытые жемчужины', 'От 25 до 1 499 оценок', gems),
+        ),
+      if (widget.onActors != null) ('Актёры', Icons.people_outline_rounded, widget.onActors!),
+      if (acclaimed.isNotEmpty)
+        (
+          'Рейтинг 7,5+',
+          Icons.star_outline_rounded,
+          () => _openCollection('Высоко оценённое', 'Рейтинг 7,5 и выше', acclaimed),
+        ),
+      if (pool.isNotEmpty)
+        (
+          'Каталог',
+          Icons.grid_view_rounded,
+          () => _openCollection('Каталог', 'Популярное и рекомендации', pool),
+        ),
+    ];
+    rails.add(
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 18),
+        child: Row(
+          children: [
+            for (final chip in chips)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ActionChip(
+                  avatar: Icon(chip.$2, size: 17, color: AppColors.gold),
+                  label: Text(chip.$1),
+                  onPressed: chip.$3,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
+                  backgroundColor: AppColors.surface,
+                  side: BorderSide(color: AppColors.border),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
     if (repo.isEmpty ||
         (widget.intro != null &&
             slides.isEmpty &&
@@ -156,46 +259,18 @@ class _OverviewScreenState extends State<OverviewScreen> {
         ),
       );
     }
-    // Сначала фильмы, ниже сериалы: смешанная лента путала — «для тебя»
-    // предлагала сериал, когда искали фильм на вечер, и наоборот.
-    add('Фильмы для тебя', 'подобрано по просмотренным фильмам', repo.recommendations, forYou: true);
-    add('Сериалы для тебя', 'подобрано по просмотренным сериалам', repo.recommendationsTv, forYou: true);
-    // Не «Продолжить…»: так теперь называется блок недосмотренных сериалов.
-    if (widget.intro == null) add('Из твоего списка', 'хочу посмотреть', movies.watchlist);
-    add('Популярные фильмы', 'на этой неделе', repo.popularMovies);
-    add('Популярные сериалы', 'на этой неделе', repo.popularTv);
-
-    // Жанровые блоки собираем из уже загруженного: три самых частых жанра
-    // в популярном. Так главная растёт вширь, не добавляя запросов.
-    final pool = [
-      ...repo.popularMovies,
-      ...repo.popularTv,
-      ...repo.recommendations,
-      ...repo.recommendationsTv,
-    ].where((m) => widget.intro == null || m.mediaType == movies.mediaType).toList();
+    add('Популярные фильмы', 'На этой неделе', repo.popularMovies, ranked: true);
+    add('Популярные сериалы', 'На этой неделе', repo.popularTv, ranked: true);
+    add('Фильмы для тебя', 'По просмотренным фильмам', repo.recommendations, forYou: true);
+    add('Сериалы для тебя', 'По просмотренным сериалам', repo.recommendationsTv, forYou: true);
+    add('Из твоего списка', 'К просмотру', movies.watchlist);
+    add('Новинки', 'За этот и прошлый год', recent);
+    add('Скрытые жемчужины', 'Рейтинг от 7,5 и меньше 1 500 оценок', gems);
     for (final genre in _topGenres(pool, 3)) {
       final byGenre = pool.where((m) => m.genres.contains(genre)).toList();
-      if (byGenre.length < 4) continue;
-      add(genre, 'подборка по жанру', _unique(byGenre));
+      if (byGenre.length >= 4) add(genre, 'По жанрам', byGenre);
     }
-
-    // Высокие оценки — без баннера: блок замыкает страницу, и второй крупный
-    // кадр подряд перегрузил бы её.
-    final acclaimed = pool.where((m) => m.voteAverage >= 7.5).toList()
-      ..sort((a, b) => b.voteAverage.compareTo(a.voteAverage));
-    if (acclaimed.length >= 4) {
-      rails.add(
-        MediaRail(
-          title: 'Высоко оценённое',
-          eyebrow: 'рейтинг 7.5 и выше',
-          movies: _unique(acclaimed),
-          onOpen: _open,
-          onQuickAdd: _quickAdd,
-          onShowAll: () => _openCollection('Высоко оценённое', 'рейтинг 7.5 и выше', _unique(acclaimed)),
-          showBanner: false,
-        ),
-      );
-    }
+    add('Высоко оценённое', 'Рейтинг 7,5 и выше', acclaimed);
 
     return rails;
   }
@@ -270,193 +345,337 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
   List<Movie> _slides(DiscoverRepository repo, MovieRepository movies) =>
       widget.intro != null && movies.mediaType == 'tv' ? repo.popularTv.take(5).toList() : repo.heroSlides;
+  void _goTo(int index) {
+    if (!_heroController.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _heroController.jumpToPage(index);
+    } else {
+      _heroController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 430),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
   Widget _buildHero(List<Movie> slides) {
-    return SizedBox(
-      height: 440,
-      child: Stack(
-        children: [
-          PageView.builder(
-            controller: _heroController,
-            itemCount: slides.length,
-            onPageChanged: (i) => setState(() => _heroIndex = i),
-            itemBuilder: (context, i) => _HeroSlide(
-              movie: slides[i],
-              onOpen: () => _open(slides[i]),
-              onAdd: () => _quickAdd(slides[i]),
-            ),
-          ),
-          Positioned(
-            bottom: 26,
-            right: 30,
-            child: Row(
-              children: List.generate(slides.length, (i) {
-                final active = i == _heroIndex;
-                return GestureDetector(
-                  onTap: () => _heroController.animateToPage(
-                    i,
-                    duration: const Duration(milliseconds: 500),
-                    curve: Curves.easeOutCubic,
-                  ),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 280),
-                    margin: const EdgeInsets.only(left: 7),
-                    height: 4,
-                    width: active ? 30 : 12,
-                    decoration: BoxDecoration(
-                      gradient: active ? AppColors.goldGradient : null,
-                      color: active ? null : const Color(0x55FFFFFF),
-                      borderRadius: BorderRadius.circular(2),
+    final current = _heroIndex.clamp(0, slides.length - 1);
+    final pulse = AppTheme.spec.id == AppThemeId.bento;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 760;
+        final strip = box.maxWidth >= 940;
+        final edge = wide ? 26.0 : 14.0;
+        final height =
+            (wide ? 398.0 : 358.0) + (MediaQuery.textScalerOf(context).scale(120) - 120).clamp(0.0, 160.0);
+        Widget arrow(int delta) => IconButton(
+          onPressed: () => _goTo((current + delta) % slides.length),
+          tooltip: delta > 0 ? 'Следующий кадр' : 'Предыдущий кадр',
+          icon: Icon(delta > 0 ? Icons.chevron_right : Icons.chevron_left, color: Colors.white, size: 21),
+          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          padding: EdgeInsets.zero,
+        );
+        return Padding(
+          padding: EdgeInsets.fromLTRB(edge, wide ? 20 : 12, edge, 12),
+          child: SizedBox(
+            height: height,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadius.large),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  PageView.builder(
+                    controller: _heroController,
+                    itemCount: slides.length,
+                    onPageChanged: (i) => setState(() => _heroIndex = i),
+                    itemBuilder: (context, i) => MediaSpotlight(
+                      movie: slides[i],
+                      saved: _isSaved(slides[i]),
+                      onOpen: () => _open(slides[i]),
+                      onPlay: () => _open(slides[i], watch: true),
+                      onBookmark: () => _quickAdd(slides[i]),
                     ),
                   ),
-                );
-              }),
+                  if (slides.length > 1)
+                    Positioned(
+                      top: wide ? 20 : 10,
+                      right: wide ? 20 : 10,
+                      child: Material(
+                        color: const Color(0xab090d14),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            arrow(-1),
+                            Text(
+                              pulse
+                                  ? '${(current + 1).toString().padLeft(2, "0")} / ${slides.length.toString().padLeft(2, "0")}'
+                                  : '${current + 1} / ${slides.length}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            arrow(1),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (strip && slides.length > 1)
+                    Positioned(
+                      right: 22,
+                      bottom: 24,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final (index, item) in slides.indexed)
+                            Tooltip(
+                              message: item.title,
+                              child: InkWell(
+                                onTap: () => _goTo(index),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 240),
+                                  width: current == index ? 82 : 62,
+                                  height: 46,
+                                  margin: const EdgeInsets.only(left: 6),
+                                  clipBehavior: Clip.antiAlias,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xff181c25),
+                                    borderRadius: BorderRadius.circular(AppRadius.small),
+                                    border: Border.all(
+                                      color: current == index ? AppColors.gold : Colors.white38,
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: Opacity(opacity: current == index ? 1 : .74, child: _Backdrop(item)),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-class _HeroSlide extends StatelessWidget {
+class _Backdrop extends StatelessWidget {
   final Movie movie;
-  final VoidCallback onOpen;
-  final VoidCallback onAdd;
-
-  const _HeroSlide({required this.movie, required this.onOpen, required this.onAdd});
-
+  const _Backdrop(this.movie);
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (movie.backdropUrl != null)
-          CachedNetworkImage(
-            imageUrl: movie.backdropUrl!,
-            fit: BoxFit.cover,
-            placeholder: (_, _) => Container(color: AppColors.surface),
-            errorWidget: (_, _, _) => Container(color: AppColors.surface),
-          )
-        else
-          Container(color: AppColors.surface),
-
-        // Три слоя затемнения: снизу — под текст, слева — под колонку,
-        // сверху — чтобы шапка не спорила с кадром.
-        DecoratedBox(decoration: BoxDecoration(gradient: AppColors.scrim)),
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              stops: [0.0, 0.55, 1.0],
-              colors: [Color(0xEE08080C), Color(0x8808080C), Colors.transparent],
-            ),
-          ),
+    const fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xff192239), Color(0xff355268), Color(0xff594539)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
+      ),
+      child: Align(
+        alignment: Alignment(.7, -.2),
+        child: Icon(Icons.movie_outlined, color: Colors.white24, size: 42),
+      ),
+    );
+    if (movie.backdropUrl == null) return fallback;
+    return NetImage(
+      imageUrl: movie.backdropUrl!,
+      aspect: 16 / 9,
+      maxDecodeWidth: 1280,
+      placeholder: (_, _) => fallback,
+      errorWidget: (_, _, _) => fallback,
+    );
+  }
+}
 
-        Positioned(
-          left: 30,
-          right: 30,
-          bottom: 40,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
+/// The paper edition sets the headline in ink next to the photograph.
+/// Frame and Pulse use a bleeded still with a legible dark caption area.
+class MediaSpotlight extends StatelessWidget {
+  final Movie movie;
+  final bool saved;
+  final VoidCallback onOpen, onPlay, onBookmark;
+  const MediaSpotlight({
+    super.key,
+    required this.movie,
+    required this.saved,
+    required this.onOpen,
+    required this.onPlay,
+    required this.onBookmark,
+  });
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final wide = box.maxWidth >= 700;
+      final paper = AppTheme.spec.id == AppThemeId.paper;
+      final pulse = AppTheme.spec.id == AppThemeId.bento;
+      final ink = paper ? AppColors.text : Colors.white;
+      final muted = paper ? AppColors.textDim : Colors.white.withValues(alpha: .78);
+      final base = paper ? AppColors.surface : const Color(0xff090e14);
+      final padding = wide ? 32.0 : 16.0;
+      final details = [
+        if (movie.releaseYear != null) '${movie.releaseYear}',
+        ...movie.genres.take(wide ? 3 : 2),
+      ].join('  ·  ');
+      final label = movie.isTv ? 'Сериал на вечер' : 'Выбор на вечер';
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: base),
+          Positioned.fill(
+            left: paper && wide ? box.maxWidth * .45 : 0,
+            bottom: paper && !wide ? box.maxHeight * .55 : 0,
+            child: GestureDetector(onTap: onOpen, child: _Backdrop(movie)),
+          ),
+          if (!paper || !wide)
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
+                    end: wide ? Alignment.centerRight : Alignment.topCenter,
+                    colors: [
+                      base,
+                      base.withValues(alpha: paper ? 1 : .86),
+                      base.withValues(alpha: 0),
+                    ],
+                    stops: wide
+                        ? const [0, .34, .85]
+                        : paper
+                        ? const [0, .55, .76]
+                        : const [0, .35, .9],
+                  ),
+                ),
+              ),
+            ),
+          Positioned(
+            left: padding,
+            bottom: padding,
+            right: wide ? box.maxWidth * .55 + padding : padding,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        gradient: AppColors.goldGradient,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
+                    Icon(Icons.auto_awesome_rounded, size: 16, color: AppColors.gold),
+                    const SizedBox(width: 7),
+                    Flexible(
                       child: Text(
-                        movie.isTv ? 'СЕРИАЛ' : 'ФИЛЬМ',
+                        pulse ? label.toUpperCase() : label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: AppColors.bg,
-                          fontSize: 9.5,
-                          letterSpacing: 1.2,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: AppColors.gold,
+                          letterSpacing: pulse ? 0.7 : 0,
                         ),
                       ),
                     ),
-                    if (movie.genres.isNotEmpty) ...[
-                      const SizedBox(width: 12),
-                      Flexible(
-                        child: Text(
-                          movie.genres.take(3).join('  ·  ').toUpperCase(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: kEyebrowStyle.copyWith(color: AppColors.text),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
-                const SizedBox(height: 14),
+                SizedBox(height: wide ? 16 : 10),
                 Text(
                   movie.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppColors.text,
-                    fontSize: MediaQuery.sizeOf(context).width < 600 ? 32 : 46,
-                    fontWeight: FontWeight.w800,
-                    height: 1.03,
-                    letterSpacing: -1.4,
-                    shadows: [Shadow(color: Color(0xCC000000), blurRadius: 22, offset: Offset(0, 4))],
+                  style: AppText.display(
+                    wide ? box.maxWidth.clamp(740.0, 1180.0) / 23 : 31,
+                    color: ink,
+                    height: 1.15,
                   ),
                 ),
-                if (movie.shortMeta.isNotEmpty) ...[
+                if (movie.voteAverage > 0 || details.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  Text(
-                    movie.shortMeta,
-                    style: TextStyle(color: AppColors.gold, fontSize: 13.5, fontWeight: FontWeight.w600),
+                  Row(
+                    children: [
+                      if (movie.voteAverage > 0) ...[
+                        Icon(Icons.star_rounded, size: 17, color: AppColors.gold),
+                        const SizedBox(width: 3),
+                        Text(
+                          movie.voteAverage.toStringAsFixed(1),
+                          style: TextStyle(color: ink, fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
+                        const SizedBox(width: 12),
+                      ],
+                      Flexible(
+                        child: Text(
+                          details,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: muted, fontSize: 13),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
-                if (movie.overview.isNotEmpty) ...[
+                if (movie.overview.isNotEmpty &&
+                    (wide || !paper) &&
+                    MediaQuery.textScalerOf(context).scale(14) < 19) ...[
                   const SizedBox(height: 12),
                   Text(
                     movie.overview,
-                    maxLines: 3,
+                    maxLines: wide ? 3 : 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppColors.text, fontSize: 14, height: 1.55),
+                    style: TextStyle(color: muted, fontSize: wide ? 15 : 13, height: 1.45),
                   ),
                 ],
-                const SizedBox(height: 22),
-                Row(
-                  children: [
-                    Flexible(
-                      child: FilledButton.icon(
-                        onPressed: onOpen,
-                        style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 13)),
-                        icon: const Icon(Icons.info_outline_rounded, size: 18),
-                        label: const Text('Подробнее', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: OutlinedButton.icon(
-                        onPressed: onAdd,
-                        icon: const Icon(Icons.add, size: 20),
-                        label: const Text('В список', maxLines: 1, overflow: TextOverflow.ellipsis),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          foregroundColor: AppColors.text,
-                          backgroundColor: const Color(0x66121218),
-                          side: const BorderSide(color: Color(0x44FFFFFF)),
+                SizedBox(height: wide ? 22 : 14),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: onPlay,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.gold,
+                          foregroundColor: AppColors.onGold,
+                          minimumSize: const Size(0, 46),
+                          padding: EdgeInsets.symmetric(horizontal: wide ? 19 : 12),
                         ),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                        label: const Text('Смотреть'),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: onOpen,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 46),
+                          padding: EdgeInsets.symmetric(horizontal: wide ? 17 : 12),
+                          foregroundColor: ink,
+                          backgroundColor: paper ? AppColors.surfaceHigh : Colors.white12,
+                          side: BorderSide(color: paper ? AppColors.border : Colors.white30),
+                        ),
+                        child: const Text('Подробнее'),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        onPressed: onBookmark,
+                        tooltip: saved ? 'Убрать из списка' : 'В список',
+                        style: IconButton.styleFrom(
+                          backgroundColor: paper ? AppColors.surfaceHigh : Colors.white12,
+                          foregroundColor: saved ? AppColors.gold : ink,
+                          minimumSize: const Size.square(46),
+                        ),
+                        icon: Icon(saved ? Icons.bookmark : Icons.bookmark_outline_rounded, size: 22),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-      ],
-    );
-  }
+        ],
+      );
+    },
+  );
 }

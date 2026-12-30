@@ -110,6 +110,26 @@ class _SpendCalendar extends StatelessWidget {
   }
 }
 
+bool get _paper => AppTheme.spec.id == AppThemeId.paper;
+bool get _pulse => AppTheme.spec.id == AppThemeId.bento;
+
+class _FinancePanel extends StatelessWidget {
+  const _FinancePanel({required this.child, this.accent, this.padding = const EdgeInsets.all(18)});
+  final Widget child;
+  final Color? accent;
+  final EdgeInsetsGeometry padding;
+  @override
+  Widget build(BuildContext context) {
+    if (!_paper) return PlannerPanel(padding: padding, accent: accent, child: child);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: AppColors.text)),
+      ),
+      child: Padding(padding: const EdgeInsets.only(top: 14), child: child),
+    );
+  }
+}
+
 class _Balance extends StatelessWidget {
   const _Balance({
     required this.regular,
@@ -117,13 +137,20 @@ class _Balance extends StatelessWidget {
     required this.regularPlan,
     required this.tripPlan,
     required this.onPlan,
+    required this.slices,
+    required this.onSelect,
+    required this.selected,
+    required this.count,
   });
-
   final int regular;
   final int trips;
   final int regularPlan;
   final int tripPlan;
   final VoidCallback onPlan;
+  final List<_Slice> slices;
+  final _Slice? selected;
+  final ValueChanged<_Slice?> onSelect;
+  final int count;
 
   @override
   Widget build(BuildContext context) {
@@ -131,152 +158,190 @@ class _Balance extends StatelessWidget {
     final spent = regular + trips;
     final left = plan - spent;
     final over = plan > 0 && left < 0;
-    final accent = over ? AppColors.red : AppColors.gold;
-    final hasTrips = trips > 0 || tripPlan > 0;
-    final compact = MediaQuery.sizeOf(context).width < 460;
-    return PlannerPanel(
-      accent: accent,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
+    final tone = over ? AppColors.red : AppColors.gold;
+    final ink = _pulse ? AppColors.onGold : AppColors.text;
+    final accent = _pulse ? ink : tone;
+    final travel = _pulse ? ink.withValues(alpha: .52) : AppColors.blue;
+    final tiny = MediaQuery.sizeOf(context).width < 390;
+    final wide = _pulse && MediaQuery.sizeOf(context).width >= 900;
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                plan <= 0
+                    ? 'Потрачено за месяц'
+                    : over
+                    ? 'Перерасход'
+                    : 'Остаток бюджета',
+                style: _paper
+                    ? AppText.display(17, color: accent)
+                    : TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: accent),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Изменить лимиты',
+              onPressed: onPlan,
+              icon: Icon(Icons.edit_outlined, color: accent, size: 18),
+            ),
+          ],
+        ),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            formatCents(plan > 0 ? left.abs() : spent),
+            style: AppText.number(
+              tiny
+                  ? 38
+                  : wide
+                  ? 56
+                  : 46,
+              color: over ? accent : ink,
+            ),
+          ),
+        ),
+      ],
+    );
+    final progress = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (plan > 0) ...[
           Row(
             children: [
-              if (!compact) ...[
-                Icon(
-                  over ? Icons.warning_amber_rounded : Icons.account_balance_wallet_outlined,
-                  size: 19,
-                  color: accent,
-                ),
-                const SizedBox(width: 9),
-              ],
               Expanded(
                 child: Text(
-                  plan <= 0
-                      ? 'Потрачено за месяц'
-                      : over
-                      ? 'Перерасход'
-                      : 'Остаток бюджета',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: accent),
+                  'Потрачено ${formatCents(spent)} из ${formatCents(plan)}',
+                  style: TextStyle(fontSize: 13, color: ink),
                 ),
               ),
-              const SizedBox(width: 6),
-              Tooltip(
-                message: 'Разобрать бюджет с ИИ',
-                child: FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.goldWash(.14),
-                    foregroundColor: AppColors.gold,
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 12),
-                    minimumSize: const Size(48, 36),
-                  ),
-                  icon: compact ? null : const Icon(Icons.auto_awesome_rounded, size: 17),
-                  label: Text(compact ? 'ИИ' : 'Разбор с ИИ'),
-                  onPressed: () {
-                    final repo = context.read<BudgetRepository>();
-                    Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => BudgetAdvisorScreen(repository: repo),
-                    ));
-                  },
-                ),
+              const SizedBox(width: 8),
+              Text(
+                '${(100 * spent / plan).round()}%',
+                style: TextStyle(fontSize: 13, color: accent, fontWeight: FontWeight.w700),
               ),
             ],
           ),
           Padding(
-            padding: EdgeInsets.only(top: compact ? 0 : 6, bottom: compact ? 8 : 16),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                formatCents(plan > 0 ? left.abs() : spent),
-                style: AppText.number(46, color: over ? accent : AppColors.text),
+            padding: const EdgeInsets.only(top: 10, bottom: 12),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              child: SizedBox(
+                height: _pulse ? 6 : 8,
+                child: ColoredBox(
+                  color: ink.withValues(alpha: .12),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: plan > 0 ? (spent / plan).clamp(0.0, 1.0) : 0.0),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 400),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, width, bar) => Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(widthFactor: width, child: bar),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (regular > 0)
+                          Expanded(
+                            flex: regular,
+                            child: ColoredBox(color: accent),
+                          ),
+                        if (trips > 0)
+                          Expanded(
+                            flex: trips,
+                            child: ColoredBox(color: travel),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-          if (plan > 0) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Потрачено ${formatCents(spent)} из ${formatCents(plan)}',
-                    style: TextStyle(fontSize: 13, color: AppColors.text),
-                  ),
+          Wrap(
+            spacing: 14,
+            runSpacing: 6,
+            children: [
+              for (final (title, value, color) in [('Обычные', regular, accent), ('В поездках', trips, travel)])
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _Dot(color),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '$title  ${formatCents(value)}',
+                        style: TextStyle(fontSize: 12, color: _pulse ? ink : AppColors.textDim),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  '${(100 * spent / plan).round()}%',
-                  style: TextStyle(fontSize: 13, color: accent, fontWeight: FontWeight.w700),
-                ),
-              ],
+            ],
+          ),
+        ] else ...[
+          Text('Укажи лимиты категорий, чтобы видеть остаток.', style: TextStyle(color: ink)),
+          TextButton.icon(
+            onPressed: onPlan,
+            icon: Icon(Icons.add, size: 17, color: accent),
+            label: Text(
+              context.read<BudgetRepository>().categories.isEmpty ? 'Создать категорию' : 'Настроить лимиты',
+              style: TextStyle(color: accent),
             ),
-            Padding(
-              padding: const EdgeInsets.only(top: 9, bottom: 13),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(AppRadius.pill),
-                child: Container(
-                  height: 9,
-                  color: AppColors.border,
-                  child: Row(
+          ),
+        ],
+      ],
+    );
+    final ring = SizedBox.square(
+      dimension: wide ? 104 : 72,
+      child: _Donut(
+        slices: slices,
+        total: spent,
+        selected: selected,
+        onSelect: onSelect,
+        child: Text('$count', style: AppText.number(wide ? 28 : 22, color: ink)),
+      ),
+    );
+    if (_pulse) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+        decoration: BoxDecoration(color: tone, borderRadius: BorderRadius.circular(AppRadius.medium)),
+        child: wide
+            ? Row(
+                children: [
+                  Expanded(child: heading),
+                  const SizedBox(width: 32),
+                  Expanded(child: progress),
+                  const SizedBox(width: 24),
+                  ring,
+                ],
+              )
+            : Column(
+                children: [
+                  Row(
                     children: [
-                      if (regular > 0)
-                        Expanded(
-                          flex: regular,
-                          child: ColoredBox(color: accent, child: const SizedBox.expand()),
-                        ),
-                      if (regular > 0 && trips > 0) const SizedBox(width: 3),
-                      if (trips > 0)
-                        Expanded(
-                          flex: trips,
-                          child: ColoredBox(color: AppColors.blue, child: const SizedBox.expand()),
-                        ),
-                      if (left > 0) Spacer(flex: left),
+                      Expanded(child: heading),
+                      if (!tiny) ...[const SizedBox(width: 10), ring],
                     ],
                   ),
-                ),
+                  const SizedBox(height: 14),
+                  progress,
+                ],
               ),
-            ),
-          ] else ...[
-            Text(
-              'Задайте план для категорий, чтобы видеть остаток на месяц.',
-              style: TextStyle(color: AppColors.textDim),
-            ),
-            TextButton.icon(
-              onPressed: onPlan,
-              icon: const Icon(Icons.add, size: 17),
-              label: const Text('Создать категорию'),
-            ),
-          ],
-          if (hasTrips) ...[
-            _line('Повседневные', regular, regularPlan, accent),
-            const SizedBox(height: 5),
-            _line('Поездки', trips, tripPlan, AppColors.blue),
-          ],
-        ],
+      );
+    }
+    return _FinancePanel(
+      accent: tone,
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [heading, const SizedBox(height: 14), progress],
       ),
     );
   }
-
-  Widget _line(String title, int spent, int plan, Color color) => Row(
-    children: [
-      _Dot(color),
-      const SizedBox(width: 8),
-      Expanded(
-        child: Text(title, style: TextStyle(fontSize: 13, color: AppColors.textDim)),
-      ),
-      const SizedBox(width: 6),
-      Expanded(
-        child: Text(
-          plan > 0 ? '${formatCents(spent)} / ${formatCents(plan)}' : formatCents(spent),
-          textAlign: TextAlign.end,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: plan > 0 && spent > plan ? AppColors.red : AppColors.text,
-          ),
-        ),
-      ),
-    ],
-  );
 }
 
 class _Dot extends StatelessWidget {
@@ -322,12 +387,7 @@ List<_Slice> _distribution(BudgetRepository repo, Map<int?, int> spent, Map<int,
   }
   final trips = repo.tripCents;
   if (trips > 0) {
-    slices.add((
-      bucket: (categoryId: null, trip: true),
-      label: 'Поездки',
-      amount: trips,
-      color: AppColors.blue,
-    ));
+    slices.add((bucket: (categoryId: null, trip: true), label: 'Поездки', amount: trips, color: AppColors.blue));
   }
   if (other > 0) {
     slices.add((
@@ -388,10 +448,7 @@ class _DistributionPanelState extends State<_DistributionPanel> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            selected == null ? '$count' : _percent(selected),
-            style: AppText.number(widget.wide ? 30 : 24),
-          ),
+          Text(selected == null ? '$count' : _percent(selected), style: AppText.number(widget.wide ? 30 : 24)),
           const SizedBox(height: 3),
           Text(
             selected == null ? noun : formatCents(selected.amount),
@@ -400,7 +457,7 @@ class _DistributionPanelState extends State<_DistributionPanel> {
         ],
       ),
     );
-    return PlannerPanel(
+    return _FinancePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -595,6 +652,5 @@ class _RingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RingPainter old) =>
-      old.slices != slices || old.selected != selected || old.track != track;
+  bool shouldRepaint(_RingPainter old) => old.slices != slices || old.selected != selected || old.track != track;
 }

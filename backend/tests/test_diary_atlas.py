@@ -38,6 +38,7 @@ def test_revalidate_flutter_files_but_keep_other_cache_rules():
 
     client = TestClient(api)
     for path in ["/monkey/", "/monkey/flutter_bootstrap.js", "/monkey/main.dart.js",
-                 "/monkey/assets/AssetManifest.bin.json"]:
+                 "/monkey/assets/AssetManifest.bin.json", "/monkey/version.json",
+                 "/monkey/flutter.js", "/monkey/assets/assets/atlas/day_air.webp"]:
         assert client.get(path).headers["Cache-Control"] == "no-cache"
     assert "Cache-Control" not in client.get("/monkey/assets/font.ttf").headers

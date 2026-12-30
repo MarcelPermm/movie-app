@@ -4,11 +4,15 @@ import '../theme.dart';
 
 /// Эмблема в боковом меню не зависит от набора эмодзи операционной системы.
 class MonkeyMark extends StatelessWidget {
-  const MonkeyMark({super.key});
+  final bool inverted;
+  const MonkeyMark({super.key, this.inverted = false});
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(size: const Size.square(36), painter: _Mark(AppColors.gold, AppColors.sheet));
+    return CustomPaint(
+      size: const Size.square(36),
+      painter: inverted ? _Mark(AppColors.onGold, AppColors.gold) : _Mark(AppColors.gold, AppColors.bg),
+    );
   }
 }
 

@@ -168,7 +168,7 @@ class LocalStore {
   /// Курсы, словарь и месячные лимиты хранятся на устройстве. Выход
   /// сбрасывает сессию и кэш, но оставляет эти данные для следующего входа.
   static Future<void> clearSession() async {
-    final personal = RegExp(r'^(?:localPostcard--?[0-9]+|diaryHidden|reading|practice|organizer|academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
+    final personal = RegExp(r'^(?:episode-(?:parallel|twin)|localPostcard--?[0-9]+|diaryHidden|reading|practice|organizer|academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
     final keys = _p.getKeys();
     if (!keys.any(personal.hasMatch)) return clear();
     await Future.wait(keys.where((k) => !personal.hasMatch(k)).map(_p.remove));

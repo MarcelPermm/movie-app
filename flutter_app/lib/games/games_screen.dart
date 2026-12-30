@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/local_store.dart';
+import '../adventures/adventure_hub.dart';
 import '../theme.dart';
 import 'air_hockey.dart';
 import 'battleship_game.dart';
@@ -509,6 +510,7 @@ class _GamesScreenState extends State<GamesScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   heading,
+                  if(AppTheme.spec.id==AppThemeId.paper) ...[const SizedBox(height:14),Divider(color:AppColors.text,thickness:1.5)],
                   SizedBox(height: small ? 14 : 20),
                   if (hero) ...[
                     _quickPicks(),
@@ -614,6 +616,11 @@ class _GamesScreenState extends State<GamesScreen> {
           tooltip: 'Короткие раунды для двух игроков',
           onPressed: () => _select(_Filter.quickDuel),
         ),
+        ActionChip(
+          avatar: Icon(Icons.explore_outlined, size: 18, color: AppColors.gold),
+          label: const Text('Приключения'),
+          onPressed: () => AdventureHub.show(context),
+        ),
         if (last.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.only(left: 4),
@@ -645,10 +652,10 @@ class _Filters extends StatelessWidget {
             button: true,
             child: Material(
               color: selected ? AppColors.gold : AppColors.surface,
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
               child: InkWell(
                 onTap: () => onChanged(filter),
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
                 child: Container(
                   height: 42,
                   padding: EdgeInsets.symmetric(horizontal: useGrid ? 7 : 15),
@@ -721,7 +728,7 @@ class _Feature extends StatelessWidget {
       final tight = box.maxWidth < 550;
       final motion = !MediaQuery.disableAnimationsOf(context);
       final pad = tight ? 16.0 : 28.0;
-      final radius = BorderRadius.circular(tight ? 21 : 27);
+      final radius = BorderRadius.circular(tight ? AppRadius.medium : AppRadius.large);
       final textScale = MediaQuery.textScalerOf(context).scale(15) / 15;
       final height = (tight ? 222 : 272) + (textScale - 1).clamp(0.0, 2.0) * 95;
       return GestureDetector(
@@ -780,10 +787,10 @@ class _Feature extends StatelessWidget {
                           child: Text(
                             game.title,
                             style: TextStyle(
-                              fontFamily: 'Manrope',
-                              letterSpacing: -1.2,
+                              fontFamily: AppTheme.spec.displayFont,
+                              letterSpacing: -0.8,
                               fontSize: tight ? 30 : 42,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: AppTheme.spec.displayWeight,
                               height: 1.16,
                               color: _white,
                             ),
@@ -809,8 +816,8 @@ class _Feature extends StatelessWidget {
                             FilledButton.icon(
                               onPressed: () => open(game.bot ? 1 : null),
                               style: FilledButton.styleFrom(
-                                backgroundColor: _white,
-                                foregroundColor: const Color(0xFF09162B),
+                                backgroundColor: AppColors.gold,
+                                foregroundColor: AppColors.onGold,
                                 padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 13),
                               ),
                               icon: const Icon(Icons.play_arrow_rounded, size: 22),
@@ -910,7 +917,7 @@ class _CardState extends State<_Card> {
   Widget build(BuildContext context) {
     final g = widget.game;
     final record = g.record;
-    final radius = BorderRadius.circular(AppRadius.medium.clamp(13.0, 21.0));
+    final radius = BorderRadius.circular(AppRadius.medium);
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 180);

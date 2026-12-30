@@ -48,7 +48,7 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 22, 18, 12),
+      padding: EdgeInsets.fromLTRB(MediaQuery.sizeOf(context).width < 600 ? 16 : 24, 19, 14, 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -56,7 +56,7 @@ class SectionHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: Theme.of(context).textTheme.headlineMedium),
+                Text(title, style: AppText.display(MediaQuery.sizeOf(context).width < 600 ? 26 : 34, height: 1.25)),
                 if (subtitle != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),

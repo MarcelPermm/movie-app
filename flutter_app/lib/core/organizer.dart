@@ -21,7 +21,7 @@ class Organizer {
   }
 
   static Future<void> set(String key, Object? value) => update({key: value});
-  static const options = ['Кино', 'Задачи', 'Языки', 'Дневник', 'Книги', 'Игры', 'Цели', 'Тетрадь', 'Желания', 'Обзор'];
+  static const options = ['Кино', 'Задачи', 'Языки', 'Дневник', 'Книги', 'Игры', 'Приключения', 'Цели', 'Тетрадь', 'Желания', 'Обзор'];
   static List<String> pins(Map<String, dynamic> doc) {
     final list = doc['pins'];
     if (list is List && list.length == 2 && list[0] != list[1] && list.every(options.contains)) {

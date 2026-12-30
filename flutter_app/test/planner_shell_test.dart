@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:movie_app/screens/hub_screens.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:movie_app/core/api_client.dart';
 import 'package:movie_app/academy/academy_screen.dart';
@@ -56,7 +58,7 @@ void main() {
     expect(MaterialLocalizations.of(tasks.context).firstDayOfWeekIndex, 1);
     await tester.tap(find.byTooltip('Следующая неделя'));
     await tester.pumpAndSettle();
-    for (final section in {'Бюджет': 'Новая трата', 'Поездки': 'Новая поездка'}.entries) {
+    for (final section in {'Деньги': 'Новая трата', 'Поездки': 'Новая поездка'}.entries) {
       await tester.tap(find.text(section.key).first);
       await tester.pumpAndSettle();
       expect(find.byTooltip(section.value), findsOneWidget);
@@ -167,6 +169,32 @@ void main() {
     await Organizer.set('pins', null);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('V6 · смена темы через меню сохраняет экран, поиск ведёт в открытый раздел', (tester) async {
+    await open(tester, const Size(1340, 850));
+    addTearDown(() => AppTheme.notifier.value = AppThemeId.classic);
+    await tester.tap(find.text('Задачи').first);
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(TasksScreen));
+    await tester.tap(find.text('Ещё').first);
+    await tester.pumpAndSettle();
+    for (final name in ['Бумага', 'Пульс', 'Кадр']) {
+      await tester.tap(find.descendant(of: find.byType(ThemePicker), matching: find.text(name)));
+      await tester.pumpAndSettle();
+      expect(AppTheme.spec.name, name);
+      expect(LocalStore.readMap('app::theme')?['id'], AppTheme.spec.id.name);
+      expect(tester.state(find.byType(TasksScreen, skipOffstage: false)), same(state));
+    }
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'задач');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(TasksScreen)), same(state));
     expect(tester.takeException(), isNull);
   });
 

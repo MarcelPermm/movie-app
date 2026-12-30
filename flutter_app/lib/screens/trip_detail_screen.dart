@@ -12,6 +12,8 @@ import '../widgets/common.dart';
 import '../widgets/planner.dart';
 import '../widgets/trip_postcard.dart';
 
+part 'trip_days.dart';
+
 /// Экран поездки: сколько заложено, сколько ушло и на что.
 ///
 /// Многогородняя поездка (на сервере — группа) показывается как на сайте:
@@ -30,6 +32,29 @@ class TripDetailScreen extends StatefulWidget {
 
 class _TripDetailScreenState extends State<TripDetailScreen> {
   bool _busy = false;
+  int _tab = 0;
+  String? _selectedDay;
+  final _routeKey = GlobalKey();
+  final _expenseKey = GlobalKey();
+
+  void _show(int tab, {String? day}) {
+    setState(() {
+      _tab = tab;
+      if (day != null) _selectedDay = day;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = (tab == 0 ? _routeKey : _expenseKey).currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          alignment: .16,
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240),
+        );
+      }
+    });
+  }
+
   void _changed() {
     if (mounted) setState(() {});
   }
@@ -103,8 +128,30 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        TripTools(trip),
+      ],
+    );
+    final route = TripTools(
+      trip,
+      key: _routeKey,
+      focus: _selectedDay,
+      onDay: (day) => _show(1, day: day),
+    );
+    final packing = TripTools(trip, packing: true);
+    final costs = _TripDays(
+      trip: trip,
+      cities: cities,
+      rows: expenses,
+      date: _selectedDay,
+      key: _expenseKey,
+      tile: _buildExpenseTile,
+      dayLabel: _dayLabel,
+      onAdd: (d) => _addExpense(trip, cities, date: d),
+      onDate: (day) => setState(() => _selectedDay = day),
+      route: (day) => _show(0, day: day),
+    );
+    final breakdown = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         if (expenses.any((e) => e.isPaid)) ...[
           const SizedBox(height: 12),
           if (MediaQuery.sizeOf(context).width < 860 &&
@@ -124,7 +171,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
           runSpacing: 10,
           spacing: 8,
           children: [
-            Text(trip.isGroup ? 'Маршрут' : 'Расходы', style: AppText.display(24)),
+            Text(trip.isGroup ? 'Города' : 'Все траты', style: AppText.display(23)),
             if (!trip.isGroup || cities.isNotEmpty)
               FilledButton.icon(
                 onPressed: () => _addExpense(trip, cities),
@@ -234,24 +281,92 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                 builder: (context, box) {
                   final wide = box.maxWidth >= 860;
                   final inset = wide ? 30.0 : 16.0;
+
+                  final sections = wide ? ['Все траты', 'По дням'] : ['Маршрут', 'Расходы', 'Сборы'];
+                  final tabs = Material(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.medium),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Row(
+                        children: [
+                          for (final (index, name) in sections.indexed)
+                            Expanded(
+                              child: Semantics(
+                                selected: _tab == index,
+                                child: TextButton(
+                                  onPressed: () => setState(() => _tab = index),
+                                  style: TextButton.styleFrom(
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(AppRadius.small),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 3),
+                                    foregroundColor: index == _tab ? AppColors.onGold : AppColors.textDim,
+                                    backgroundColor: index == _tab ? AppColors.gold : null,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
                   return ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(inset, 12, inset, 32),
                     children: [
-                      if (wide)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(flex: 4, child: summary),
-                            const SizedBox(width: 28),
-                            Expanded(flex: 6, child: ledger),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          summary,
+                          const SizedBox(height: 16),
+                          if (wide)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  flex: 10,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [route, const SizedBox(height: 16), packing],
+                                  ),
+                                ),
+                                const SizedBox(width: 20),
+                                Expanded(
+                                  flex: 11,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      tabs,
+                                      const SizedBox(height: 14),
+                                      if (_tab == 1) costs else ledger,
+                                      breakdown,
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            )
+                          else ...[
+                            tabs,
+                            const SizedBox(height: 14),
+                            if (_tab == 2)
+                              packing
+                            else if (_tab == 1) ...[
+                              costs,
+                              breakdown,
+                            ] else ...[
+                              route,
+                              breakdown,
+                              const SizedBox(height: 16),
+                              ledger,
+                            ],
                           ],
-                        )
-                      else ...[
-                        summary,
-                        const SizedBox(height: 24),
-                        ledger,
-                      ],
+                        ],
+                      ),
                     ],
                   );
                 },
@@ -410,7 +525,11 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                 children: [
                   Row(
                     children: [
-                      Icon(collapsed ? Icons.chevron_right : Icons.expand_more, size: 20, color: AppColors.textDim),
+                      Icon(
+                        collapsed ? Icons.chevron_right : Icons.expand_more,
+                        size: 20,
+                        color: AppColors.textDim,
+                      ),
                       const SizedBox(width: 4),
                       TripSymbol(emoji, size: 18),
                       const SizedBox(width: 10),
@@ -590,8 +709,9 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
   Future<void> _addCity(Trip trip) async {
     final result = await showDialog<_CityForm>(
       context: context,
-      builder: (_) =>
-          _CityDialog(hint: trip.isGroup ? null : '«${trip.name}» станет первым городом, а поездка — многогородней'),
+      builder: (_) => _CityDialog(
+        hint: trip.isGroup ? null : '«${trip.name}» станет первым городом, а поездка — многогородней',
+      ),
     );
     if (result == null || !mounted) return;
 
@@ -750,7 +870,10 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                       ),
                     ),
                     if (planned != null && planned > 0)
-                      Text('план ${formatMoney(planned)}', style: TextStyle(color: AppColors.textDim, fontSize: 11)),
+                      Text(
+                        'план ${formatMoney(planned)}',
+                        style: TextStyle(color: AppColors.textDim, fontSize: 11),
+                      ),
                   ],
                 ),
               ),
@@ -761,7 +884,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
     );
   }
 
-  Future<void> _addExpense(Trip trip, List<Trip> cities) async {
+  Future<void> _addExpense(Trip trip, List<Trip> cities, {DateTime? date}) async {
     if (trip.isGroup && cities.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Сначала добавь город — траты многогородней поездки живут в городах')),
@@ -772,8 +895,11 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.sheet,
-      builder: (_) =>
-          _TripExpenseSheet(initialDate: _defaultDate(trip), cities: cities, local: LocalLedger.owns(trip.id)),
+      builder: (_) => _TripExpenseSheet(
+        initialDate: date ?? _defaultDate(trip),
+        cities: cities,
+        local: LocalLedger.owns(trip.id),
+      ),
     );
     if (result == null || !mounted) return;
 
@@ -1069,7 +1195,10 @@ class _TripExpenseSheetState extends State<_TripExpenseSheet> {
             ] else
               TextField(
                 controller: _city,
-                decoration: const InputDecoration(hintText: 'Город', prefixIcon: Icon(Icons.place_outlined, size: 19)),
+                decoration: const InputDecoration(
+                  hintText: 'Город',
+                  prefixIcon: Icon(Icons.place_outlined, size: 19),
+                ),
                 style: TextStyle(color: AppColors.text),
               ),
             const SizedBox(height: 10),
@@ -1088,7 +1217,10 @@ class _TripExpenseSheetState extends State<_TripExpenseSheet> {
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
-              child: FilledButton(onPressed: _submit, child: Text(widget.initial == null ? 'Добавить' : 'Сохранить')),
+              child: FilledButton(
+                onPressed: _submit,
+                child: Text(widget.initial == null ? 'Добавить' : 'Сохранить'),
+              ),
             ),
           ],
         ),
@@ -1211,7 +1343,9 @@ class _CityDialogState extends State<_CityDialog> {
               OutlinedButton.icon(
                 onPressed: _pickRange,
                 icon: const Icon(Icons.date_range_outlined, size: 18),
-                label: Text(_start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}'),
+                label: Text(
+                  _start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}',
+                ),
               ),
               const SizedBox(height: 14),
               TextField(

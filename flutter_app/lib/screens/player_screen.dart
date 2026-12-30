@@ -320,9 +320,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final accent = AppTheme.spec.isDark ? AppColors.gold : const Color(0xFFBAC6FF);
+    final accent = AppTheme.spec.isDark ? AppColors.gold : const Color(0xffffb49c);
+    final chrome = Theme.of(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: AppTheme.spec.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       child: Theme(
         data: ThemeData(
           useMaterial3: true,
@@ -337,7 +338,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ),
         child: Scaffold(
-          backgroundColor: const Color(0xFF0D0D12),
+          backgroundColor: AppColors.bg,
           body: SafeArea(
             child: LayoutBuilder(
               builder: (context, box) {
@@ -406,7 +407,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       left: 0,
                       right: 0,
                       height: header,
-                      child: _header(w, cinema, panelHeight > 104, doubleRow),
+                      child: Theme(
+                        data: chrome,
+                        child: Material(
+                          color: AppColors.surface,
+                          shape: Border(bottom: BorderSide(color: AppColors.border)),
+                          child: _header(w, cinema, panelHeight > 104, doubleRow),
+                        ),
+                      ),
                     ),
                     if (_language != null)
                       Positioned(
@@ -438,16 +446,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         height: panelHeight,
                         child: Offstage(
                           offstage: !showPanel,
-                          child: _series
-                              ? PlayerEpisodes(
-                                  showId: widget.tmdbId,
-                                  season: _season,
-                                  episode: _episode,
-                                  onPlay: (s, e) => _play(s, e, _source),
-                                  onWatched: () => _study.currentState?.finish(),
-                                  onClose: () => setState(() => _cinema = true),
-                                )
-                              : _MoviePanel(movie: widget.movie!, onRated: widget.onRated),
+                          child: Theme(
+                            data: chrome,
+                            child: Material(
+                              color: AppColors.surface,
+                              shape: side
+                                  ? Border(left: BorderSide(color: AppColors.border))
+                                  : Border(top: BorderSide(color: AppColors.border)),
+                              child: _series
+                                  ? PlayerEpisodes(
+                                      showId: widget.tmdbId,
+                                      season: _season,
+                                      episode: _episode,
+                                      onPlay: (s, e) => _play(s, e, _source),
+                                      onWatched: () => _study.currentState?.finish(),
+                                      onClose: () => setState(() => _cinema = true),
+                                    )
+                                  : _MoviePanel(movie: widget.movie!, onRated: widget.onRated),
+                            ),
+                          ),
                         ),
                       ),
                   ],
@@ -477,7 +494,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               onPressed: onPressed,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
-                foregroundColor: Colors.white,
+                foregroundColor: AppColors.text,
               ),
               child: Text(
                 cinema ? 'Серии' : 'Скрыть',
@@ -492,8 +509,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         padding: const EdgeInsets.only(left: 6),
         child: TextButton.icon(
           style: TextButton.styleFrom(
-            foregroundColor: Colors.white,
-            backgroundColor: Colors.white.withValues(alpha: .075),
+            foregroundColor: label == toggleLabel ? AppColors.gold : AppColors.text,
+            backgroundColor: label == toggleLabel ? AppColors.goldWash(.1) : AppColors.surfaceHigh,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
             padding: const EdgeInsets.symmetric(horizontal: 14),
           ),
           icon: Icon(icon, size: 19),
@@ -515,21 +533,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
               widget.title,
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
-              style: AppText.display(wide ? 20 : 16, color: Colors.white, height: 1.15),
+              style: AppText.display(wide ? 21 : 17, height: 1.15),
             ),
             if (_finding)
-              const Text(
+              Text(
                 'Нажмите Play для поиска потока',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Color(0xffffcc73), fontSize: 12),
+                style: TextStyle(color: AppColors.gold, fontSize: 12),
               )
             else if (_series)
               Text(
                 width < 380 ? 'S$_season · E$_episode' : 'Сезон $_season · Серия $_episode',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+                style: TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.4),
               ),
           ],
         ),
@@ -550,7 +568,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             constraints: const BoxConstraints(minWidth: 38, minHeight: 40),
             visualDensity: VisualDensity.compact,
             onPressed: _downloadButton,
-            color: match != null || _openQuality != null ? AppColors.gold : Colors.white,
+            color: match != null || _openQuality != null ? AppColors.gold : AppColors.text,
             icon: Icon(
               match != null || _openQuality != null
                   ? Icons.download_for_offline_rounded
@@ -563,8 +581,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           message: 'Заблокировано попыток открыть рекламу',
           child: Row(
             children: [
-              const Icon(Icons.shield_outlined, color: Color(0xFF90D8BA), size: 16),
-              Text(' $_blocked  ', style: const TextStyle(fontSize: 12, color: Color(0xFF90D8BA))),
+              Icon(Icons.shield_outlined, color: AppColors.green, size: 16),
+              Text(' $_blocked  ', style: TextStyle(fontSize: 12, color: AppColors.green)),
             ],
           ),
         ),
@@ -581,8 +599,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             padding: EdgeInsets.symmetric(horizontal: labels ? 14 : 8, vertical: 9),
             margin: const EdgeInsets.symmetric(horizontal: 2),
             decoration: BoxDecoration(
-              color: _language == null ? Colors.white10 : const Color(0xff253932),
-              borderRadius: BorderRadius.circular(24),
+              color: _language == null ? AppColors.surfaceHigh : AppColors.goldWash(.12),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -590,7 +608,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 Icon(
                   Icons.translate_rounded,
                   size: 19,
-                  color: _language == null ? Colors.white : const Color(0xff98e7c6),
+                  color: _language == null ? AppColors.text : AppColors.gold,
                 ),
                 if (labels) ...[
                   const SizedBox(width: 7),
@@ -642,7 +660,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             margin: const EdgeInsets.symmetric(horizontal: 4),
             padding: EdgeInsets.symmetric(horizontal: wide ? 14 : 8, vertical: 9),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .085),
+              color: AppColors.surfaceHigh,
+              border: Border.all(color: AppColors.border),
               borderRadius: BorderRadius.circular(AppRadius.pill),
             ),
             child: Row(
@@ -667,7 +686,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                   ),
                 ),
-                const Icon(Icons.expand_more_rounded, size: 18, color: Colors.white70),
+                Icon(Icons.expand_more_rounded, size: 18, color: AppColors.textDim),
               ],
             ),
           ),
@@ -763,7 +782,7 @@ class _MoviePanelState extends State<_MoviePanel> {
                 children: [
                   if (movie.posterUrl != null) ...[
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(7),
+                      borderRadius: BorderRadius.circular(AppRadius.small),
                       child: SizedBox(
                         width: 52,
                         height: 78,
@@ -779,11 +798,11 @@ class _MoviePanelState extends State<_MoviePanel> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(movie.title, style: AppText.display(23, color: Colors.white, height: 1.2)),
+                        Text(movie.title, style: AppText.display(23, height: 1.2)),
                         if (meta.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 6),
-                            child: Text(meta, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                            child: Text(meta, style: TextStyle(color: AppColors.textDim, fontSize: 13)),
                           ),
                       ],
                     ),
@@ -798,7 +817,7 @@ class _MoviePanelState extends State<_MoviePanel> {
                       widget.onRated?.call(value);
                     },
                     style: FilledButton.styleFrom(
-                      backgroundColor: Colors.white10,
+                      backgroundColor: AppColors.goldWash(.12),
                       foregroundColor: Theme.of(context).colorScheme.primary,
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                     ),
@@ -812,7 +831,7 @@ class _MoviePanelState extends State<_MoviePanel> {
                   padding: const EdgeInsets.only(top: 16),
                   child: Text(
                     movie.overview,
-                    style: const TextStyle(color: Colors.white70, fontSize: 15, height: 1.55),
+                    style: TextStyle(color: AppColors.textDim, fontSize: 15, height: 1.55),
                   ),
                 ),
             ],

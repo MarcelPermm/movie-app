@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature, ImageFilter;
-
 import 'package:flutter/material.dart';
 
 import 'core/local_store.dart';
@@ -17,7 +15,7 @@ enum AppThemeId { glass, bento, paper, classic }
 enum CardStyle { filled, tile, glass, ruled }
 
 /// Навигация на широком экране.
-enum NavStyle { rail, pills, floating, masthead }
+enum NavStyle { rail, pills, masthead }
 
 class ThemeSpec {
   final AppThemeId id;
@@ -39,8 +37,7 @@ class ThemeSpec {
   final Color green;
   final Color blue;
 
-  /// Непрозрачная поверхность для диалогов, шторок и меню. В «Стекле»
-  /// обычная поверхность полупрозрачная, а под шторкой это нечитаемо.
+  /// Непрозрачная поверхность для диалогов, шторок и меню.
   final Color sheet;
 
   /// Главная кнопка.
@@ -68,9 +65,6 @@ class ThemeSpec {
   /// Рубрики над блоками: цвет и разрядка.
   final Color eyebrowColor;
   final double eyebrowSpacing;
-
-  /// Размытые пятна на фоне — только у «Стекла».
-  final List<Color> backdrop;
 
   const ThemeSpec({
     required this.id,
@@ -106,186 +100,136 @@ class ThemeSpec {
     required this.navStyle,
     required this.eyebrowColor,
     required this.eyebrowSpacing,
-    this.backdrop = const [],
   });
 
   bool get isDark => brightness == Brightness.dark;
 }
 
-const _glass = ThemeSpec(
-  id: AppThemeId.glass,
-  name: 'Стекло',
-  hint: 'Тёмная, полупрозрачные панели поверх размытого фона',
+// Сохраняем идентификаторы профилей, которыми пользуются предыдущие версии.
+const _classic = ThemeSpec(
+  id: AppThemeId.classic,
+  name: 'Кадр',
+  hint: 'Кинематографичный фон и золотые акценты',
   brightness: Brightness.dark,
-  bg: Color(0xFF160C22),
-  surface: Color(0x17FFFFFF),
-  surfaceHigh: Color(0x24FFFFFF),
-  surfaceTop: Color(0x33FFFFFF),
-  border: Color(0x2BFFFFFF),
-  text: Color(0xFFFFFFFF),
-  textDim: Color(0xB3FFFFFF),
-  accent: Color(0xFFF2C584),
-  accentDim: Color(0xFFA57E45),
-  onAccent: Color(0xFF1B1030),
-  red: Color(0xFFFF8B7A),
-  green: Color(0xFF7FE0A8),
-  blue: Color(0xFF9CC3E6),
-  sheet: Color(0xFF241634),
-  buttonBg: Color(0xFFFFFFFF),
-  buttonFg: Color(0xFF1B1030),
-  accentGradient: [Color(0xFFFFFFFF), Color(0xFFF1E6FF)],
-  bodyFont: 'Jost',
-  displayFont: 'Jost',
-  displayWeight: FontWeight.w500,
-  displayTracking: -0.03,
-  radiusSmall: 14,
-  radiusMedium: 22,
-  radiusLarge: 28,
-  radiusPill: 999,
-  cardStyle: CardStyle.glass,
-  navStyle: NavStyle.floating,
-  eyebrowColor: Color(0x99FFFFFF),
-  eyebrowSpacing: 1.2,
-  backdrop: [Color(0xFFE79A7A), Color(0xFF5B2A78), Color(0xFFF2C584), Color(0xFF2B1B5E)],
-);
-
-const _bento = ThemeSpec(
-  id: AppThemeId.bento,
-  name: 'Бенто',
-  hint: 'Светлая, плитки разного размера и яркие акценты',
-  brightness: Brightness.light,
-  bg: Color(0xFFE7E8ED),
-  surface: Color(0xFFFFFFFF),
-  surfaceHigh: Color(0xFFF2F3F6),
-  surfaceTop: Color(0xFFFFFFFF),
-  border: Color(0xFFE1E3E8),
-  text: Color(0xFF111318),
-  textDim: Color(0xFF6B7080),
-  accent: Color(0xFF111318),
-  accentDim: Color(0xFF3A3E48),
-  onAccent: Color(0xFFFFFFFF),
-  red: Color(0xFFE5484D),
-  green: Color(0xFF16A34A),
-  blue: Color(0xFF2D3BFF),
-  sheet: Color(0xFFFFFFFF),
-  buttonBg: Color(0xFF111318),
-  buttonFg: Color(0xFFFFFFFF),
-  accentGradient: [Color(0xFF111318), Color(0xFF111318)],
+  bg: Color(0xFF0E131A),
+  surface: Color(0xFF191F28),
+  surfaceHigh: Color(0xFF262E39),
+  surfaceTop: Color(0xFF36404D),
+  border: Color(0xFF303944),
+  text: Color(0xFFFCFCF8),
+  textDim: Color(0xFFB0BBC7),
+  accent: Color(0xFFFFD28A),
+  accentDim: Color(0xFFEEB567),
+  onAccent: Color(0xFF1D180F),
+  red: Color(0xFFFF9588),
+  green: Color(0xFF89DBBD),
+  blue: Color(0xFF94C7FF),
+  sheet: Color(0xFF191F28),
+  buttonBg: Color(0xFFFFD28A),
+  buttonFg: Color(0xFF1D180F),
+  accentGradient: [Color(0xFFFFD28A), Color(0xFFEEB567)],
   bodyFont: 'Manrope',
-  displayFont: 'Manrope',
-  displayWeight: FontWeight.w800,
-  displayTracking: -0.045,
-  radiusSmall: 14,
-  radiusMedium: 24,
-  radiusLarge: 30,
-  radiusPill: 999,
-  cardStyle: CardStyle.tile,
-  navStyle: NavStyle.pills,
-  eyebrowColor: Color(0xFF6B7080),
-  eyebrowSpacing: 0.6,
+  displayFont: 'Prata',
+  displayWeight: FontWeight.w400,
+  displayTracking: -0.023,
+  radiusSmall: 12,
+  radiusMedium: 18,
+  radiusLarge: 22,
+  radiusPill: 40,
+  cardStyle: CardStyle.filled,
+  navStyle: NavStyle.rail,
+  eyebrowColor: Color(0xFFFFD28A),
+  eyebrowSpacing: 1.45,
 );
 
 const _paper = ThemeSpec(
   id: AppThemeId.paper,
-  name: 'Ночная газета',
-  hint: 'Вечерний выпуск: антиква, колонки и линейки',
-  brightness: Brightness.dark,
-  bg: Color(0xFF0F1B2D),
-  surface: Color(0xFF13213A),
-  surfaceHigh: Color(0xFF1A2B44),
-  surfaceTop: Color(0xFF22344F),
-  border: Color(0x2EEFE7D8),
-  text: Color(0xFFEFE7D8),
-  textDim: Color(0x8CEFE7D8),
-  accent: Color(0xFFC8A15A),
-  accentDim: Color(0xFF8C7038),
-  onAccent: Color(0xFF0F1B2D),
-  red: Color(0xFFE07A5F),
-  green: Color(0xFF8FBF8A),
-  blue: Color(0xFF8FB3D9),
-  sheet: Color(0xFF15243A),
-  buttonBg: Color(0xFFC8A15A),
-  buttonFg: Color(0xFF0F1B2D),
-  accentGradient: [Color(0xFFC8A15A), Color(0xFFC8A15A)],
+  name: 'Бумага',
+  hint: 'Светлая страница и книжный набор',
+  brightness: Brightness.light,
+  bg: Color(0xFFFAF6EA),
+  surface: Color(0xFFF3EEDF),
+  surfaceHigh: Color(0xFFEAE4D4),
+  surfaceTop: Color(0xFFE1DBC9),
+  border: Color(0xFFC9C6B9),
+  text: Color(0xFF1C211E),
+  textDim: Color(0xFF5B6059),
+  accent: Color(0xFFB9341C),
+  accentDim: Color(0xFF972E1C),
+  onAccent: Color(0xFFFFFDF6),
+  red: Color(0xFFA62612),
+  green: Color(0xFF176454),
+  blue: Color(0xFF244F92),
+  sheet: Color(0xFFFAF6EA),
+  buttonBg: Color(0xFFB9341C),
+  buttonFg: Color(0xFFFFFDF6),
+  accentGradient: [Color(0xFFB9341C), Color(0xFF972E1C)],
   bodyFont: 'Plex Sans',
   displayFont: 'Prata',
   displayWeight: FontWeight.w400,
-  displayTracking: -0.01,
-  radiusSmall: 2,
-  radiusMedium: 2,
+  displayTracking: -0.022,
+  radiusSmall: 4,
+  radiusMedium: 4,
   radiusLarge: 4,
-  radiusPill: 2,
+  radiusPill: 4,
   cardStyle: CardStyle.ruled,
   navStyle: NavStyle.masthead,
-  eyebrowColor: Color(0xFFC8A15A),
+  eyebrowColor: Color(0xFFB9341C),
   eyebrowSpacing: 1.8,
 );
 
-/// Тёплый янтарный акцент, нейтральный графит и контрастная типографика.
-const _classic = ThemeSpec(
-  id: AppThemeId.classic,
-  name: 'Классика',
-  hint: 'Графитовые панели, крупные цифры и тёплый янтарь',
+const _bento = ThemeSpec(
+  id: AppThemeId.bento,
+  name: 'Пульс',
+  hint: 'Контрастные плитки и яркая типографика',
   brightness: Brightness.dark,
-  bg: Color(0xFF0F1012),
-  surface: Color(0xFF1A1C20),
-  surfaceHigh: Color(0xFF272A30),
-  surfaceTop: Color(0xFF33353A),
-  border: Color(0xFF303237),
-  text: Color(0xFFF8F6F1),
-  textDim: Color(0xFFACB0BA),
-  accent: Color(0xFFF6C477),
-  accentDim: Color(0xFFC89759),
-  onAccent: Color(0xFF21190E),
-  red: Color(0xFFFF9282),
-  green: Color(0xFF7CDFB0),
-  blue: Color(0xFF94BBFF),
-  sheet: Color(0xFF1D1F24),
-  buttonBg: Color(0xFFF6C477),
-  buttonFg: Color(0xFF21190E),
-  accentGradient: [Color(0xFFFFD599), Color(0xFFF3B964)],
+  bg: Color(0xFF0B0E19),
+  surface: Color(0xFF141929),
+  surfaceHigh: Color(0xFF21293E),
+  surfaceTop: Color(0xFF2B3652),
+  border: Color(0xFF333C55),
+  text: Color(0xFFF3F6FF),
+  textDim: Color(0xFFA5B2CD),
+  accent: Color(0xFFD2FF50),
+  accentDim: Color(0xFFB1E330),
+  onAccent: Color(0xFF0B1019),
+  red: Color(0xFFFF8F96),
+  green: Color(0xFF55EED8),
+  blue: Color(0xFF9DB9FF),
+  sheet: Color(0xFF141929),
+  buttonBg: Color(0xFFD2FF50),
+  buttonFg: Color(0xFF0B1019),
+  accentGradient: [Color(0xFFD2FF50), Color(0xFFB1E330)],
   bodyFont: 'Plex Sans',
-  displayFont: 'Manrope',
+  displayFont: 'Jost',
   displayWeight: FontWeight.w700,
-  displayTracking: -0.035,
-  radiusSmall: 12,
-  radiusMedium: 20,
-  radiusLarge: 26,
-  radiusPill: 15,
-  cardStyle: CardStyle.filled,
-  navStyle: NavStyle.rail,
-  eyebrowColor: Color(0xFFB4B7BF),
-  eyebrowSpacing: 1.25,
+  displayTracking: -0.032,
+  radiusSmall: 8,
+  radiusMedium: 12,
+  radiusLarge: 14,
+  radiusPill: 12,
+  cardStyle: CardStyle.tile,
+  navStyle: NavStyle.pills,
+  eyebrowColor: Color(0xFFD2FF50),
+  eyebrowSpacing: 1.45,
 );
 
-/// Текущая тема и её переключение.
 class AppTheme {
-  static const specs = {
-    AppThemeId.glass: _glass,
-    AppThemeId.bento: _bento,
-    AppThemeId.paper: _paper,
-    AppThemeId.classic: _classic,
-  };
+  static const specs = {AppThemeId.classic: _classic, AppThemeId.paper: _paper, AppThemeId.bento: _bento};
 
   static const _storeKey = 'app::theme';
 
   /// Меняется — перерисовывается всё приложение (см. MonkeyApp).
-  static final notifier = ValueNotifier<AppThemeId>(AppThemeId.glass);
+  static final notifier = ValueNotifier<AppThemeId>(AppThemeId.classic);
+  static ThemeSpec get spec => specs[notifier.value] ?? _classic;
 
-  static ThemeSpec get spec => specs[notifier.value]!;
-
-  /// Выбор из прошлого запуска. Вызывается после LocalStore.init().
   static void restore() {
     final saved = LocalStore.readMap(_storeKey)?['id'];
-    if(saved==null && LocalStore.activeOwner!=null) {
-      notifier.value=AppThemeId.glass;
-    }
-    for (final id in AppThemeId.values) {
-      if (id.name == saved) notifier.value = id;
-    }
+    notifier.value = specs.keys.firstWhere((id) => id.name == saved, orElse: () => AppThemeId.classic);
   }
 
-  static Future<void> select(AppThemeId id) async {
+  static Future<void> select(AppThemeId value) async {
+    final id = specs.containsKey(value) ? value : AppThemeId.classic;
     if (notifier.value == id) return;
     notifier.value = id;
     await LocalStore.writeMap(_storeKey, {'id': id.name});
@@ -327,24 +271,17 @@ class AppColors {
   /// Мягкая подсветка акцентом: подложка активных элементов.
   static Color goldWash(double alpha) => gold.withValues(alpha: alpha);
 
-  static LinearGradient get goldGradient => LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: _t.accentGradient,
-      );
+  static LinearGradient get goldGradient =>
+      LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: _t.accentGradient);
 
   /// Затемнение (в светлой теме — высветление) поверх кадра, чтобы текст
   /// читался на любой обложке.
   static LinearGradient get scrim => LinearGradient(
-        begin: Alignment.bottomCenter,
-        end: Alignment.topCenter,
-        stops: const [0.0, 0.5, 1.0],
-        colors: [
-          _t.bg.withValues(alpha: 0.95),
-          _t.bg.withValues(alpha: 0.6),
-          _t.bg.withValues(alpha: 0.1),
-        ],
-      );
+    begin: Alignment.bottomCenter,
+    end: Alignment.topCenter,
+    stops: const [0.0, 0.5, 1.0],
+    colors: [_t.bg.withValues(alpha: 0.95), _t.bg.withValues(alpha: 0.6), _t.bg.withValues(alpha: 0.1)],
+  );
 }
 
 /// Скругления — свои у каждой темы: от газетных прямых углов до мягких плиток.
@@ -366,57 +303,55 @@ class AppShadow {
 
   /// Свечение под активной карточкой.
   static List<BoxShadow> glow(Color color) => [
-        BoxShadow(color: color.withValues(alpha: 0.28), blurRadius: 26, offset: const Offset(0, 10)),
-      ];
+    BoxShadow(color: color.withValues(alpha: 0.28), blurRadius: 26, offset: const Offset(0, 10)),
+  ];
 }
 
 /// Стили заголовков и крупных цифр — шрифт и насечка темы.
 class AppText {
   static TextStyle display(double size, {Color? color, double height = 1.05}) => TextStyle(
-        fontFamily: _t.displayFont,
-        fontWeight: _t.displayWeight,
-        fontSize: size,
-        height: height,
-        letterSpacing: size * _t.displayTracking,
-        color: color ?? AppColors.text,
-      );
+    fontFamily: _t.displayFont,
+    fontWeight: _t.displayWeight,
+    fontSize: size,
+    height: height,
+    letterSpacing: size * _t.displayTracking,
+    color: color ?? AppColors.text,
+  );
 
-  /// Цифры: та же гарнитура, цифры одной ширины — суммы не «пляшут».
+  /// Цифры: отдельный набор, цифры одной ширины — суммы не «пляшут».
   static TextStyle number(double size, {Color? color}) => display(size, color: color).copyWith(
-        fontFeatures: const [FontFeature.tabularFigures()],
-      );
+    fontFamily: _t.id == AppThemeId.classic ? 'Manrope' : _t.displayFont,
+    fontWeight: _t.id == AppThemeId.classic ? FontWeight.w800 : _t.displayWeight,
+    fontFeatures: const [FontFeature.tabularFigures()],
+  );
 }
 
 /// Надпись-рубрика над блоком: мелкая, разрежённая, приглушённая.
 TextStyle get kEyebrowStyle => TextStyle(
-      color: _t.eyebrowColor,
-      fontSize: _t.id == AppThemeId.classic ? 10.5 : 11.5,
-      letterSpacing: _t.eyebrowSpacing,
-      fontWeight: _t.id == AppThemeId.bento ? FontWeight.w700 : FontWeight.w600,
-    );
+  color: _t.eyebrowColor,
+  fontSize: _t.id == AppThemeId.classic ? 10.5 : 11.5,
+  letterSpacing: _t.eyebrowSpacing,
+  fontWeight: _t.id == AppThemeId.bento ? FontWeight.w700 : FontWeight.w600,
+);
 
 /// Рамка карточки — по-своему в каждой теме.
 BoxDecoration cardDecoration({bool highlighted = false, bool raised = false}) {
   final t = _t;
   switch (t.cardStyle) {
     case CardStyle.ruled:
-      // Газета: без заливки, линейка сверху. Неравномерная рамка не
-      // сочетается со скруглением, поэтому радиуса нет вовсе.
       return BoxDecoration(
-        color: raised ? t.surface : Colors.transparent,
-        border: Border(
-          top: BorderSide(
-            color: highlighted ? t.accent : t.border,
-            width: highlighted ? 2 : 1,
-          ),
-        ),
+        color: raised ? t.surfaceHigh : t.surface,
+        border: Border.all(color: highlighted ? t.accent : t.border, width: highlighted ? 1.5 : 1),
+        borderRadius: BorderRadius.circular(t.radiusMedium),
       );
     case CardStyle.tile:
       return BoxDecoration(
         color: raised ? t.surfaceHigh : t.surface,
         border: highlighted ? Border.all(color: t.accent, width: 1.5) : null,
         borderRadius: BorderRadius.circular(t.radiusMedium),
-        boxShadow: raised ? AppShadow.card : const [BoxShadow(color: Color(0x0A111318), blurRadius: 2, offset: Offset(0, 1))],
+        boxShadow: raised
+            ? AppShadow.card
+            : const [BoxShadow(color: Color(0x0A111318), blurRadius: 2, offset: Offset(0, 1))],
       );
     case CardStyle.glass:
       return BoxDecoration(
@@ -430,68 +365,17 @@ BoxDecoration cardDecoration({bool highlighted = false, bool raised = false}) {
     case CardStyle.filled:
       return BoxDecoration(
         color: raised ? t.surfaceHigh : t.surface,
-        border: Border.all(
-          color: highlighted ? t.accentDim : t.border,
-          width: highlighted ? 1.5 : 1,
-        ),
+        border: Border.all(color: highlighted ? t.accentDim : t.border, width: highlighted ? 1.5 : 1),
         borderRadius: BorderRadius.circular(t.radiusMedium),
         boxShadow: raised ? AppShadow.card : null,
       );
   }
 }
 
-/// Фон за всем приложением. У «Стекла» — размытые цветные пятна,
-/// у остальных — ровная заливка.
 class AppBackdrop extends StatelessWidget {
   const AppBackdrop({super.key});
-
   @override
-  Widget build(BuildContext context) {
-    final t = _t;
-    if (t.backdrop.isEmpty) return ColoredBox(color: t.bg);
-    final c = t.backdrop;
-    return RepaintBoundary(
-      child: ColoredBox(
-        color: t.bg,
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final w = box.maxWidth;
-            final h = box.maxHeight;
-            Widget blob(double left, double top, double size, Color color, double alpha) => Positioned(
-                  left: left,
-                  top: top,
-                  width: size,
-                  height: size,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: color.withValues(alpha: alpha),
-                    ),
-                  ),
-                );
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 90, sigmaY: 90, tileMode: TileMode.decal),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      blob(w * 0.35, -h * 0.35, w * 0.6, c[0], 0.55),
-                      blob(-w * 0.12, h * 0.35, w * 0.5, c[1], 0.9),
-                      if (c.length > 2) blob(w * 0.72, h * 0.6, w * 0.38, c[2], 0.45),
-                      if (c.length > 3) blob(w * 0.38, h * 0.75, w * 0.3, c[3], 0.8),
-                    ],
-                  ),
-                ),
-                const ColoredBox(color: Color(0x5C0C0614)),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ColoredBox(color: AppColors.bg);
 }
 
 ThemeData buildAppTheme() {
@@ -505,6 +389,15 @@ ThemeData buildAppTheme() {
     onSecondary: t.onAccent,
     surface: t.sheet,
     onSurface: t.text,
+    surfaceContainer: t.surface,
+    surfaceContainerHigh: t.surfaceHigh,
+    surfaceContainerHighest: t.surfaceTop,
+    onSurfaceVariant: t.textDim,
+    outlineVariant: t.border,
+    primaryContainer: Color.alphaBlend(t.accent.withValues(alpha: .15), t.surface),
+    onPrimaryContainer: t.accent,
+    secondaryContainer: t.surfaceHigh,
+    onSecondaryContainer: t.text,
     error: t.red,
     onError: Colors.white,
     outline: t.border,
@@ -525,9 +418,9 @@ ThemeData buildAppTheme() {
   );
 
   OutlineInputBorder inputBorder(Color color) => OutlineInputBorder(
-        borderRadius: BorderRadius.circular(t.radiusSmall),
-        borderSide: BorderSide(color: color),
-      );
+    borderRadius: BorderRadius.circular(t.radiusSmall),
+    borderSide: BorderSide(color: color),
+  );
 
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.radiusPill));
 
@@ -536,15 +429,14 @@ ThemeData buildAppTheme() {
     brightness: t.brightness,
     colorScheme: scheme,
     fontFamily: t.bodyFont,
-    // «Стекло» рисует фон само (AppBackdrop), экраны должны быть прозрачными.
-    scaffoldBackgroundColor: t.backdrop.isEmpty ? t.bg : Colors.transparent,
+    scaffoldBackgroundColor: t.bg,
     canvasColor: t.bg,
     dividerColor: t.border,
     textTheme: textTheme,
     splashFactory: InkSparkle.splashFactory,
 
     appBarTheme: AppBarTheme(
-      backgroundColor: t.backdrop.isEmpty ? t.bg : Colors.transparent,
+      backgroundColor: t.bg,
       foregroundColor: t.text,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
@@ -566,7 +458,7 @@ ThemeData buildAppTheme() {
 
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: dark ? t.bg.withValues(alpha: t.backdrop.isEmpty ? 1 : 0.55) : t.surfaceHigh,
+      fillColor: dark ? t.bg : t.surfaceHigh,
       hintStyle: TextStyle(color: t.textDim, fontSize: 14),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       border: inputBorder(t.border),
@@ -610,9 +502,7 @@ ThemeData buildAppTheme() {
       ),
     ),
 
-    iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(foregroundColor: t.textDim),
-    ),
+    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: t.textDim)),
 
     // Всплывающие поверхности не должны светлеть от tint Material 3.
     dialogTheme: DialogThemeData(
@@ -637,9 +527,7 @@ ThemeData buildAppTheme() {
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: t.sheet,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(t.radiusLarge)),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(t.radiusLarge))),
     ),
 
     dropdownMenuTheme: DropdownMenuThemeData(
@@ -670,10 +558,7 @@ ThemeData buildAppTheme() {
       unselectedLabelTextStyle: TextStyle(color: t.textDim, fontSize: 12),
     ),
 
-    drawerTheme: DrawerThemeData(
-      backgroundColor: t.sheet,
-      surfaceTintColor: Colors.transparent,
-    ),
+    drawerTheme: DrawerThemeData(backgroundColor: t.sheet, surfaceTintColor: Colors.transparent),
 
     progressIndicatorTheme: ProgressIndicatorThemeData(
       color: t.accent,

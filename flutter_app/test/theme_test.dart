@@ -18,6 +18,13 @@ Color over(Color top, Color bottom) => Color.alphaBlend(top, bottom);
 void main() {
   tearDown(() => AppTheme.notifier.value = AppThemeId.glass);
 
+  test('Три оформления V6, старое стекло открывает «Кадр»', () {
+    expect(AppTheme.specs.values.map((s) => s.name), ['Кадр', 'Бумага', 'Пульс']);
+    expect(AppTheme.specs.values.map((s) => s.navStyle).toSet(), hasLength(3));
+    AppTheme.notifier.value = AppThemeId.glass;
+    expect(AppTheme.spec.name, 'Кадр');
+  });
+
   for (final spec in AppTheme.specs.values) {
     group('Тема «${spec.name}»', () {
       setUp(() => AppTheme.notifier.value = spec.id);
@@ -50,7 +57,6 @@ void main() {
       test('тема Material собирается', () {
         final theme = buildAppTheme();
         expect(theme.brightness, spec.brightness);
-        // У «Классики» свой шрифт не задан — Flutter берёт системный.
         if (spec.displayFont != null) {
           expect(theme.textTheme.headlineMedium?.fontFamily, spec.displayFont);
         }

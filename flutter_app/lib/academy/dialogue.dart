@@ -14,6 +14,15 @@ import 'tutor.dart';
 
 part 'dialogue_connect.dart';
 
+Future<TutorGateway?> chooseTutorService(
+  BuildContext context, {
+  required TutorTransport transport,
+  bool singlePhrase = false,
+}) => showDialog<TutorGateway>(
+  context: context,
+  builder: (_) => _Connect(transport: transport, singlePhrase: singlePhrase),
+);
+
 class DialogueScreen extends StatefulWidget {
   const DialogueScreen({
     super.key,
@@ -104,10 +113,7 @@ class _DialogueScreenState extends State<DialogueScreen> {
   }
 
   Future<void> connect() async {
-    final result = await showDialog<TutorGateway>(
-      context: context,
-      builder: (_) => _Connect(transport: widget.transport),
-    );
+    final result = await chooseTutorService(context, transport: widget.transport);
     if (result == null) return;
     if (!mounted) {
       result.close();

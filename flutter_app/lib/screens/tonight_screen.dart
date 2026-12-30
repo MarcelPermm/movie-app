@@ -128,73 +128,113 @@ class _TonightScreenState extends State<TonightScreen> {
   // ─── Вопросы ────────────────────────────────────────────────────────
 
   Widget _buildForm() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-      children: [
-        Text('КАКОЕ НАСТРОЕНИЕ', style: kEyebrowStyle),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: _moods
-              .map(
-                (o) => _Chip(
-                  text: '${o.emoji} ${o.label}',
-                  selected: _mood == o,
-                  onTap: () => setState(() => _mood = _mood == o ? null : o),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 32),
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [AppColors.goldWash(.13), AppColors.surface],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
-              )
-              .toList(),
+                borderRadius: BorderRadius.circular(AppRadius.large),
+                border: Border.all(color: AppColors.border),
+              ),
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.auto_awesome_rounded, size: 17, color: AppColors.gold),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text('ВЫБОР НА ВЕЧЕР', style: kEyebrowStyle.copyWith(color: AppColors.gold)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text('Какое сегодня настроение?', style: AppText.display(28, height: 1.25)),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Выбери настроение или опиши, что хочется посмотреть. Учитываю время и компанию.',
+                    style: TextStyle(color: AppColors.textDim, height: 1.45),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _moods
+                  .map(
+                    (o) => _Chip(
+                      text: '${o.emoji} ${o.label}',
+                      selected: _mood == o,
+                      onTap: () => setState(() => _mood = _mood == o ? null : o),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _extra,
+              decoration: const InputDecoration(
+                hintText: 'Или своими словами: «как Интерстеллар, но короче»',
+                prefixIcon: Icon(Icons.edit_note, size: 20),
+              ),
+              style: TextStyle(color: AppColors.text),
+            ),
+            const SizedBox(height: 24),
+            Text('Сколько времени?', style: AppText.display(21, height: 1.2)),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _times
+                  .map(
+                    (t) => _Chip(text: t.label, selected: _time == t, onTap: () => setState(() => _time = t)),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 24),
+            Text('С кем смотришь?', style: AppText.display(21, height: 1.2)),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _company
+                  .map(
+                    (o) => _Chip(
+                      text: '${o.emoji} ${o.label}',
+                      selected: _with == o,
+                      onTap: () => setState(() => _with = o),
+                    ),
+                  )
+                  .toList(),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 20),
+              Text(_error!, style: TextStyle(color: AppColors.red, fontSize: 13)),
+            ],
+            const SizedBox(height: 28),
+            SizedBox(
+              height: 50,
+              child: FilledButton.icon(
+                onPressed: _run,
+                icon: const Icon(Icons.auto_awesome_rounded, size: 19),
+                label: const Text('Подобрать', style: TextStyle(fontSize: 16)),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _extra,
-          decoration: const InputDecoration(
-            hintText: 'Или своими словами: «как Интерстеллар, но короче»',
-            prefixIcon: Icon(Icons.edit_note, size: 20),
-          ),
-          style: TextStyle(color: AppColors.text),
-        ),
-        const SizedBox(height: 24),
-        Text('СКОЛЬКО ВРЕМЕНИ', style: kEyebrowStyle),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: _times
-              .map((t) => _Chip(text: t.label, selected: _time == t, onTap: () => setState(() => _time = t)))
-              .toList(),
-        ),
-        const SizedBox(height: 24),
-        Text('С КЕМ СМОТРИШЬ', style: kEyebrowStyle),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: _company
-              .map(
-                (o) => _Chip(
-                  text: '${o.emoji} ${o.label}',
-                  selected: _with == o,
-                  onTap: () => setState(() => _with = o),
-                ),
-              )
-              .toList(),
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 20),
-          Text(_error!, style: TextStyle(color: AppColors.red, fontSize: 13)),
-        ],
-        const SizedBox(height: 28),
-        SizedBox(
-          height: 50,
-          child: FilledButton.icon(
-            onPressed: _run,
-            icon: const Text('✦', style: TextStyle(fontSize: 16)),
-            label: const Text('Подобрать', style: TextStyle(fontSize: 16)),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -312,23 +352,28 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          gradient: selected ? AppColors.goldGradient : null,
-          color: selected ? null : AppColors.surface,
-          border: Border.all(color: selected ? Colors.transparent : AppColors.border),
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-        ),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: selected ? AppColors.bg : AppColors.text,
-            fontSize: 13.5,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: selected ? AppColors.goldGradient : null,
+            color: selected ? null : AppColors.surface,
+            border: Border.all(color: selected ? Colors.transparent : AppColors.border),
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              color: selected ? AppColors.onGold : AppColors.text,
+              fontSize: 13.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            ),
           ),
         ),
       ),

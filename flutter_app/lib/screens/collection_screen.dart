@@ -59,11 +59,9 @@ class _CollectionScreenState extends State<CollectionScreen> {
           children: [
             Text(
               widget.title,
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.display(20, height: 1.2),
             ),
             Text(
               '${movies.length} из ${widget.movies.length}',
@@ -100,12 +98,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         imageUrl: movie.posterUrl,
                         badge: movie.rating,
                         seen: movie.isWatched,
-                        hoverAction: Icons.play_arrow_rounded,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => MovieDetailScreen(movie: movie),
-                          ),
-                        ),
+                        hoverAction: Icons.info_outline_rounded,
+                        onTap: () => Navigator.of(
+                          context,
+                        ).push(MaterialPageRoute(builder: (_) => MovieDetailScreen(movie: movie))),
                         onLongPress: () => _showActions(movie),
                       );
                     },

@@ -180,11 +180,12 @@ async def observe_changes(request: Request, call_next):
     path = request.url.path
     # Flutter uses stable filenames even for a new release. Let browsers
     # revalidate the shell and manifests with ETag instead of mixing versions.
-    if request.method in {"GET", "HEAD"} and path in {
+    if request.method in {"GET", "HEAD"} and (path in {
         "/monkey/", "/monkey/index.html", "/monkey/flutter_bootstrap.js",
         "/monkey/main.dart.js", "/monkey/assets/AssetManifest.bin.json",
         "/monkey/assets/AssetManifest.bin", "/monkey/assets/FontManifest.json",
-    }:
+        "/monkey/version.json", "/monkey/flutter.js",
+    } or (path.startswith("/monkey/assets/assets/atlas/") and path.endswith(".webp"))):
         result.headers["Cache-Control"] = "no-cache"
     if (request.method not in {'PUT', 'POST', 'PATCH', 'DELETE'} or result.status_code >= 300
             or path.startswith(('/budget/cloud', '/budget/parse-statement'))):

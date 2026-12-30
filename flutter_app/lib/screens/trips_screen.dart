@@ -31,6 +31,7 @@ class _TripsScreenState extends State<TripsScreen> {
 
   TripPhase? _phase;
   String _search = '';
+  bool _hideMoney = false;
   int? _year;
 
   @override
@@ -70,6 +71,7 @@ class _TripsScreenState extends State<TripsScreen> {
         key: ValueKey(trip.id),
         schedule: item,
         featured: featured,
+        hideMoney: _hideMoney,
         children: repo.citiesOf(trip.id),
         actualCents: repo.actualCentsOf(trip),
         planned: repo.plannedOf(trip),
@@ -136,15 +138,25 @@ class _TripsScreenState extends State<TripsScreen> {
                           spacing: 6,
                           runSpacing: 4,
                           children: [
+                            IconButton(
+                              tooltip: _hideMoney ? 'Показать суммы' : 'Скрыть суммы',
+                              icon: Icon(
+                                _hideMoney ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                size: 20,
+                              ),
+                              onPressed: () => setState(() => _hideMoney = !_hideMoney),
+                            ),
                             for (final filter in filters.entries)
                               Semantics(
                                 selected: phase == filter.key,
                                 child: TextButton(
                                   style: TextButton.styleFrom(
-                                    foregroundColor: filter.key == phase ? AppColors.text : AppColors.textDim,
-                                    backgroundColor: filter.key == phase ? AppColors.surfaceTop : null,
+                                    foregroundColor: filter.key == phase ? AppColors.onGold : AppColors.textDim,
+                                    backgroundColor: filter.key == phase ? AppColors.gold : AppColors.surface,
                                     minimumSize: const Size(0, 38),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                                    ),
                                     padding: EdgeInsets.symmetric(horizontal: wide ? 18 : 10, vertical: 8),
                                   ),
                                   onPressed: () => setState(() => _phase = filter.key),
@@ -340,6 +352,7 @@ class _TripCard extends StatelessWidget {
   final TripSchedule schedule;
   final List<Trip> children;
   final bool featured;
+  final bool hideMoney;
   final int actualCents;
   final int planned;
   final void Function(Trip) onOpen;
@@ -352,6 +365,7 @@ class _TripCard extends StatelessWidget {
     required this.schedule,
     required this.children,
     required this.featured,
+    required this.hideMoney,
     required this.actualCents,
     required this.planned,
     required this.onOpen,
@@ -386,6 +400,7 @@ class _TripCard extends StatelessWidget {
           actualCents: actualCents,
           planned: planned,
           openable: true,
+          hideMoney: hideMoney,
         ),
       );
     }
@@ -449,8 +464,10 @@ class _TripCard extends StatelessWidget {
                   style: TextStyle(color: AppColors.textDim, fontSize: 13),
                 ),
               ),
-            const SizedBox(height: 20),
-            TripBudget(actualCents: actualCents, planned: planned, compact: true),
+            if (!hideMoney) ...[
+              const SizedBox(height: 20),
+              TripBudget(actualCents: actualCents, planned: planned, compact: true),
+            ],
           ],
         ),
       ),
@@ -650,7 +667,9 @@ class _TripDialogState extends State<_TripDialog> {
                 OutlinedButton.icon(
                   onPressed: _pickRange,
                   icon: const Icon(Icons.date_range_outlined, size: 18),
-                  label: Text(_start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}'),
+                  label: Text(
+                    _start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}',
+                  ),
                 ),
                 const SizedBox(height: 16),
                 TextField(
@@ -662,7 +681,10 @@ class _TripDialogState extends State<_TripDialog> {
                 ),
               ] else ...[
                 const SizedBox(height: 16),
-                Text('Даты и бюджет складываются из поездок по городам.', style: TextStyle(color: AppColors.textDim)),
+                Text(
+                  'Даты и бюджет складываются из поездок по городам.',
+                  style: TextStyle(color: AppColors.textDim),
+                ),
               ],
             ],
           ),

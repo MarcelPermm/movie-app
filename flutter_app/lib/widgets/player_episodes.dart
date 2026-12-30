@@ -171,7 +171,7 @@ class _PlayerEpisodesState extends State<PlayerEpisodes> {
                             'Сезон $_season',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppText.display(21, color: Colors.white, height: 1.2),
+                            style: AppText.display(21, height: 1.2),
                           ),
                         ),
                         if (seasons.length > 1) const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
@@ -218,7 +218,7 @@ class _PlayerEpisodesState extends State<PlayerEpisodes> {
                     child: LinearProgressIndicator(
                       value: count / rows.length,
                       color: accent,
-                      backgroundColor: Colors.white12,
+                      backgroundColor: AppColors.border,
                       minHeight: 3,
                       borderRadius: BorderRadius.circular(2),
                     ),
@@ -230,7 +230,7 @@ class _PlayerEpisodesState extends State<PlayerEpisodes> {
                       '$count из ${rows.length} просмотрено',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      style: TextStyle(fontSize: 12, color: AppColors.textDim),
                     ),
                   ),
                 ],
@@ -319,7 +319,7 @@ class _EpisodeRow extends StatelessWidget {
     final fallback = Center(
       child: Text(
         episode.episodeNumber.toString().padLeft(2, '0'),
-        style: AppText.number(23, color: Colors.white38),
+        style: AppText.number(23, color: AppColors.textDim),
       ),
     );
     return Padding(
@@ -341,15 +341,19 @@ class _EpisodeRow extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      const ColoredBox(color: Colors.white10),
+                      ColoredBox(color: AppColors.surfaceHigh),
                       if (still != null)
                         NetImage(imageUrl: still, aspect: 16 / 9, errorWidget: (_, _, _) => fallback)
                       else if (!current)
                         fallback,
                       if (current)
                         ColoredBox(
-                          color: Colors.black38,
-                          child: Icon(Icons.equalizer_rounded, color: accent, size: 27),
+                          color: Colors.black45,
+                          child: Icon(
+                            Icons.equalizer_rounded,
+                            color: AppTheme.spec.isDark ? accent : Colors.white,
+                            size: 27,
+                          ),
                         ),
                     ],
                   ),
@@ -366,7 +370,7 @@ class _EpisodeRow extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: current ? accent : Colors.white,
+                        color: current ? accent : AppColors.text,
                         fontSize: 14,
                         height: 1.22,
                         fontWeight: FontWeight.w600,
@@ -378,7 +382,7 @@ class _EpisodeRow extends StatelessWidget {
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white70, fontSize: 12),
+                        style: TextStyle(color: AppColors.textDim, fontSize: 12),
                       ),
                     ],
                   ],
@@ -390,7 +394,7 @@ class _EpisodeRow extends StatelessWidget {
                 icon: Icon(
                   watched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
                   size: 21,
-                  color: watched ? accent : Colors.white38,
+                  color: watched ? accent : AppColors.textDim,
                 ),
               ),
             ],

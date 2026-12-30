@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../games/games_screen.dart';
+import '../adventures/adventure_hub.dart';
 import '../academy/academy_screen.dart';
 import '../theme.dart';
 import '../diary/diary_screen.dart';
@@ -57,9 +58,25 @@ class _MoreItem {
 /// «Ещё»: всё, что не поместилось в нижнюю панель.
 class MoreScreen extends StatelessWidget {
   final ValueChanged<String>? onOpen;
-  const MoreScreen({super.key, this.onOpen});
+  final Widget? profile;
+  final VoidCallback? onSearch;
+  const MoreScreen({super.key, this.onOpen, this.profile, this.onSearch});
 
   static final _items = [
+    _MoreItem(Icons.sports_esports_outlined, 'Игры', 'Одному или в компании', () => sectionRoute(const GamesScreen())),
+    _MoreItem(
+      Icons.account_balance_wallet_outlined,
+      'Бюджет',
+      'Траты и лимиты',
+      () => sectionRoute(const BudgetScreen()),
+    ),
+    _MoreItem(Icons.flight_takeoff_rounded, 'Поездки', 'Маршрут и расходы', () => sectionRoute(const TripsScreen())),
+    _MoreItem(
+      Icons.explore_outlined,
+      'Приключения',
+      'Шесть интерактивных историй',
+      () => sectionRoute(const AdventureHub()),
+    ),
     _MoreItem(Icons.movie_outlined, 'Кино', 'Просмотр и списки', () => sectionRoute(const MoviesScreen())),
     _MoreItem(Icons.menu_book_outlined, 'Книги', 'Чтение и дневник', () => sectionRoute(const BooksScreen())),
     if (!kIsWeb)
@@ -82,7 +99,12 @@ class MoreScreen extends StatelessWidget {
       'На день и цели недели, личное и работа',
       () => sectionRoute(const TasksScreen()),
     ),
-    _MoreItem(Icons.auto_stories_outlined, 'Дневник', 'Настроение, записи и итоги недели', () => sectionRoute(const DiaryScreen())),
+    _MoreItem(
+      Icons.auto_stories_outlined,
+      'Дневник',
+      'Настроение, записи и итоги недели',
+      () => sectionRoute(const DiaryScreen()),
+    ),
     _MoreItem(Icons.menu_book_outlined, 'Тетрадь', 'Заметки и списки', () => sectionRoute(const NotebookScreen())),
     _MoreItem(Icons.flag_outlined, 'Цели', 'На неделю, месяц и год', () => sectionRoute(const GoalsScreen())),
     _MoreItem(
@@ -95,154 +117,248 @@ class MoreScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pins = Organizer.pins(Organizer.data);
-    final items = _items.where((i) => !pins.contains(i.title)).toList();
-    final year = DateTime.now().month == 1 ? DateTime.now().year - 1 : DateTime.now().year;
+    final now = DateTime.now();
+    final year = now.month == 1 ? now.year - 1 : now.year;
+    return ListenableBuilder(
+      listenable: Organizer.watch,
+      builder: (context, _) {
+        final pinned = Organizer.pins(Organizer.data);
+        return LayoutBuilder(
+          builder: (context, box) {
+            final wide = box.maxWidth >= 850;
+            final gap = wide ? 30.0 : 16.0;
+            Widget group(String title, List<String> names) {
+              final items = [
+                for (final n in names)
+                  for (final item in _items)
+                    if (n == item.title && (wide || !pinned.contains(n))) item,
+              ];
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 23),
+                  Text(title, style: AppText.display(wide ? 23 : 20, height: 1.3)),
+                  const SizedBox(height: 10),
+                  Material(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.medium),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        for (final item in items) ...[
+                          if (item != items.first) const Divider(indent: 52),
+                          ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                            leading: Icon(item.icon, color: AppColors.gold),
+                            horizontalTitleGap: 10,
+                            title: Text(
+                              item.title,
+                              style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(item.subtitle, style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
+                            trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textDim, size: 18),
+                            onTap: () {
+                              if (onOpen == null || item.title == 'Загрузки') {
+                                Navigator.of(context).push(item.route());
+                              } else {
+                                onOpen!(item.title == 'Обзор кино' ? 'Обзор' : item.title);
+                              }
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _Feature(
-                icon: Icons.local_movies_outlined,
-                title: 'На вечер',
-                colors: featureColors(FeatureTone.tonight),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TonightScreen())),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _Feature(
-                icon: Icons.auto_awesome_rounded,
-                title: 'Итоги $year',
-                colors: featureColors(FeatureTone.wrapped),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WrappedScreen(year: year))),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        ListTile(
-          leading: const Icon(Icons.tune),
-          title: const Text('Главная и меню'),
-          subtitle: Text(pins.join(' · ')),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => customizeHome(context),
-        ),
-        if (!pins.contains('Игры'))
-          // Игры — крупно: их открывают в дороге одной рукой, искать в списке
-          // неудобно.
-          _Feature(
-            icon: Icons.casino_outlined,
-            title: 'Игры · одному или в компании',
-            colors: const [Color(0xFF3E8BFF), Color(0xFF8E7CFF)],
-            onTap: () {
-              if (onOpen != null) {
-                onOpen!('Игры');
-              } else {
-                Navigator.of(context).push(sectionRoute(const GamesScreen()));
-              }
-            },
-          ),
-        const SizedBox(height: 16),
-        Ink(
-          decoration: cardDecoration(),
-          child: Column(
-            children: [
-              for (var i = 0; i < items.length; i++) ...[
-                if (i > 0) const Divider(height: 1, indent: 56),
-                ListTile(
-                  leading: Icon(items[i].icon, color: AppColors.gold),
-                  title: Text(items[i].title, style: TextStyle(color: AppColors.text)),
-                  subtitle: Text(items[i].subtitle, style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
-                  trailing: Icon(Icons.chevron_right, color: AppColors.textDim),
-                  onTap: () {
-                    if (onOpen == null || items[i].title == 'Загрузки') {
-                      Navigator.of(context).push(items[i].route());
-                    } else {
-                      onOpen!(items[i].title == 'Обзор кино' ? 'Обзор' : items[i].title);
-                    }
-                  },
+            final day = group('Мой день', ['Дневник', 'Задачи', 'Тетрадь', 'Цели']);
+            final plan = group('Планы', ['Бюджет', 'Поездки', 'Желания']);
+            final personal = group('Для себя', [
+              'Кино',
+              'Языки',
+              'Книги',
+              'Игры',
+              'Приключения',
+              'Обзор кино',
+              'Загрузки',
+            ]);
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1200),
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(gap, gap, gap, 44),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(child: Text('Все разделы', style: AppText.display(wide ? 38 : 26, height: 1.2))),
+                          if (onSearch != null)
+                            IconButton(tooltip: 'Найти раздел', icon: const Icon(Icons.search), onPressed: onSearch),
+                          if (!wide && profile != null) profile!,
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      Text('ОФОРМЛЕНИЕ', style: kEyebrowStyle),
+                      const SizedBox(height: 9),
+                      const ThemePicker(),
+                      const SizedBox(height: 6),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.tune_rounded),
+                        title: const Text('Главная и меню'),
+                        subtitle: Text(pinned.join('  ·  ')),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => customizeHome(context),
+                      ),
+                      if (wide)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: Column(children: [day, plan])),
+                            const SizedBox(width: 20),
+                            Expanded(child: personal),
+                          ],
+                        )
+                      else ...[
+                        day,
+                        plan,
+                        personal,
+                      ],
+                      const SizedBox(height: 22),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: _Feature(
+                              icon: Icons.local_movies_outlined,
+                              title: 'На вечер',
+                              colors: featureColors(FeatureTone.tonight),
+                              onTap: () =>
+                                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TonightScreen())),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _Feature(
+                              icon: Icons.auto_awesome_rounded,
+                              title: 'Итоги $year',
+                              colors: featureColors(FeatureTone.wrapped),
+                              onTap: () => Navigator.of(
+                                context,
+                              ).push(MaterialPageRoute(builder: (_) => WrappedScreen(year: year))),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 22),
-        Text('ТЕМА', style: kEyebrowStyle),
-        const SizedBox(height: 10),
-        const ThemePicker(),
-      ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
 
-/// Выбор темы: карточки с названием, описанием и образцом цветов.
 class ThemePicker extends StatelessWidget {
   const ThemePicker({super.key});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<AppThemeId>(
+    valueListenable: AppTheme.notifier,
+    builder: (context, _, _) => LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth > 670;
+        return Row(
+          children: [
+            for (final t in AppTheme.specs.values) ...[
+              if (t != AppTheme.specs.values.first) SizedBox(width: wide ? 14 : 7),
+              Expanded(child: _Swatch(t, wide)),
+            ],
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class _Swatch extends StatelessWidget {
+  final ThemeSpec spec;
+  final bool wide;
+  const _Swatch(this.spec, this.wide);
 
   @override
   Widget build(BuildContext context) {
-    final current = AppTheme.notifier.value;
-    return Column(
-      children: [
-        for (final spec in AppTheme.specs.values)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(AppRadius.medium),
-              onTap: () => AppTheme.select(spec.id),
-              child: Ink(
-                padding: const EdgeInsets.all(12),
-                decoration: cardDecoration(highlighted: spec.id == current),
-                child: Row(
-                  children: [
-                    // Образец: фон, поверхность и акцент самой темы.
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: spec.bg,
-                        borderRadius: BorderRadius.circular(spec.radiusSmall),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      padding: const EdgeInsets.all(8),
-                      child: Row(
-                        children: [
-                          Expanded(child: ColoredBox(color: spec.text)),
-                          const SizedBox(width: 4),
-                          Expanded(child: ColoredBox(color: spec.accent)),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            spec.name,
-                            style: TextStyle(
-                              color: AppColors.text,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              fontFamily: spec.displayFont,
-                            ),
+    final t = spec;
+    final selected = AppTheme.spec.id == t.id;
+    final radius = BorderRadius.circular(t.radiusMedium);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Tooltip(
+        message: t.hint,
+        child: Material(
+          color: t.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: BorderSide(color: selected ? AppColors.gold : AppColors.border, width: selected ? 2 : 1),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => AppTheme.select(t.id),
+            child: Padding(
+              padding: EdgeInsets.all(wide ? 18 : 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      for (final color in [t.accent, t.green, t.surfaceTop])
+                        Container(
+                          width: wide ? 14 : 10,
+                          height: wide ? 14 : 10,
+                          margin: const EdgeInsets.only(right: 3),
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(t.radiusSmall / 2),
                           ),
-                          const SizedBox(height: 2),
-                          Text(spec.hint, style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
-                        ],
+                        ),
+                      const Spacer(),
+                      Icon(
+                        selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                        color: selected ? t.accent : t.textDim,
+                        size: 18,
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: wide ? 28 : 16),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      t.name,
+                      style: TextStyle(
+                        color: t.text,
+                        fontFamily: t.displayFont,
+                        fontSize: wide ? 26 : 17,
+                        fontWeight: t.displayWeight,
                       ),
                     ),
-                    if (spec.id == current) Icon(Icons.check_circle, color: AppColors.gold, size: 22),
-                  ],
-                ),
+                  ),
+                  if (wide)
+                    Text(
+                      t.hint,
+                      style: TextStyle(fontFamily: t.bodyFont, color: t.textDim, fontSize: 13),
+                    ),
+                ],
               ),
             ),
           ),
-      ],
+        ),
+      ),
     );
   }
 }
@@ -313,7 +429,7 @@ class _Feature extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Icon(icon, size: 27, color: Colors.white),
+              Icon(icon, size: 27, color: featureForeground(colors)),
               const SizedBox(height: 6),
               Text(title, style: AppText.display(16, color: featureForeground(colors))),
             ],

@@ -65,78 +65,89 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(title: Text(_book.title, style: const TextStyle(fontSize: 16))),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-        children: [
-          _buildHeader(myRating),
-          const SizedBox(height: 18),
-          _buildActions(isRead, inWishlist, myRating),
-          const SizedBox(height: 12),
-          ReadingCard(book: _book),
-          if (_book.description.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            const _Label('Описание'),
-            const SizedBox(height: 8),
-            Text(_book.description, style: TextStyle(color: AppColors.text, fontSize: 13.5, height: 1.6)),
-          ],
-          if (_book.genres.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            const _Label('Жанры'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 7,
-              runSpacing: 7,
-              children: _book.genres
-                  .map(
-                    (g) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        border: Border.all(color: AppColors.border),
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+            children: [
+              _buildHeader(myRating),
+              const SizedBox(height: 18),
+              _buildActions(isRead, inWishlist, myRating),
+              const SizedBox(height: 12),
+              ReadingCard(book: _book),
+              if (_book.description.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                const _Label('Описание'),
+                const SizedBox(height: 8),
+                Text(_book.description, style: TextStyle(color: AppColors.text, fontSize: 13.5, height: 1.6)),
+              ],
+              if (_book.genres.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                const _Label('Жанры'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 7,
+                  children: _book.genres
+                      .map(
+                        (g) => Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                          ),
+                          child: Text(g, style: TextStyle(color: AppColors.textDim, fontSize: 11.5)),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 16),
+                Text(_error!, style: TextStyle(color: AppColors.red, fontSize: 12)),
+              ],
+              if (_similar.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                const _Label('Похожие книги'),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 210,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _similar.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 11),
+                    itemBuilder: (context, i) => SizedBox(
+                      width: 105,
+                      child: PosterCard(
+                        title: _similar[i].title,
+                        subtitle: _similar[i].author,
+                        imageUrl: _similar[i].coverUrl,
+                        fallbackEmoji: '📖',
+                        onTap: () => Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(builder: (_) => BookDetailScreen(book: _similar[i])),
+                        ),
                       ),
-                      child: Text(g, style: TextStyle(color: AppColors.textDim, fontSize: 11.5)),
                     ),
-                  )
-                  .toList(),
-            ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 16),
-            Text(_error!, style: TextStyle(color: AppColors.red, fontSize: 12)),
-          ],
-          if (_similar.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            const _Label('Похожие книги'),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 210,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _similar.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 11),
-                itemBuilder: (context, i) => SizedBox(
-                  width: 105,
-                  child: PosterCard(
-                    title: _similar[i].title,
-                    subtitle: _similar[i].author,
-                    imageUrl: _similar[i].coverUrl,
-                    fallbackEmoji: '📖',
-                    onTap: () => Navigator.of(
-                      context,
-                    ).pushReplacement(MaterialPageRoute(builder: (_) => BookDetailScreen(book: _similar[i]))),
                   ),
                 ),
-              ),
-            ),
-          ],
-        ],
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
 
   Widget _buildHeader(int? myRating) {
     final community = _book.communityRating;
+    final width = MediaQuery.sizeOf(context).width;
+    final coverWidth = width >= 720
+        ? 154.0
+        : width < 380
+        ? 88.0
+        : 112.0;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -144,13 +155,13 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
         ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.medium),
           child: SizedBox(
-            width: 118,
-            height: 176,
+            width: coverWidth,
+            height: coverWidth * 1.5,
             child: _book.coverUrl == null
                 ? Container(
                     color: AppColors.surface,
                     alignment: Alignment.center,
-                    child: const Text('📖', style: TextStyle(fontSize: 34)),
+                    child: Icon(Icons.auto_stories_rounded, color: AppColors.gold, size: 34),
                   )
                 : CachedNetworkImage(
                     imageUrl: _book.coverUrl!,
@@ -165,15 +176,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                _book.title,
-                style: TextStyle(
-                  color: AppColors.text,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  height: 1.2,
-                ),
-              ),
+              Text(_book.title, style: AppText.display(width >= 720 ? 32 : 22, height: 1.2)),
               if (_book.author != null) ...[
                 const SizedBox(height: 5),
                 Text(_book.author!, style: TextStyle(color: AppColors.gold, fontSize: 13.5)),
@@ -183,10 +186,12 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                 spacing: 12,
                 runSpacing: 4,
                 children: [
-                  if (_book.year.isNotEmpty) _meta('📅', _book.year),
-                  if (_book.pageCount != null && _book.pageCount! > 0) _meta('📄', '${_book.pageCount} с.'),
-                  if (community != null) _meta('★', '${community.toStringAsFixed(1)} на Google Books'),
-                  if (myRating != null) _meta('🏅', 'моя оценка $myRating'),
+                  if (_book.year.isNotEmpty) _meta(Icons.calendar_today_outlined, _book.year),
+                  if (_book.pageCount != null && _book.pageCount! > 0)
+                    _meta(Icons.menu_book_rounded, '${_book.pageCount} с.'),
+                  if (community != null)
+                    _meta(Icons.star_rounded, '${community.toStringAsFixed(1)} на Google Books'),
+                  if (myRating != null) _meta(Icons.workspace_premium_outlined, 'моя оценка $myRating'),
                 ],
               ),
               if (_book.publisher != null) ...[
@@ -200,12 +205,14 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     );
   }
 
-  Widget _meta(String icon, String text) => Row(
+  Widget _meta(IconData icon, String text) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Text(icon, style: const TextStyle(fontSize: 11)),
+      Icon(icon, color: AppColors.gold, size: 15),
       const SizedBox(width: 4),
-      Text(text, style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+      Flexible(
+        child: Text(text, style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+      ),
     ],
   );
 

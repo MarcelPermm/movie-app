@@ -19,6 +19,7 @@ import 'play.dart';
 import 'play_round.dart';
 import 'progress.dart';
 import 'speech.dart';
+import '../adventures/call.dart';
 import 'topic_words.dart';
 
 part 'route.dart';
@@ -31,8 +32,7 @@ const _amber = Color(0xffffcd7d);
 const _night = Color(0xff241931);
 const _gutter = SizedBox(height: 16);
 const _space = SizedBox(width: 10);
-Duration _speed(BuildContext context) =>
-    Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 190);
+Duration _speed(BuildContext context) => Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 190);
 TextStyle _sub([double size = 14]) => TextStyle(fontSize: size, color: AppColors.textDim, height: 1.38);
 Widget _panel(Widget child, {double pad = 20}) => Material(
   type: MaterialType.transparency,
@@ -51,8 +51,7 @@ Future<void> _launch(BuildContext context, Academy academy, int index, {List<int
           level: academy.level,
           index: i,
           accessory: academy.accessory,
-          hasNext: () =>
-              plan == null ? academy.done < lessonCount : plan.any((n) => academy.score(n) == null),
+          hasNext: () => plan == null ? academy.done < lessonCount : plan.any((n) => academy.score(n) == null),
           onCorrected: academy.corrected,
           chapterDone: () => academy.chapterCount(i ~/ lessonsPerChapter) == lessonsPerChapter,
           startStep: start.step,
@@ -64,9 +63,7 @@ Future<void> _launch(BuildContext context, Academy academy, int index, {List<int
       ),
     );
     if (next != true || academy.done >= lessonCount) break;
-    final nextIndex = plan == null
-        ? academy.position
-        : plan.where((n) => academy.score(n) == null).firstOrNull;
+    final nextIndex = plan == null ? academy.position : plan.where((n) => academy.score(n) == null).firstOrNull;
     if (nextIndex == null) break;
     index = nextIndex;
   }
@@ -140,10 +137,7 @@ class AcademyToday extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '${a.language.title} · ${a.level.code}',
-                            style: AppText.display(16, height: 1.25),
-                          ),
+                          Text('${a.language.title} · ${a.level.code}', style: AppText.display(16, height: 1.25)),
                           Text(status, style: _sub(13)),
                         ],
                       ),
@@ -241,10 +235,7 @@ class _AcademyScreenState extends State<AcademyScreen> {
                                   const SizedBox(height: 5),
                                   Text(l.description, style: _sub()),
                                   if (a.count(l) > 0)
-                                    Text(
-                                      'Пройдено ${a.count(l)} из 60',
-                                      style: TextStyle(color: AppColors.gold),
-                                    ),
+                                    Text('Пройдено ${a.count(l)} из 60', style: TextStyle(color: AppColors.gold)),
                                 ],
                               ),
                             ),
@@ -286,6 +277,35 @@ class _AcademyScreenState extends State<AcademyScreen> {
               : box.maxWidth > 1180
               ? 40.0
               : 26.0;
+          final practice = Wrap(
+            spacing: 9,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12)),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => DialogueScreen(
+                      language: a.language,
+                      level: a.level,
+                      chapter: a.position ~/ lessonsPerChapter,
+                      accessory: a.accessory,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.forum_outlined, size: 19),
+                label: const Text('Диалоги'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12)),
+                onPressed: () =>
+                    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CallScreen())),
+                icon: const Icon(Icons.phone_in_talk_outlined, size: 18),
+                label: const Text('Звонок'),
+              ),
+            ],
+          );
           final controls = Wrap(
             spacing: 10,
             runSpacing: 10,
@@ -293,7 +313,7 @@ class _AcademyScreenState extends State<AcademyScreen> {
             children: [
               Material(
                 color: AppColors.surface,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppRadius.medium),
                 child: Padding(
                   padding: const EdgeInsets.all(4),
                   child: Row(
@@ -307,7 +327,7 @@ class _AcademyScreenState extends State<AcademyScreen> {
                           button: true,
                           onTap: () => a.selectLanguage(lang),
                           child: InkWell(
-                            borderRadius: BorderRadius.circular(11),
+                            borderRadius: BorderRadius.circular(AppRadius.small),
                             onTap: () => a.selectLanguage(lang),
                             child: AnimatedContainer(
                               duration: _speed(context),
@@ -315,7 +335,7 @@ class _AcademyScreenState extends State<AcademyScreen> {
                               padding: EdgeInsets.symmetric(horizontal: small ? 13 : 17, vertical: 9),
                               decoration: BoxDecoration(
                                 color: a.language == lang ? AppColors.gold : Colors.transparent,
-                                borderRadius: BorderRadius.circular(11),
+                                borderRadius: BorderRadius.circular(AppRadius.small),
                               ),
                               child: Text(
                                 box.maxWidth < 520 ? lang.name.toUpperCase() : lang.title,
@@ -359,128 +379,151 @@ class _AcademyScreenState extends State<AcademyScreen> {
               child: SingleChildScrollView(
                 controller: _scroll,
                 padding: EdgeInsets.fromLTRB(inset, small ? 10 : 28, inset, 46),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: 20,
-                    runSpacing: 12,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 10,
-                        runSpacing: 8,
-                        children: [
-                          Text('Языки', style: AppText.display(small ? 29 : 36, height: 1.2)),
-                          FilledButton.tonalIcon(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => DialogueScreen(
-                                  language: a.language,
-                                  level: a.level,
-                                  chapter: a.position ~/ lessonsPerChapter,
-                                  accessory: a.accessory,
-                                ),
-                              ),
-                            ),
-                            icon: const Icon(Icons.forum_outlined, size: 19),
-                            label: const Text('Диалоги'),
-                          ),
-                        ],
-                      ),
-                      controls,
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(color: AppColors.border)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      spacing: small ? 6 : 20,
+                      runSpacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            Text('Языки', style: AppText.display(small ? 29 : 38, height: 1.2)),
+                            if (!small) practice,
+                          ],
+                        ),
+                        controls,
+                      ],
                     ),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final (i, text) in const [(0,'Курс'), (3,'Все темы'), (4,'Рассказы'), (1,'Словарь'), (2,'Прогресс')])
-                            Padding(
-                              padding: EdgeInsets.only(right: small ? 16 : 28),
-                              child: Semantics(
-                                selected: (section == 5 ? 3 : section) == i,
-                                child: InkWell(
-                                  onTap: () => go(i),
-                                  child: AnimatedContainer(
-                                    duration: _speed(context),
-                                    curve: Curves.easeOutCubic,
-                                    decoration: BoxDecoration(
-                                      border: Border(
-                                        bottom: BorderSide(
-                                          color: i == (section == 5 ? 3 : section) ? AppColors.gold : Colors.transparent,
-                                          width: 3,
+                    SizedBox(height: small ? 4 : 12),
+                    if (AppTheme.spec.id == AppThemeId.paper) Divider(color: AppColors.text, thickness: 1.5),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(bottom: BorderSide(color: AppColors.border)),
+                      ),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final (i, text) in const [
+                              (0, 'Курс'),
+                              (3, 'Все темы'),
+                              (4, 'Рассказы'),
+                              (1, 'Словарь'),
+                              (2, 'Прогресс'),
+                            ])
+                              Padding(
+                                padding: EdgeInsets.only(right: small ? 16 : 28),
+                                child: Semantics(
+                                  selected: (section == 5 ? 3 : section) == i,
+                                  child: InkWell(
+                                    onTap: () => go(i),
+                                    child: AnimatedContainer(
+                                      duration: _speed(context),
+                                      curve: Curves.easeOutCubic,
+                                      decoration: BoxDecoration(
+                                        border: Border(
+                                          bottom: BorderSide(
+                                            color: i == (section == 5 ? 3 : section)
+                                                ? AppColors.gold
+                                                : Colors.transparent,
+                                            width: 3,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(vertical: 13),
-                                    child: Row(
-                                      children: [
-                                        Text(
-                                          text,
-                                          style: TextStyle(
-                                            color: i == (section == 5 ? 3 : section) ? AppColors.gold : AppColors.textDim,
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: small ? 15 : 16,
+                                      padding: const EdgeInsets.symmetric(vertical: 13),
+                                      child: Row(
+                                        children: [
+                                          if (!small) ...[
+                                            Icon(
+                                              const [
+                                                Icons.route_outlined,
+                                                Icons.book_outlined,
+                                                Icons.insights_outlined,
+                                                Icons.grid_view_rounded,
+                                                Icons.auto_stories_outlined,
+                                              ][i],
+                                              color: i == (section == 5 ? 3 : section)
+                                                  ? AppColors.gold
+                                                  : AppColors.textDim,
+                                              size: 17,
+                                            ),
+                                            const SizedBox(width: 7),
+                                          ],
+                                          Text(
+                                            text,
+                                            style: TextStyle(
+                                              color: i == (section == 5 ? 3 : section)
+                                                  ? AppColors.gold
+                                                  : AppColors.textDim,
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: small ? 15 : 16,
+                                            ),
                                           ),
-                                        ),
-                                        if (i == 1 && due > 0) ...[
-                                          const SizedBox(width: 5),
-                                          Badge(
-                                            label: Text('$due'),
-                                            backgroundColor: AppColors.gold,
-                                            textColor: AppColors.onGold,
-                                          ),
+                                          if (i == 1 && due > 0) ...[
+                                            const SizedBox(width: 5),
+                                            Badge(
+                                              label: Text('$due'),
+                                              backgroundColor: AppColors.gold,
+                                              textColor: AppColors.onGold,
+                                            ),
+                                          ],
                                         ],
-                                      ],
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  SizedBox(height: small ? 16 : 22),
-                  if (a.failed)
-                    ListTile(
-                      title: const Text('Не удалось сохранить изменения'),
-                      trailing: TextButton(onPressed: a.retry, child: const Text('Повторить')),
-                    ),
-                  AnimatedSwitcher(
-                    duration: _speed(context),
-                    switchInCurve: Curves.easeOutCubic,
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.topCenter,
-                      children: [
-                        for (final old in previous)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: ClipRect(
-                                child: OverflowBox(
-                                  alignment: Alignment.topCenter,
-                                  maxHeight: double.infinity,
-                                  child: old,
+                    SizedBox(height: small ? 12 : 22),
+                    if (a.failed)
+                      ListTile(
+                        title: const Text('Не удалось сохранить изменения'),
+                        trailing: TextButton(onPressed: a.retry, child: const Text('Повторить')),
+                      ),
+                    AnimatedSwitcher(
+                      duration: _speed(context),
+                      switchInCurve: Curves.easeOutCubic,
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.topCenter,
+                        children: [
+                          for (final old in previous)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: ClipRect(
+                                  child: OverflowBox(
+                                    alignment: Alignment.topCenter,
+                                    maxHeight: double.infinity,
+                                    child: old,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ?current,
-                      ],
+                          ?current,
+                        ],
+                      ),
+                      child: AtlasPanel(
+                        key: ValueKey((LifeStore.user, a.language, a.level, section)),
+                        language: a.language,
+                        level: a.level.index,
+                        section: section,
+                        onTab: go,
+                        onLevels: () => levels(a),
+                        legacy: page,
+                        practice: small ? practice : null,
+                        prioritizeLegacy: shelf != _Shelf.all,
+                      ),
                     ),
-                    child: AtlasPanel(
-                      key: ValueKey((LifeStore.user, a.language,a.level,section)),
-                      language:a.language, level:a.level.index,section:section,
-                      onTab:go,onLevels:()=>levels(a),legacy:page,prioritizeLegacy:shelf!=_Shelf.all,
-                    ),
-                  ),
-                ]),
+                  ],
+                ),
               ),
             ),
           );

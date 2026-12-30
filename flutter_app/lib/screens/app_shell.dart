@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/session.dart';
 import '../diary/diary_screen.dart';
 import '../core/organizer.dart';
 import '../academy/academy_screen.dart';
+import '../adventures/adventure_hub.dart';
 import '../data/book_repository.dart';
 import '../data/budget_repository.dart';
 import '../data/discover_repository.dart';
@@ -50,9 +52,9 @@ class _Section {
 
 /// Каркас приложения.
 ///
-/// На телефоне — нижняя панель из пяти пунктов: Сегодня, Кино, Книги,
+/// На телефоне — нижняя панель из пяти пунктов: Сегодня, Кино, Языки,
 /// Деньги (бюджет и поездки) и Ещё. Всё остальное открывается из «Ещё».
-/// На широком экране места хватает — там боковая панель со всеми разделами.
+/// На ПК способ навигации зависит от выбранной темы.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -78,6 +80,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _shellFocus.dispose();
     Organizer.watch.removeListener(_redraw);
     if (_session.refreshSections == _refresh) _session.refreshSections = null;
     super.dispose();
@@ -89,6 +92,7 @@ class _AppShellState extends State<AppShell> {
   bool _collapsed = false;
 
   final _stackKey = GlobalKey();
+  final _shellFocus = FocusNode(debugLabel: 'Monkey App');
   void _redraw() {
     if (mounted) setState(() {});
   }
@@ -103,7 +107,7 @@ class _AppShellState extends State<AppShell> {
   late final _more = _Section(
     label: 'Ещё',
     icon: Icons.grid_view_outlined,
-    screen: MoreScreen(onOpen: _openName),
+    screen: MoreScreen(onOpen: _openName, profile: const _ProfileMenu(), onSearch: _search),
     repo: (c) => c.watch<NotebookRepository>(),
   );
   List<_Section> get _tabs => [
@@ -128,7 +132,17 @@ class _AppShellState extends State<AppShell> {
     _Section(
       label: 'Сегодня',
       icon: Icons.wb_sunny_outlined,
-      screen: TodayScreen(onOpenMoney: () => _select(_budgetIndex)),
+      screen: TodayScreen(
+        onOpenMoney: () => _select(_budgetIndex),
+        onSearch: _search,
+        profile: Builder(
+          builder: (c) => MediaQuery.sizeOf(c).width < 900 ? const _ProfileMenu() : const SizedBox.shrink(),
+        ),
+        sync: Builder(
+          builder: (c) =>
+              MediaQuery.sizeOf(c).width < 900 ? SyncBadge(c.watch<TaskRepository>()) : const SizedBox.shrink(),
+        ),
+      ),
       repo: (c) => c.watch<TaskRepository>(),
     ),
     _Section(
@@ -204,11 +218,19 @@ class _AppShellState extends State<AppShell> {
       // Игры локальные: синхронизировать нечего, индикатор берём у профиля.
       repo: (c) => c.watch<ProfileRepository>(),
     ),
+    _Section(
+      label: 'Приключения',
+      icon: Icons.explore_outlined,
+      screen: const AdventureHub(),
+      repo: (c) => c.watch<ProfileRepository>(),
+    ),
   ];
 
   int get _budgetIndex => _sections.indexWhere((s) => s.label == 'Бюджет');
 
   void _select(int index) {
+    if (index == _index) return;
+    _shellFocus.requestFocus();
     setState(() {
       _index = index;
       _visitedSections.add(index);
@@ -230,7 +252,6 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final extended = MediaQuery.sizeOf(context).width >= 1180;
     final all = [..._sections, _more];
     final current = all[_index];
     final content = _SectionTransition(
@@ -247,115 +268,105 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
     );
-    if (!wide) {
-      return Scaffold(
-        appBar: _buildAppBar(current, wide: false),
-        bottomNavigationBar: _buildBottomBar(),
-        body: content,
-      );
-    }
-
-    // На широком экране навигация — главная примета темы.
-    switch (AppTheme.spec.navStyle) {
-      case NavStyle.rail:
-      case NavStyle.floating:
-        return Scaffold(
-          body: Row(
-            children: [
-              _FloatingNav(
-                sections: _sections,
-                index: _index,
-                onSelect: _select,
-                extended: extended && !_collapsed,
-                toggle: extended ? () => setState(() => _collapsed = !_collapsed) : null,
-                sync: SyncBadge(current.repo(context)),
-              ),
-              Expanded(child: content),
-            ],
-          ),
-        );
-      case NavStyle.pills:
-        return Scaffold(
-          body: Column(
-            children: [
-              _PillsBar(sections: _sections, index: _index, onSelect: _select, sync: SyncBadge(current.repo(context))),
-              Expanded(child: content),
-            ],
-          ),
-        );
-      case NavStyle.masthead:
-        return Scaffold(
-          body: Column(
-            children: [
-              _Masthead(sections: _sections, index: _index, onSelect: _select, sync: SyncBadge(current.repo(context))),
-              Expanded(child: content),
-            ],
-          ),
-        );
-    }
-  }
-
-  PreferredSizeWidget _buildAppBar(_Section current, {required bool wide}) {
-    return AppBar(
-      toolbarHeight: 58,
-      titleSpacing: wide ? 24 : 16,
-      title: Row(
-        children: [
-          if (_tab == _moneyTab)
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: SegmentedToggle<int>(
-                  value: _index,
-                  options: {_budgetIndex: 'Бюджет', _budgetIndex + 1: 'Поездки'},
-                  onChanged: _select,
-                ),
-              ),
+    final sync = SyncBadge(current.repo(context));
+    final theme = AppTheme.spec;
+    final pulse = theme.id == AppThemeId.bento;
+    final money = _tab == _moneyTab;
+    final hasHeader = _index == 0 || current == _more;
+    final nav = _StudioNav(
+      sections: all,
+      index: _index,
+      onSelect: _select,
+      sync: sync,
+      compact: _collapsed,
+      onToggle: () => setState(() => _collapsed = !_collapsed),
+      onSearch: _search,
+    );
+    final body = SafeArea(
+      bottom: wide,
+      child: wide
+          ? Flex(
+              direction: pulse ? Axis.vertical : Axis.horizontal,
+              children: [
+                nav,
+                Expanded(child: content),
+              ],
             )
-          else if (_index == 0 || current == _more)
-            Text(current.label, style: AppText.display(19, height: 1.2))
-          else ...[
-            const MonkeyMark(),
-            const SizedBox(width: 8),
-            Flexible(child: Text('Monkey', style: AppText.display(18))),
-          ],
-          const SizedBox(width: 12),
-          SyncBadge(current.repo(context)),
-        ],
+          : Column(
+              children: [
+                if (money)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 8, 2),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: SegmentedToggle<int>(
+                              value: _index,
+                              options: {_budgetIndex: 'Бюджет', _budgetIndex + 1: 'Поездки'},
+                              onChanged: _select,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FittedBox(fit: BoxFit.scaleDown, child: sync),
+                          ),
+                        ),
+                        const _ProfileMenu(),
+                      ],
+                    ),
+                  ),
+                Expanded(child: content),
+                if (!money && !hasHeader) sync,
+              ],
+            ),
+    );
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _search,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _search,
+      },
+      child: Focus(
+        focusNode: _shellFocus,
+        autofocus: true,
+        skipTraversal: true,
+        child: Scaffold(body: body, bottomNavigationBar: wide ? null : _buildBottomBar()),
       ),
-      // Тонкая линия вместо тени: тень на тёмном фоне читается как грязь.
-      bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1)),
-      actions: [
-        if (_index == 0)
-          IconButton(
-            tooltip: Organizer.private ? 'Показать суммы' : 'Скрыть суммы',
-            onPressed: () => Organizer.set('privacy', !Organizer.private),
-            icon: Icon(Organizer.private ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-          ),
-        const _ProfileMenu(),
-        const SizedBox(width: 10),
-      ],
     );
   }
 
-  /// Нижняя панель телефона. Своя отрисовка подсветки — золотая «таблетка»
-  /// под значком, как засечка в боковой панели на широком экране.
+  Future<void> _search() async {
+    final index = await showDialog<int>(
+      context: context,
+      builder: (_) => _SectionSearch(sections: [..._sections, _more]),
+    );
+    if (mounted && index != null) _select(index);
+  }
+
   Widget _buildBottomBar() {
-    return Container(
+    final tabs = _tabs;
+    return DecoratedBox(
       decoration: BoxDecoration(
-        // В «Стекле» поверхность полупрозрачная — панели нужна плотность.
-        color: AppTheme.spec.cardStyle == CardStyle.glass ? AppColors.sheet.withValues(alpha: 0.92) : AppColors.surface,
+        color: switch (AppTheme.spec.id) {
+          AppThemeId.paper => const Color(0xFFF0EBDC),
+          AppThemeId.bento => AppColors.surface,
+          _ => const Color(0xFF111820),
+        },
         border: Border(top: BorderSide(color: AppColors.border)),
       ),
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 62,
+          height: 66,
           child: Row(
             children: [
-              for (var i = 0; i < _tabs.length; i++)
+              for (var i = 0; i < tabs.length; i++)
                 Expanded(
-                  child: _BottomItem(section: _tabs[i], active: i == _tab, onTap: () => _selectTab(i)),
+                  child: _BottomItem(section: tabs[i], active: i == _tab, onTap: () => _selectTab(i)),
                 ),
             ],
           ),
@@ -423,41 +434,65 @@ class _BottomItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = active ? AppColors.gold : AppColors.textDim;
-    return InkResponse(
-      onTap: onTap,
-      radius: 36,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOut,
-            width: active ? 54 : 34,
-            height: 30,
-            decoration: BoxDecoration(
-              color: active ? AppColors.goldWash(0.16) : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppRadius.pill),
-            ),
-            child: Icon(section.icon, size: 21, color: color),
-          ),
-          const SizedBox(height: 3),
-          Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                section.label,
-                maxLines: 1,
-                style: TextStyle(color: color, fontSize: 11, fontWeight: active ? FontWeight.w700 : FontWeight.w500),
+    final paper = AppTheme.spec.id == AppThemeId.paper;
+    final pulse = AppTheme.spec.id == AppThemeId.bento;
+    return Semantics(
+      selected: active,
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (paper)
+              Positioned(
+                top: 0,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 170),
+                  color: AppColors.gold,
+                  width: active ? 38 : 0,
+                  height: 3,
+                ),
               ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 190),
+                  curve: Curves.easeOut,
+                  width: 44,
+                  height: 29,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(9),
+                    color: pulse && active ? AppColors.gold : Colors.transparent,
+                  ),
+                  child: Icon(section.icon, size: 22, color: pulse && active ? AppColors.onGold : color),
+                ),
+                const SizedBox(height: 3),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      section.label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 11.5,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Имя пользователя, выбор темы и выход.
 class _ProfileMenu extends StatelessWidget {
   final bool extended;
   const _ProfileMenu({this.extended = false});
@@ -466,7 +501,7 @@ class _ProfileMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = context.watch<Session>();
     final name = session.displayName ?? session.username ?? 'Профиль';
-    final current = AppTheme.notifier.value;
+    final current = AppTheme.spec.id;
 
     return PopupMenuButton<String>(
       color: AppColors.sheet,
@@ -636,315 +671,318 @@ class _Avatar extends StatelessWidget {
 
 // ─── Навигация широкого экрана по темам ─────────────────────────────
 
-/// При сужении окна подписи уступают место содержимому.
-class _FloatingNav extends StatelessWidget {
+String _navTitle(_Section section) => section.label == 'Бюджет' ? 'Деньги' : section.label;
+
+class _StudioNav extends StatelessWidget {
   final List<_Section> sections;
   final int index;
   final ValueChanged<int> onSelect;
+  final bool compact;
+  final VoidCallback onToggle, onSearch;
   final Widget sync;
-  final bool extended;
-  final VoidCallback? toggle;
-
-  const _FloatingNav({
+  const _StudioNav({
     required this.sections,
     required this.index,
     required this.onSelect,
+    required this.compact,
+    required this.onToggle,
     required this.sync,
-    required this.extended,
-    required this.toggle,
+    required this.onSearch,
   });
 
   @override
   Widget build(BuildContext context) {
-    final classic = AppTheme.spec.navStyle == NavStyle.rail;
-    final short = MediaQuery.sizeOf(context).height < 780;
-    return Container(
-      width: extended ? (classic ? 226 : 208) : (classic ? 80 : 72),
-      margin: classic ? EdgeInsets.zero : const EdgeInsets.fromLTRB(18, 18, 0, 18),
-      padding: EdgeInsets.symmetric(horizontal: extended ? 14 : 8, vertical: classic ? 22 : 12),
-      decoration: classic
-          ? BoxDecoration(
-              color: const Color(0xff141518),
-              border: Border(right: BorderSide(color: AppColors.border)),
-            )
-          : BoxDecoration(
-              color: const Color(0x80221B32),
-              border: Border.all(color: const Color(0x26FFFFFF)),
-              borderRadius: BorderRadius.circular(AppRadius.large),
+    final size = MediaQuery.sizeOf(context);
+    final pulse = AppTheme.spec.navStyle == NavStyle.pills;
+    final paper = AppTheme.spec.navStyle == NavStyle.masthead;
+    final small = compact && !pulse;
+    final frame = !pulse && !paper;
+    final labels = pulse
+        ? const ['Сегодня', 'Задачи', 'Бюджет', 'Поездки', 'Кино', 'Языки', 'Ещё']
+        : const ['Сегодня', 'Кино', 'Бюджет', 'Задачи', 'Поездки', 'Языки', 'Ещё'];
+    final roomy = size.width >= 1220;
+    final toggle = IconButton(
+      tooltip: small ? 'Развернуть меню' : 'Свернуть меню',
+      onPressed: onToggle,
+      icon: Icon(
+        small ? Icons.keyboard_double_arrow_right : Icons.keyboard_double_arrow_left,
+        color: AppColors.textDim,
+        size: 19,
+      ),
+    );
+    final search = IconButton(
+      tooltip: 'Найти раздел  ·  Ctrl + K',
+      onPressed: onSearch,
+      icon: Icon(Icons.search_rounded, color: AppColors.textDim, size: 22),
+    );
+    Widget entry(String name) {
+      final i = sections.indexWhere((s) => s.label == name);
+      final section = sections[i];
+      final label = _navTitle(section);
+      final active = i == index || (!paper && name == 'Ещё' && !labels.contains(sections[index].label));
+      final color = active
+          ? (paper ? AppColors.onGold : AppColors.gold)
+          : paper
+          ? AppColors.text
+          : AppColors.textDim;
+      final icon = Icon(section.icon, size: frame ? 23 : 19, color: color);
+      final text = Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: frame ? 12 : 14,
+          color: color,
+          fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+        ),
+      );
+      final radius = BorderRadius.circular(
+        frame
+            ? 19
+            : paper
+            ? 4
+            : 0,
+      );
+      return Semantics(
+        selected: active,
+        button: true,
+        child: Tooltip(
+          message: label,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              vertical: frame
+                  ? 3
+                  : paper
+                  ? 1
+                  : 0,
             ),
-      child: Column(
-        children: [
-          if (MediaQuery.sizeOf(context).height > 250) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (extended || toggle == null) const MonkeyMark(),
-                if (extended) ...[
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text('Monkey', style: AppText.display(21), maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: radius,
+                onTap: () => onSelect(i),
+                child: AnimatedContainer(
+                  duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 180),
+                  alignment: Alignment.center,
+                  height: pulse
+                      ? 68
+                      : frame && !small
+                      ? (size.height < 780 ? 57 : 68)
+                      : 43,
+                  decoration: BoxDecoration(
+                    borderRadius: pulse ? null : radius,
+                    border: pulse
+                        ? Border(bottom: BorderSide(color: active ? color : Colors.transparent, width: 3))
+                        : null,
+                    color: !active || pulse
+                        ? Colors.transparent
+                        : paper
+                        ? AppColors.gold
+                        : AppColors.goldWash(.1),
                   ),
-                ],
-                if (toggle != null)
-                  IconButton(
-                    tooltip: extended ? 'Свернуть меню' : 'Развернуть меню',
-                    onPressed: toggle,
-                    color: AppColors.textDim,
-                    icon: Icon(extended ? Icons.menu_open_rounded : Icons.menu_rounded, size: 21),
-                  ),
-              ],
-            ),
-            SizedBox(height: short ? 6 : 22),
-          ],
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(
-                children: [
-                  for (var i = 0; i < sections.length; i++) ...[
-                    if (sections[i].screen is TasksScreen || sections[i].screen is MoviesScreen)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: Divider(height: short ? 14 : 30, color: AppColors.border),
-                      ),
-                    _entry(context, i, short),
-                  ],
-                ],
+                  child: small
+                      ? icon
+                      : frame
+                      ? FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [icon, const SizedBox(height: 4), text],
+                          ),
+                        )
+                      : Row(
+                          mainAxisAlignment: pulse ? MainAxisAlignment.center : MainAxisAlignment.start,
+                          children: [
+                            if (paper) const SizedBox(width: 13),
+                            if (paper || roomy) ...[icon, const SizedBox(width: 9)],
+                            Flexible(
+                              child: FittedBox(fit: BoxFit.scaleDown, child: text),
+                            ),
+                          ],
+                        ),
+                ),
               ),
             ),
           ),
-          sync,
-          Divider(height: short ? 16 : 26, color: AppColors.border),
-          SizedBox(height: 42, child: _ProfileMenu(extended: extended)),
+        ),
+      );
+    }
+
+    Widget brand() => InkWell(
+      onTap: () => onSelect(0),
+      borderRadius: BorderRadius.circular(10),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (pulse)
+            Transform.rotate(
+              angle: -.09,
+              child: Container(
+                width: 33,
+                height: 33,
+                padding: const EdgeInsets.all(3),
+                color: AppColors.gold,
+                child: const MonkeyMark(inverted: true),
+              ),
+            )
+          else
+            SizedBox.square(
+              dimension: frame && !small ? 46 : 36,
+              child: const FittedBox(child: MonkeyMark()),
+            ),
+          if (!small && (paper || pulse && roomy)) ...[
+            const SizedBox(width: 10),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(paper ? 'Monkey' : 'monkey', style: AppText.display(25)),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    if (pulse) {
+      return Container(
+        height: 68,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        decoration: BoxDecoration(
+          color: const Color(0xFF101421),
+          border: Border(bottom: BorderSide(color: AppColors.border)),
+        ),
+        child: Row(
+          children: [
+            brand(),
+            SizedBox(width: roomy ? 38 : 18),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 920),
+                  child: Row(children: [for (final n in labels) Expanded(child: entry(n))]),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            sync,
+            search,
+            if (roomy) const SizedBox(width: 145, child: _ProfileMenu(extended: true)) else const _ProfileMenu(),
+          ],
+        ),
+      );
+    }
+    return Container(
+      width: small
+          ? 66
+          : paper
+          ? (size.width > 1100 ? 226 : 184)
+          : 103,
+      decoration: BoxDecoration(
+        color: paper ? const Color(0xFFF0EBDC) : const Color(0xFF0C1016),
+        border: Border(right: BorderSide(color: AppColors.border.withValues(alpha: .7))),
+      ),
+      child: Column(
+        children: [
+          Padding(padding: EdgeInsets.fromLTRB(small ? 4 : 12, 18, small ? 4 : 12, 14), child: brand()),
+          Expanded(
+            child: ListView(
+              primary: false,
+              padding: EdgeInsets.symmetric(horizontal: small ? 5 : 11),
+              children: [
+                if (frame)
+                  for (final n in labels) entry(n)
+                else
+                  for (final group in const {
+                    'Мой день': ['Сегодня', 'Дневник', 'Задачи', 'Тетрадь', 'Цели'],
+                    'Планы': ['Бюджет', 'Поездки', 'Желания'],
+                    'Для себя': ['Кино', 'Языки', 'Книги', 'Игры', 'Приключения', 'Обзор', 'Ещё'],
+                  }.entries) ...[
+                    if (!small)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 16, 4, 6),
+                        child: Text(
+                          group.key.toUpperCase(),
+                          style: kEyebrowStyle.copyWith(color: AppColors.textDim, fontSize: 10),
+                        ),
+                      )
+                    else
+                      const Padding(padding: EdgeInsets.symmetric(vertical: 5), child: Divider()),
+                    for (final n in group.value) entry(n),
+                  ],
+              ],
+            ),
+          ),
+          FittedBox(fit: BoxFit.scaleDown, child: sync),
+          if (small) ...[
+            search,
+            toggle,
+          ] else
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [search, toggle]),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: _ProfileMenu(extended: paper && !small),
+          ),
         ],
       ),
     );
   }
-
-  Widget _entry(BuildContext context, int i, bool short) {
-    final active = i == index;
-    final section = sections[i];
-    final color = active ? AppColors.gold : const Color(0xD9FFFFFF);
-    final radius = BorderRadius.circular(14);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
-      child: Tooltip(
-        message: extended ? '' : section.label,
-        waitDuration: const Duration(milliseconds: 300),
-        child: Semantics(
-          selected: active,
-          button: true,
-          child: Material(
-            borderRadius: radius,
-            color: active ? AppColors.goldWash(.13) : Colors.transparent,
-            animationDuration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 155),
-            child: InkWell(
-              borderRadius: radius,
-              onTap: () => onSelect(i),
-              child: SizedBox(
-                height: short ? 40 : 46,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (extended) const SizedBox(width: 13),
-                    Icon(section.icon, color: color, size: 21),
-                    if (extended) ...[
-                      const SizedBox(width: 13),
-                      Expanded(
-                        child: Text(
-                          section.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: color,
-                            fontSize: 15,
-                            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                        ),
-                      ),
-                      if (active) Icon(Icons.circle, size: 6, color: color),
-                      const SizedBox(width: 14),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
-class _PillsBar extends StatelessWidget {
+class _SectionSearch extends StatefulWidget {
   final List<_Section> sections;
-  final int index;
-  final ValueChanged<int> onSelect;
-  final Widget sync;
+  const _SectionSearch({required this.sections});
+  @override
+  State<_SectionSearch> createState() => _SectionSearchState();
+}
 
-  const _PillsBar({required this.sections, required this.index, required this.onSelect, required this.sync});
+class _SectionSearchState extends State<_SectionSearch> {
+  String query = '';
+  List<_Section> _results(String input) {
+    final key = input.toLowerCase().trim().replaceAll('ё', 'е');
+    return widget.sections
+        .where((s) => ('${s.label} ${_navTitle(s)}').toLowerCase().replaceAll('ё', 'е').contains(key))
+        .toList();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(28, 16, 22, 8),
-        child: Row(
+    final found = _results(query);
+    void open(_Section s) => Navigator.pop(context, widget.sections.indexOf(s));
+    return Dialog(
+      insetPadding: const EdgeInsets.all(18),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 550),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text('monkey', style: AppText.display(22)),
-            const SizedBox(width: 28),
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                      boxShadow: const [BoxShadow(color: Color(0x0F111318), blurRadius: 3, offset: Offset(0, 1))],
-                    ),
-                    child: Row(
+            TextField(
+              autofocus: true,
+              onChanged: (s) => setState(() => query = s),
+              onSubmitted: (text) {
+                final result = _results(text).firstOrNull;
+                if (result != null) open(result);
+              },
+              decoration: InputDecoration(
+                hintText: 'Найти раздел',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: CloseButton(onPressed: () => Navigator.pop(context)),
+              ),
+            ),
+            Flexible(
+              child: found.isEmpty
+                  ? const Padding(padding: EdgeInsets.all(24), child: Text('Раздел не найден'))
+                  : ListView(
+                      shrinkWrap: true,
                       children: [
-                        for (var i = 0; i < sections.length; i++)
-                          InkWell(
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                            onTap: () => onSelect(i),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                              decoration: BoxDecoration(
-                                color: i == index ? AppColors.text : Colors.transparent,
-                                borderRadius: BorderRadius.circular(AppRadius.pill),
-                              ),
-                              child: Text(
-                                sections[i].label,
-                                style: TextStyle(
-                                  color: i == index ? AppColors.surface : AppColors.textDim,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                        for (final s in found)
+                          ListTile(
+                            leading: Icon(s.icon, color: AppColors.gold),
+                            title: Text(s.label),
+                            trailing: const Icon(Icons.north_west_rounded, size: 17),
+                            onTap: () => open(s),
                           ),
                       ],
                     ),
-                  ),
-                ),
-              ),
             ),
-            const SizedBox(width: 16),
-            sync,
-            const SizedBox(width: 8),
-            _ProfileMenu(),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// «Ночная газета»: шапка издания, двойная линейка и рубрики.
-class _Masthead extends StatelessWidget {
-  final List<_Section> sections;
-  final int index;
-  final ValueChanged<int> onSelect;
-  final Widget sync;
-
-  const _Masthead({required this.sections, required this.index, required this.onSelect, required this.sync});
-
-  static const _weekdays = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
-  static const _months = [
-    'января',
-    'февраля',
-    'марта',
-    'апреля',
-    'мая',
-    'июня',
-    'июля',
-    'августа',
-    'сентября',
-    'октября',
-    'ноября',
-    'декабря',
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final issue = now.difference(DateTime(now.year)).inDays + 1;
-    final session = context.watch<Session>();
-    final name = session.displayName ?? session.username ?? '';
-
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(40, 14, 32, 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text('Monkey', style: AppText.display(44, height: 1)),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        now.hour >= 17 ? 'Вечерний выпуск № $issue' : 'Выпуск № $issue',
-                        style: TextStyle(color: AppColors.text, fontSize: 13),
-                      ),
-                      Text(
-                        '${_weekdays[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]} ${now.year}'
-                        '${name.isEmpty ? '' : ' · для $name'}',
-                        style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
-                        textAlign: TextAlign.end,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                sync,
-                _ProfileMenu(),
-              ],
-            ),
-            const SizedBox(height: 10),
-            // Двойная линейка под названием — как у настоящей газеты.
-            Container(height: 1, color: AppColors.border),
-            const SizedBox(height: 2),
-            Container(height: 1, color: AppColors.border),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (var i = 0; i < sections.length; i++)
-                    InkWell(
-                      onTap: () => onSelect(i),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(0, 11, 26, 9),
-                        child: Container(
-                          padding: const EdgeInsets.only(bottom: 3),
-                          decoration: BoxDecoration(
-                            border: Border(bottom: BorderSide(color: i == index ? AppColors.gold : Colors.transparent)),
-                          ),
-                          child: Text(
-                            sections[i].label,
-                            style: TextStyle(color: i == index ? AppColors.gold : AppColors.textDim, fontSize: 14),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Container(height: 1, color: AppColors.border),
           ],
         ),
       ),

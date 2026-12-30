@@ -298,7 +298,7 @@ Widget _huge(String text, {Color color = Colors.white}) => FittedBox(
   alignment: Alignment.centerLeft,
   child: Text(
     text,
-    style: TextStyle(color: color, fontSize: 104, fontWeight: FontWeight.w900, height: 1, letterSpacing: -4),
+    style: AppText.number(104, color: color),
   ),
 );
 

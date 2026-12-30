@@ -98,12 +98,12 @@ class _TabStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 54,
+      height: 50,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
         itemCount: tabs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: 18),
         itemBuilder: (context, i) {
           final tab = tabs[i];
           final active = i == index;
@@ -116,23 +116,9 @@ class _TabStrip extends StatelessWidget {
                 duration: const Duration(milliseconds: 200),
                 curve: Curves.easeOut,
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 3),
                 decoration: BoxDecoration(
-                  gradient: active ? AppColors.goldGradient : null,
-                  color: active ? null : AppColors.surface,
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
-                  border: Border.all(
-                    color: active ? Colors.transparent : AppColors.border,
-                  ),
-                  boxShadow: active
-                      ? [
-                          BoxShadow(
-                            color: AppColors.gold.withValues(alpha: 0.22),
-                            blurRadius: 16,
-                            offset: const Offset(0, 5),
-                          ),
-                        ]
-                      : null,
+                  border: Border(bottom: BorderSide(width:3,color:active ? AppColors.gold:Colors.transparent)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -140,7 +126,7 @@ class _TabStrip extends StatelessWidget {
                     Text(
                       tab.label,
                       style: TextStyle(
-                        color: active ? AppColors.bg : AppColors.textDim,
+                        color: active ? AppColors.gold : AppColors.textDim,
                         fontSize: 13,
                         fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                       ),
@@ -150,13 +136,13 @@ class _TabStrip extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                         decoration: BoxDecoration(
-                          color: active ? const Color(0x33000000) : AppColors.surfaceHigh,
+                          color: active ? AppColors.goldWash(.13) : AppColors.surfaceHigh,
                           borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                         child: Text(
                           '${tab.count}',
                           style: TextStyle(
-                            color: active ? AppColors.bg : AppColors.textDim,
+                            color: active ? AppColors.gold : AppColors.textDim,
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
                           ),
@@ -204,7 +190,7 @@ class FilterChipPill extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            color: selected ? AppColors.bg : AppColors.textDim,
+            color: selected ? AppColors.onGold : AppColors.textDim,
             fontSize: 12,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),

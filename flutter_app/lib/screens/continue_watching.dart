@@ -72,7 +72,10 @@ class ContinueWatchingCard extends StatelessWidget {
     final image = episode.stillUrl ?? episode.asMovie.posterUrl;
     return Material(
       color: AppColors.surfaceHigh,
-      borderRadius: BorderRadius.circular(20),
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: AppColors.border),
+        borderRadius: BorderRadius.circular(AppRadius.large),
+      ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => continueEpisode(context, episode),
@@ -81,9 +84,9 @@ class ContinueWatchingCard extends StatelessWidget {
           child: Row(
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(AppRadius.medium),
                 child: SizedBox(
-                  width: 74,
+                  width: MediaQuery.sizeOf(context).width > 720 ? 132 : 74,
                   height: 80,
                   child: Stack(
                     fit: StackFit.expand,
@@ -95,7 +98,15 @@ class ContinueWatchingCard extends StatelessWidget {
                           errorWidget: (_, _, _) => const SizedBox.shrink(),
                         ),
                       const ColoredBox(color: Color(0x44000000)),
-                      Icon(Icons.play_circle_fill_rounded, size: 35, color: AppColors.gold),
+                      Center(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(color: AppColors.gold, shape: BoxShape.circle),
+                          child: Padding(
+                            padding: const EdgeInsets.all(7),
+                            child: Icon(Icons.play_arrow_rounded, color: AppColors.onGold, size: 22),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -115,7 +126,7 @@ class ContinueWatchingCard extends StatelessWidget {
                       episode.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w700, fontSize: 17),
+                      style: AppText.display(18, height: 1.25),
                     ),
                   ],
                 ),

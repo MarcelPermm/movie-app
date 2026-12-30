@@ -5,6 +5,7 @@ import '../data/budget_repository.dart';
 import '../models/budget.dart';
 import '../models/json.dart';
 import '../theme.dart';
+import 'budget_history.dart';
 import '../widgets/common.dart';
 import '../widgets/planner.dart';
 
@@ -13,12 +14,7 @@ class BudgetCategoryScreen extends StatelessWidget {
   final VoidCallback onAdd;
   final ValueChanged<Expense> onEdit;
 
-  const BudgetCategoryScreen({
-    super.key,
-    required this.categoryId,
-    required this.onAdd,
-    required this.onEdit,
-  });
+  const BudgetCategoryScreen({super.key, required this.categoryId, required this.onAdd, required this.onEdit});
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +34,26 @@ class BudgetCategoryScreen extends StatelessWidget {
     final plan = BudgetRepository.isTravelCategory(category) ? 0 : category.planMonthly * 100;
     final over = plan > 0 && total > plan;
     final color = over ? AppColors.red : AppColors.gold;
+    Widget tile(Expense e) => ListTile(
+      contentPadding: EdgeInsets.zero,
+      onTap: () => onEdit(e),
+      title: Text(e.label, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [
+          _dayLabel(e.date),
+          if ((e.merchant?.isNotEmpty ?? false) && (e.note?.isNotEmpty ?? false)) e.note!,
+        ].join('  ·  '),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .36),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(formatCents(e.cents), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+        ),
+      ),
+    );
     return Scaffold(
       appBar: AppBar(
         title: Text(category.name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -103,34 +119,15 @@ class BudgetCategoryScreen extends StatelessWidget {
                     Text('История трат', style: AppText.display(21)),
                     const SizedBox(height: 12),
                     if (own.isEmpty)
-                      Text(
-                        'В этой категории за месяц ничего нет',
-                        style: TextStyle(color: AppColors.textDim),
-                      ),
-                    for (final e in own)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        onTap: () => onEdit(e),
-                        title: Text(e.label, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(
-                          [
-                            _dayLabel(e.date),
-                            if ((e.merchant?.isNotEmpty ?? false) && (e.note?.isNotEmpty ?? false)) e.note!,
-                          ].join('  ·  '),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .36),
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              formatCents(e.cents),
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ),
-                      ),
+                      Text('В этой категории за месяц ничего нет', style: TextStyle(color: AppColors.textDim)),
+                    BudgetHistory(
+                      rows: own.map(BudgetEntry.own).toList(),
+                      repo: repo,
+                      dayLabel: _dayLabel,
+                      categoryOnly: true,
+                      tile: (e) => tile(e.own!),
+                      chronological: Column(children: own.map(tile).toList()),
+                    ),
                     const SizedBox(height: 10),
                     TextButton.icon(
                       onPressed: onAdd,

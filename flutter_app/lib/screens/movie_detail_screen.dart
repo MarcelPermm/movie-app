@@ -27,7 +27,14 @@ class MovieDetailScreen extends StatefulWidget {
   final Movie movie;
   final MovieFiles? library;
   final DownloadCatalog Function()? downloadCatalog;
-  const MovieDetailScreen({super.key, required this.movie, this.library, this.downloadCatalog});
+  final bool playImmediately;
+  const MovieDetailScreen({
+    super.key,
+    required this.movie,
+    this.playImmediately = false,
+    this.library,
+    this.downloadCatalog,
+  });
 
   @override
   State<MovieDetailScreen> createState() => _MovieDetailScreenState();
@@ -84,6 +91,11 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
       });
     }
     _load();
+    if (widget.playImmediately) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) _openPlayer();
+      });
+    }
   }
 
   Future<void> _loadDownloads() async {

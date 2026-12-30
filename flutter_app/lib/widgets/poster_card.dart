@@ -17,6 +17,10 @@ class PosterCard extends StatefulWidget {
 
   /// Оценка в углу обложки, если она есть.
   final int? badge;
+  final int? rank;
+  final double? score;
+  final bool bookmarked;
+  final VoidCallback? onBookmark;
 
   /// Заглушка, когда обложки нет.
   final String fallbackEmoji;
@@ -37,6 +41,10 @@ class PosterCard extends StatefulWidget {
     this.imageUrl,
     this.subtitle,
     this.badge,
+    this.rank,
+    this.score,
+    this.bookmarked = false,
+    this.onBookmark,
     this.fallbackEmoji = '🎬',
     this.seen = false,
     this.hoverAction,
@@ -106,6 +114,65 @@ class _PosterCardState extends State<PosterCard> {
                           child: const DecoratedBox(decoration: BoxDecoration(color: Color(0x66000000))),
                         ),
 
+                        if (widget.rank != null)
+                          Positioned(
+                            left: 7,
+                            bottom: 5,
+                            child: Text(
+                              '${widget.rank}',
+                              style: AppText.number(
+                                44,
+                                color: Colors.white,
+                              ).copyWith(shadows: const [Shadow(color: Colors.black, blurRadius: 12)]),
+                            ),
+                          ),
+                        if ((widget.score ?? 0) > 0)
+                          Positioned(
+                            top: 8,
+                            left: 8,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: const Color(0xc511141a),
+                                borderRadius: BorderRadius.circular(AppRadius.small),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.star_rounded, size: 14, color: Color(0xffffcd76)),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      widget.score!.toStringAsFixed(1),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (widget.onBookmark != null)
+                          Positioned(
+                            top: 1,
+                            right: 1,
+                            child: IconButton(
+                              tooltip: widget.bookmarked ? 'Убрать из списка' : 'В список',
+                              onPressed: widget.onBookmark,
+                              style: IconButton.styleFrom(
+                                backgroundColor: const Color(0xc511141a),
+                                foregroundColor: widget.bookmarked ? const Color(0xffffcd76) : Colors.white,
+                                minimumSize: const Size.square(34),
+                              ),
+                              icon: Icon(
+                                widget.bookmarked ? Icons.bookmark : Icons.bookmark_outline_rounded,
+                                size: 19,
+                              ),
+                            ),
+                          ),
                         if (widget.badge != null)
                           Positioned(top: 8, right: 8, child: _Badge(value: widget.badge!)),
 
@@ -124,7 +191,14 @@ class _PosterCardState extends State<PosterCard> {
                               icon: const Icon(Icons.more_horiz_rounded, size: 21),
                             ),
                           ),
-                        if (widget.seen) const Positioned(top: 8, left: 8, child: _SeenMark()),
+                        if (widget.seen)
+                          Positioned(
+                            top: widget.score == null ? 8 : null,
+                            bottom: widget.score != null ? 8 : null,
+                            left: widget.rank == null ? 8 : null,
+                            right: widget.rank != null ? 8 : null,
+                            child: const _SeenMark(),
+                          ),
 
                         if (widget.hoverAction != null)
                           Center(
@@ -157,7 +231,11 @@ class _PosterCardState extends State<PosterCard> {
                   height: 1.25,
                   letterSpacing: -0.2,
                 ),
-                child: Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                child: Text(
+                  widget.title,
+                  maxLines: widget.score == null ? 2 : 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               if (widget.subtitle != null && widget.subtitle!.isNotEmpty)
                 Padding(
@@ -195,7 +273,7 @@ class _HoverButton extends StatelessWidget {
           shape: BoxShape.circle,
           boxShadow: [BoxShadow(color: Color(0x88000000), blurRadius: 14, offset: Offset(0, 5))],
         ),
-        child: Icon(icon, color: AppColors.bg, size: 24),
+        child: Icon(icon, color: AppColors.onGold, size: 24),
       ),
     );
   }
@@ -296,7 +374,7 @@ class _Badge extends StatelessWidget {
       ),
       child: Text(
         '$value',
-        style: TextStyle(color: AppColors.bg, fontSize: 12, fontWeight: FontWeight.w800),
+        style: TextStyle(color: AppColors.onGold, fontSize: 12, fontWeight: FontWeight.w800),
       ),
     );
   }

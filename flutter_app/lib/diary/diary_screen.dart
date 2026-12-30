@@ -14,7 +14,7 @@ part 'glass.dart';
 part 'history.dart';
 
 const _privacyHint = 'Записи доступны на всех устройствах аккаунта. Скрытие убирает их только с экрана.';
-const _heading = TextStyle(fontWeight: FontWeight.bold, fontSize: 18);
+TextStyle get _heading => AppText.display(19,height:1.3);
 TextStyle get _muted => TextStyle(color: AppColors.textDim, fontSize: 13);
 const _gap = SizedBox(height: 12);
 const _pad = EdgeInsets.all(14);
@@ -259,7 +259,7 @@ class _PageState extends State<_Page> {
             shrinkWrap: true,
             padding: _pad,
             children: [
-              const Text('Сила чувств', style: _heading),
+              Text('Сила чувств', style: _heading),
               _gap,
               Text('Выбери чувство и потяни уровень в стакане. Ноль снимает отметку.', style: _muted),
               for (final (i, label) in _feelings.indexed)
@@ -648,7 +648,7 @@ class _PageState extends State<_Page> {
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1150),
+        constraints: const BoxConstraints(maxWidth: 1310),
         child: Column(
           children: [
             SectionHeader(
@@ -673,7 +673,7 @@ class _PageState extends State<_Page> {
                             children: [
                               const Icon(Icons.visibility_off_outlined, size: 40),
                               _gap,
-                              const Text('Дневник скрыт', style: _heading),
+                              Text('Дневник скрыт', style: _heading),
                               _gap,
                               FilledButton(onPressed: _toggle, child: const Text('Показать записи')),
                             ],

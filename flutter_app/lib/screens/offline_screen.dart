@@ -47,6 +47,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
   List<SavedMovie>? items;
   bool failed = false;
   int? _checked;
+  String _filter = 'all';
   final _verified = <SavedMovie, TripReadiness>{};
   int _revision = 0;
   @override
@@ -135,10 +136,10 @@ class _OfflineScreenState extends State<OfflineScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final type = widget.mediaType ?? _filter;
     final visible = items?.where((item) {
-      if (widget.mediaType == null) return true;
-      if (item.mediaKey == null) return true;
-      return item.mediaKey!.startsWith('tv/') == (widget.mediaType == 'tv');
+      if (type == 'all' || item.mediaKey == null) return true;
+      return item.mediaKey!.startsWith('tv/') == (type == 'tv');
     }).toList();
     return Scaffold(
       backgroundColor: widget.embedded ? Colors.transparent : null,
@@ -158,8 +159,27 @@ class _OfflineScreenState extends State<OfflineScreen> {
                   ),
                 ],
               )
-            : const Text('Загрузки'),
+            : Text(switch (type) {
+                'movie' => 'Фильмы',
+                'tv' => 'Сериалы',
+                _ => 'Скачанное',
+              }, style: AppText.display(22, height: 1.2)),
         actions: [
+          if (widget.mediaType == null && !widget.embedded)
+            PopupMenuButton<String>(
+              tooltip: 'Фильтр загрузок',
+              enabled: _checked == null,
+              icon: Icon(Icons.filter_list_rounded, color: type == 'all' ? AppColors.text : AppColors.gold),
+              onSelected: (value) => setState(() => _filter = value),
+              itemBuilder: (_) => [
+                for (final entry in const {'all': 'Все загрузки', 'movie': 'Фильмы', 'tv': 'Сериалы'}.entries)
+                  CheckedPopupMenuItem(
+                    value: entry.key,
+                    checked: entry.key == type,
+                    child: Text(entry.value),
+                  ),
+              ],
+            ),
           IconButton(
             tooltip: 'Добавить видео',
             onPressed: files == null ? null : _add,
@@ -184,7 +204,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
                         Icon(Icons.offline_pin_rounded, size: 62, color: AppColors.gold),
                         const SizedBox(height: 20),
                         Text(
-                          widget.mediaType == 'tv' ? 'Сериалы без интернета' : 'Кино без интернета',
+                          type == 'tv' ? 'Сериалы без интернета' : 'Кино без интернета',
                           textAlign: TextAlign.center,
                           style: AppText.display(26),
                         ),

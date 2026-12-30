@@ -89,6 +89,7 @@ class AtlasPanel extends StatefulWidget {
     required this.onTab,
     required this.onLevels,
     required this.legacy,
+    this.practice,
     required this.prioritizeLegacy,
   });
   final StudyLanguage language;
@@ -96,6 +97,7 @@ class AtlasPanel extends StatefulWidget {
   final ValueChanged<int> onTab;
   final VoidCallback onLevels;
   final Widget legacy;
+  final Widget? practice;
   final bool prioritizeLegacy;
   @override
   State<AtlasPanel> createState() => _AtlasPanelState();
@@ -332,6 +334,7 @@ class _AtlasPanelState extends State<AtlasPanel> {
                 ],
               ),
       ),
+      if (widget.practice != null) ...[_gap, widget.practice!],
       _thin,
       _heading(
         'Выбери тему',
@@ -417,7 +420,7 @@ class _AtlasPanelState extends State<AtlasPanel> {
       builder: (ctx, b) {
         final wide = b.maxWidth >= 610;
         return ClipRRect(
-          borderRadius: BorderRadius.circular(math.max(12, AppRadius.large)),
+          borderRadius: BorderRadius.circular(AppRadius.large),
           child: Stack(
             children: [
               Positioned.fill(child: AtlasScene(n, key: ValueKey(n))),
@@ -440,7 +443,7 @@ class _AtlasPanelState extends State<AtlasPanel> {
               ConstrainedBox(
                 constraints: BoxConstraints(
                   minWidth: b.maxWidth,
-                  minHeight: wide ? 335 : 260,
+                  minHeight: wide ? 370 : 260,
                 ),
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
@@ -467,7 +470,7 @@ class _AtlasPanelState extends State<AtlasPanel> {
                       Text(
                         atlasTopics[n],
                         style: AppText.display(
-                          wide ? 48 : 28,
+                          wide ? 54 : 30,
                           color: Colors.white,
                           height: 1.15,
                         ),
@@ -488,8 +491,8 @@ class _AtlasPanelState extends State<AtlasPanel> {
                         children: [
                           FilledButton.icon(
                             style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xffffd489),
-                              foregroundColor: const Color(0xff261908),
+                              backgroundColor: AppColors.gold,
+                              foregroundColor: AppColors.onGold,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
                               ),
@@ -593,56 +596,64 @@ class _AtlasPanelState extends State<AtlasPanel> {
       child: Padding(
         padding: EdgeInsets.all(week ? 20 : 12),
         child: week
-            ? _stack([
-                goalView,
-                _gap,
-                Text(
-                  'За неделю · ${days.fold<int>(0, (a, b) => a + b)}',
-                  style: _dim(),
-                ),
-                _gap,
-                Row(
+            ? ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 330),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final (i, total) in days.indexed)
-                      Expanded(
-                        child: Column(
-                          children: [
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: CircleAvatar(
-                                radius: 15,
-                                backgroundColor: total > 0
-                                    ? AppColors.goldWash(.2)
-                                    : AppColors.surfaceHigh,
-                                child: Text(
-                                  total > 0 ? '$total' : '·',
-                                  style: _label(13),
+                    goalView,
+                    _gap,
+                    Text(
+                      'За неделю · ${days.fold<int>(0, (a, b) => a + b)}',
+                      style: _dim(),
+                    ),
+                    _gap,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final (i, total) in days.indexed)
+                          Expanded(
+                            child: Column(
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: CircleAvatar(
+                                    radius: 15,
+                                    backgroundColor: total > 0
+                                        ? AppColors.goldWash(.2)
+                                        : AppColors.surfaceHigh,
+                                    child: Text(
+                                      total > 0 ? '$total' : '·',
+                                      style: _label(13),
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                _thin,
+                                Text(
+                                  const [
+                                    'Пн',
+                                    'Вт',
+                                    'Ср',
+                                    'Чт',
+                                    'Пт',
+                                    'Сб',
+                                    'Вс',
+                                  ][(now.weekday + i) % 7],
+                                  style: _dim(12),
+                                ),
+                              ],
                             ),
-                            _thin,
-                            Text(
-                              const [
-                                'Пн',
-                                'Вт',
-                                'Ср',
-                                'Чт',
-                                'Пт',
-                                'Сб',
-                                'Вс',
-                              ][(now.weekday + i) % 7],
-                              style: _dim(12),
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                      ],
+                    ),
+                    _gap,
+                    const Divider(),
+                    repeat,
                   ],
                 ),
-                _gap,
-                const Divider(),
-                repeat,
-              ])
+              )
             : Row(
                 children: [
                   Expanded(child: goalView),
@@ -668,7 +679,7 @@ class _AtlasPanelState extends State<AtlasPanel> {
       },
       child: _stack([
         ClipRRect(
-          borderRadius: BorderRadius.circular(math.max(10, AppRadius.medium)),
+          borderRadius: BorderRadius.circular(AppRadius.medium),
           child: AspectRatio(aspectRatio: 2, child: AtlasScene(n)),
         ),
         _thin,

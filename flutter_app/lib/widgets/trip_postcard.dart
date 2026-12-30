@@ -161,12 +161,14 @@ class TripPostcard extends StatelessWidget {
             )
           : AppColors.sheet;
       final clear = base.withValues(alpha: 0);
-      final h = compact ? 105.0 : (width * .51).clamp(144.0, 232.0);
+      final h = compact ? 128.0 : (width * .52).clamp(144.0, 232.0);
       final radius = BorderRadius.circular(AppRadius.large);
       return DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: radius,
-          boxShadow: const [BoxShadow(color: Color(0x23000000), blurRadius: 12, offset: Offset(0, 3))],
+          boxShadow: AppTheme.spec.isDark
+              ? const [BoxShadow(color: Color(0x23000000), blurRadius: 12, offset: Offset(0, 3))]
+              : null,
         ),
         child: Material(
           color: base,
@@ -177,7 +179,7 @@ class TripPostcard extends StatelessWidget {
               Positioned(
                 top: 0,
                 right: 0,
-                left: wide ? (width * .24).floorToDouble() : 0,
+                left: wide ? (width * .18).floorToDouble() : 0,
                 height: wide ? null : h,
                 bottom: wide ? 0 : null,
                 child: RepaintBoundary(
@@ -234,6 +236,7 @@ class TripOverview extends StatelessWidget {
   final int actualCents;
   final int planned;
   final bool openable;
+  final bool hideMoney;
 
   const TripOverview({
     super.key,
@@ -242,6 +245,7 @@ class TripOverview extends StatelessWidget {
     required this.actualCents,
     required this.planned,
     this.openable = false,
+    this.hideMoney = false,
   });
 
   @override
@@ -253,17 +257,25 @@ class TripOverview extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            TripSymbol(trip.emoji, size: 18),
-            const SizedBox(width: 9),
-            Flexible(
-              child: Text(schedule.status.toUpperCase(), style: kEyebrowStyle.copyWith(color: AppColors.gold)),
-            ),
-          ],
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.goldWash(.13),
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TripSymbol(trip.emoji, size: 18),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(schedule.status.toUpperCase(), style: kEyebrowStyle.copyWith(color: AppColors.gold)),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 9),
-        Text(trip.name, style: AppText.display(wide ? 40 : 31, height: 1.12)),
+        const SizedBox(height: 10),
+        Text(trip.name, style: AppText.display(wide ? 46 : 32, height: 1.12)),
         if (date != null) ...[
           const SizedBox(height: 8),
           Text(
@@ -299,7 +311,9 @@ class TripOverview extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: TripBudget(actualCents: actualCents, planned: planned),
+              child: hideMoney
+                  ? Text('Суммы скрыты', style: TextStyle(color: AppColors.textDim))
+                  : TripBudget(actualCents: actualCents, planned: planned),
             ),
             if (openable) ...[
               const SizedBox(width: 16),

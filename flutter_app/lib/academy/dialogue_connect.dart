@@ -1,8 +1,9 @@
 part of 'dialogue.dart';
 
 class _Connect extends StatefulWidget {
-  const _Connect({required this.transport});
+  const _Connect({required this.transport, required this.singlePhrase});
   final TutorTransport transport;
+  final bool singlePhrase;
   @override
   State<_Connect> createState() => _ConnectState();
 }
@@ -50,7 +51,12 @@ class _ConnectState extends State<_Connect> {
             children: [
               Row(
                 children: [
-                  Expanded(child: Text('Собеседник с ИИ', style: AppText.display(23, height: 1.25))),
+                  Expanded(
+                    child: Text(
+                      widget.singlePhrase ? 'Разбор фразы' : 'Собеседник с ИИ',
+                      style: AppText.display(23, height: 1.25),
+                    ),
+                  ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
                     tooltip: 'Закрыть',
@@ -126,7 +132,10 @@ class _ConnectState extends State<_Connect> {
               ),
               if (error != null) SelectableText(error!, style: TextStyle(color: AppColors.red)),
               const SizedBox(height: 10),
-              FilledButton(onPressed: start, child: const Text('Начать диалог')),
+              FilledButton(
+                onPressed: start,
+                child: Text(widget.singlePhrase ? 'Выбрать сервис' : 'Начать диалог'),
+              ),
               TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
             ],
           ),

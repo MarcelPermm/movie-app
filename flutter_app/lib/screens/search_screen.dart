@@ -169,10 +169,23 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     if (_results.isEmpty) {
+      if (_loading) return const SizedBox.shrink();
+      final empty = _controller.text.trim().isEmpty;
       return Center(
-        child: Text(
-          _controller.text.trim().isEmpty ? 'Начни вводить название' : (_loading ? '' : 'Ничего не нашлось'),
-          style: TextStyle(color: AppColors.textDim, fontSize: 14),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(empty ? Icons.search_rounded : Icons.search_off_rounded, color: AppColors.gold, size: 44),
+              const SizedBox(height: 16),
+              Text(
+                empty ? 'Начни вводить название' : 'Ничего не нашлось',
+                textAlign: TextAlign.center,
+                style: AppText.display(22, height: 1.3),
+              ),
+            ],
+          ),
         ),
       );
     }

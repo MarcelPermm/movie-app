@@ -140,7 +140,7 @@ class _Summary extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('${_pretty(start)} — ${_pretty(day)}', style: _muted),
-            const Text('Неделя в заметках', style: _heading),
+            Text('Неделя в заметках', style: _heading),
             _gap,
             Text('Дней с записями · ${days.length} из 7\nВсего записей · ${week.length}'),
             _gap,

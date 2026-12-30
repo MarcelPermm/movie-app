@@ -72,7 +72,9 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
         color: AppColors.gold,
         backgroundColor: AppColors.sheet,
         onRefresh: _load,
-        child: _buildBody(),
+        child: Center(
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 840), child: _buildBody()),
+        ),
       ),
     );
   }
@@ -102,7 +104,20 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      children: _items.map(_buildCard).toList(),
+
+      children: [
+        for (final (name, group) in [
+          ('Можно подарить', _items.where((i) => !i.isReserved)),
+          ('Забронировано', _items.where((i) => i.isReserved)),
+        ])
+          if (group.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Text(name, style: AppText.display(23)),
+            ),
+            ...group.map(_buildCard),
+          ],
+      ],
     );
   }
 
@@ -115,7 +130,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(color: item.reservedByMe ? AppColors.green : AppColors.border),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.medium),
       ),
       child: Opacity(
         opacity: takenByOther ? 0.55 : 1,
@@ -128,7 +143,7 @@ class _FriendWishlistScreenState extends State<FriendWishlistScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(AppRadius.small),
                     child: SizedBox(
                       height: 64,
                       width: 64,
@@ -273,9 +288,7 @@ class _Pledge extends StatefulWidget {
 
 class _PledgeState extends State<_Pledge> {
   late final input = TextEditingController(
-    text: widget.item.myContribution == null
-        ? ''
-        : editableMoney((widget.item.myContribution! * 100).round()),
+    text: widget.item.myContribution == null ? '' : editableMoney((widget.item.myContribution! * 100).round()),
   );
   bool invalid = false;
   @override

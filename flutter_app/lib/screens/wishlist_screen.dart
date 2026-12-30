@@ -123,10 +123,77 @@ class _WishlistScreenState extends State<WishlistScreen> {
         ],
       );
     }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      children: repo.items.map(_buildItemCard).toList(),
+
+    final active = repo.items.where((e) => !_done(e)).toList();
+    final fulfilled = repo.items.where(_done).toList();
+    Widget section(String name, List<WishItem> items) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(name, style: AppText.display(24))),
+              Text('${items.length}', style: AppText.number(19, color: AppColors.gold)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Text(
+                name == 'Хочу' ? 'Все желания исполнились' : 'Отметь галочкой то, что уже сбылось.',
+                style: TextStyle(color: AppColors.textDim),
+              ),
+            ),
+          ...items.map(_buildItemCard),
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (_, box) {
+        final wide = box.maxWidth >= 840;
+        final todo = section('Хочу', active);
+        final done = section('Исполнилось', fulfilled);
+        return ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(wide ? 28 : 16, 20, wide ? 28 : 16, 48),
+          children: [
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 11, child: todo),
+                  const SizedBox(width: 28),
+                  Expanded(flex: 10, child: done),
+                ],
+              )
+            else ...[
+              todo,
+              const SizedBox(height: 14),
+              done,
+            ],
+          ],
+        );
+      },
     );
+  }
+
+  // A gift can be fulfilled without buying it. The marker must never
+  // create, reverse or duplicate a budget transaction.
+  bool _done(WishItem item) {
+    final goal = Organizer.data['wish-${item.id}'];
+    return goal is Map && (goal['fulfilled'] ?? goal['bought']) == true;
+  }
+
+  Future<void> _toggle(WishItem item) async {
+    if (item.id <= 0 || Organizer.user == null || _recording.contains(item.id)) return;
+    final key = 'wish-${item.id}';
+    final current = Organizer.data[key];
+    await Organizer.set(key, {
+      if (current is Map) ...Map<String, dynamic>.from(current),
+      'fulfilled': !_done(item),
+    });
   }
 
   Widget _buildItemCard(WishItem item) {
@@ -134,6 +201,11 @@ class _WishlistScreenState extends State<WishlistScreen> {
     final saved = goal is Map && goal['saved'] is int ? goal['saved'] as int : 0;
     final purchased = goal is Map && goal['bought'] == true;
     final cost = ((item.price ?? 0) * 100).round();
+    final done = _done(item);
+    final tint = done
+        ? AppColors.green
+        : [AppColors.gold, AppColors.green, AppColors.blue, AppColors.red][item.id % 4];
+    final paper = AppTheme.spec.id == AppThemeId.paper;
     return Dismissible(
       key: ValueKey('wish-${item.id}'),
       direction: DismissDirection.endToStart,
@@ -143,7 +215,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
         margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(
           color: AppColors.red.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.medium),
         ),
         child: Icon(Icons.delete_outline, color: AppColors.red),
       ),
@@ -151,20 +223,31 @@ class _WishlistScreenState extends State<WishlistScreen> {
       onDismissed: (_) => context.read<WishlistRepository>().removeItem(item),
       child: Container(
         margin: const EdgeInsets.only(bottom: 10),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border.all(color: AppColors.border),
-          borderRadius: BorderRadius.circular(12),
-        ),
+
+        decoration: paper
+            ? cardDecoration()
+            : BoxDecoration(
+                color: done ? AppColors.surface : Color.alphaBlend(tint.withValues(alpha: .05), AppColors.surface),
+                border: Border.all(color: AppColors.border),
+                borderRadius: BorderRadius.circular(AppRadius.medium),
+              ),
         child: InkWell(
           onTap: () => _editItem(item),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.medium),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _WishImage(url: item.image),
+                if (item.image?.isNotEmpty == true)
+                  _WishImage(url: item.image)
+                else
+                  CircleAvatar(
+                    radius: 21,
+                    backgroundColor: tint.withValues(alpha: .14),
+                    foregroundColor: tint,
+                    child: Icon(done ? Icons.celebration_outlined : Icons.card_giftcard_outlined, size: 22),
+                  ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -174,7 +257,11 @@ class _WishlistScreenState extends State<WishlistScreen> {
                         item.title,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: done ? AppColors.textDim : AppColors.text,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Wrap(
@@ -202,8 +289,8 @@ class _WishlistScreenState extends State<WishlistScreen> {
                       ],
                       if (item.id > 0 && item.currency == 'RUB') ...[
                         const SizedBox(height: 10),
-                        if (saved > 0 && !purchased) ...[
-                          if (cost > 0)
+                        if (saved > 0 && !purchased && !done) ...[
+                          if (cost > 0 && !Organizer.private)
                             LinearProgressIndicator(
                               value: (saved / cost).clamp(0.0, 1.0),
                               color: AppColors.green,
@@ -218,7 +305,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
                         ],
                         if (purchased)
                           const Text('Покупка учтена', style: TextStyle(fontSize: 13))
-                        else
+                        else if (!done)
                           TextButton.icon(
                             onPressed: _recording.contains(item.id) ? null : () => _savings(item, saved),
                             icon: const Icon(Icons.savings_outlined, size: 18),
@@ -228,6 +315,20 @@ class _WishlistScreenState extends State<WishlistScreen> {
                     ],
                   ),
                 ),
+                if (item.id > 0)
+                  IconButton(
+                    tooltip: done ? 'Вернуть в желания' : 'Отметить исполненным',
+                    icon: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 170),
+                      child: Icon(
+                        done ? Icons.check_circle_rounded : Icons.circle_outlined,
+                        key: ValueKey(done),
+                        color: done ? AppColors.green : AppColors.textDim,
+                        size: 24,
+                      ),
+                    ),
+                    onPressed: _recording.contains(item.id) ? null : () => _toggle(item),
+                  ),
               ],
             ),
           ),
@@ -250,7 +351,10 @@ class _WishlistScreenState extends State<WishlistScreen> {
     final current = Organizer.data[key];
     if (current is Map && current['bought'] == true) return;
     if (!result.buy) {
-      await Organizer.set(key, {'saved': result.amount});
+      await Organizer.set(key, {
+        if (current is Map) ...Map<String, dynamic>.from(current),
+        'saved': result.amount,
+      });
       return;
     }
     final now = DateTime.now();
@@ -290,9 +394,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
       if (mounted) messenger.showSnackBar(const SnackBar(content: Text('Покупка добавлена в бюджет')));
     } on Object {
       if (mounted) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Проверьте историю трат перед повторной записью')),
-        );
+        messenger.showSnackBar(const SnackBar(content: Text('Проверьте историю трат перед повторной записью')));
       }
     } finally {
       if (mounted) setState(() => _recording.remove(item.id));
@@ -375,7 +477,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.medium),
       ),
       child: ListTile(
         leading: _Avatar(name: request.displayName),
@@ -407,12 +509,11 @@ class _WishlistScreenState extends State<WishlistScreen> {
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.medium),
       ),
       child: ListTile(
-        onTap: () => Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => FriendWishlistScreen(friend: friend))),
+        onTap: () =>
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => FriendWishlistScreen(friend: friend))),
         onLongPress: () => _removeFriend(friend),
         leading: _Avatar(name: friend.displayName),
         title: Text(friend.displayName, style: TextStyle(color: AppColors.text, fontSize: 15)),
@@ -423,9 +524,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
           onSelected: (v) {
             if (v == 'remove') _removeFriend(friend);
             if (v == 'list') {
-              Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (_) => FriendWishlistScreen(friend: friend)));
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => FriendWishlistScreen(friend: friend)));
             }
           },
           itemBuilder: (_) => const [
@@ -608,7 +707,7 @@ class _WishImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(9),
+      borderRadius: BorderRadius.circular(AppRadius.small),
       child: SizedBox(
         height: 64,
         width: 64,
@@ -827,7 +926,7 @@ class _WishDialogState extends State<_WishDialog> {
                       decoration: BoxDecoration(
                         color: selected ? AppColors.gold : AppColors.bg,
                         border: Border.all(color: selected ? AppColors.gold : AppColors.border),
-                        borderRadius: BorderRadius.circular(9),
+                        borderRadius: BorderRadius.circular(AppRadius.small),
                       ),
                       child: Text(
                         e.value,

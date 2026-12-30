@@ -189,7 +189,7 @@ class _MonkeyAppState extends State<MonkeyApp> with WidgetsBindingObserver {
       // Тема меняется мгновенно: плавный переход цвета смотрелся бы
       // рассинхронно с экранами, которые перерисовываются сразу.
       themeAnimationDuration: Duration.zero,
-      // Общий фон под всеми экранами (у «Стекла» — размытые пятна).
+      // Общий фон при смене маршрута и темы.
       builder: (context, child) => Stack(
         fit: StackFit.expand,
         children: [
