@@ -178,6 +178,14 @@ def mark_change(uid, group):
 async def observe_changes(request: Request, call_next):
     result = await call_next(request)
     path = request.url.path
+    # Flutter uses stable filenames even for a new release. Let browsers
+    # revalidate the shell and manifests with ETag instead of mixing versions.
+    if request.method in {"GET", "HEAD"} and path in {
+        "/monkey/", "/monkey/index.html", "/monkey/flutter_bootstrap.js",
+        "/monkey/main.dart.js", "/monkey/assets/AssetManifest.bin.json",
+        "/monkey/assets/AssetManifest.bin", "/monkey/assets/FontManifest.json",
+    }:
+        result.headers["Cache-Control"] = "no-cache"
     if (request.method not in {'PUT', 'POST', 'PATCH', 'DELETE'} or result.status_code >= 300
             or path.startswith(('/budget/cloud', '/budget/parse-statement'))):
         return result
@@ -203,6 +211,19 @@ def validate_progress(doc):
         raise HTTPException(422, "Некорректные данные прогресса")
     if len(json.dumps(doc, ensure_ascii=False).encode('utf8')) > MAX_BYTES:
         raise HTTPException(413, "Слишком большой объём данных")
+    organizer = doc.get("organizer", {})
+    diary, atlas = organizer.get("diaryV6", {}), organizer.get("atlasV6", {})
+    if not isinstance(diary, dict) or any(not isinstance(entry, dict) for entry in diary.values()):
+        raise HTTPException(422, "Некорректные записи дневника")
+    if not isinstance(atlas, dict) or set(atlas) - {"en", "es"}:
+        raise HTTPException(422, "Некорректный языковой курс")
+    for course in atlas.values():
+        if not isinstance(course, dict):
+            raise HTTPException(422, "Некорректный языковой курс")
+        for key in ("records", "books", "custom", "days", "sets"):
+            rows = course.get(key, {})
+            if not isinstance(rows, dict) or any(not isinstance(row, dict) for row in rows.values()):
+                raise HTTPException(422, "Некорректные данные курса")
     for lang in ('en','es'):
         for key, word in doc.get(lang, {}).items():
             if (not isinstance(word, dict) or not isinstance(word.get('word'),str)
