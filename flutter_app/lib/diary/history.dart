@@ -13,13 +13,13 @@ Widget _intensities(_Entry entry, [ValueChanged<int>? onPick]) => Wrap(
     for (final (i, n) in entry.levels.entries.map((v) => (v.key, v.value)))
       Material(
         borderRadius: BorderRadius.circular(14),
-        color: AppColors.surfaceHigh,
+        color: onPick == null ? Colors.transparent : AppColors.surfaceHigh,
         child: InkWell(
           onTap: onPick == null ? null : () => onPick(i),
           borderRadius: BorderRadius.circular(14),
           child: Container(
-            constraints: BoxConstraints(minHeight: onPick == null ? 35 : 46),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            constraints: BoxConstraints(minHeight: onPick == null ? 35 : 48),
+            padding: EdgeInsets.symmetric(horizontal: onPick == null ? 0 : 10, vertical: 5),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: onPick != null && i == entry.active ? _tints[i] : Colors.transparent),
@@ -44,10 +44,17 @@ Widget _intensities(_Entry entry, [ValueChanged<int>? onPick]) => Wrap(
 );
 
 class _Note extends StatelessWidget {
-  const _Note({super.key, required this.entry, required this.full, required this.edit, required this.remove});
+  const _Note({
+    super.key,
+    required this.entry,
+    required this.full,
+    required this.edit,
+    required this.remove,
+    required this.changeVisibility,
+  });
   final bool full;
   final _Entry entry;
-  final VoidCallback edit, remove;
+  final VoidCallback edit, remove, changeVisibility;
   @override
   Widget build(BuildContext context) {
     final e = entry,
@@ -55,10 +62,13 @@ class _Note extends StatelessWidget {
           for (final i in e.tags) _events[i],
           if (e.energy >= 0) ['Мало сил', 'Сил хватает', 'Много сил'][e.energy],
         ];
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+    final compact = MediaQuery.textScalerOf(context).scale(16) > 21;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
       child: Padding(
-        padding: _pad,
+        padding: const EdgeInsets.only(top: 10, bottom: 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -67,17 +77,24 @@ class _Note extends StatelessWidget {
                 if (e.mood < 0)
                   const Icon(Icons.edit_note_outlined, size: 32)
                 else
-                  CustomPaint(size: const Size.square(36), painter: _Face(e.mood)),
-                const SizedBox(width: 8),
+                  CustomPaint(size: const Size.square(46), painter: _WeatherMark(e.mood)),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         e.mood < 0 ? 'Заметка' : _moods[e.mood],
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
-                      Text([if (full) _pretty(e.date), e.time].join(' · '), style: _muted),
+                      Text(
+                        [if (full) _pretty(e.date), e.time].join(' · '),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Color.lerp(AppColors.textDim, AppColors.text, .45),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -86,29 +103,57 @@ class _Note extends StatelessWidget {
                   tooltip: 'Изменить запись',
                   icon: const Icon(Icons.edit_outlined, size: 20),
                 ),
-                IconButton(
-                  onPressed: remove,
-                  tooltip: 'Удалить запись',
-                  icon: const Icon(Icons.delete_outline, size: 20),
+                PopupMenuButton<String>(
+                  tooltip: 'Действия с записью',
+                  icon: const Icon(Icons.more_horiz_rounded),
+                  itemBuilder: (context) => [
+                    PopupMenuItem(value: 'visibility', child: Text(e.hidden ? 'Вернуть в дневник' : 'Скрыть запись')),
+                    const PopupMenuItem(value: 'delete', child: Text('Удалить запись')),
+                  ],
+                  onSelected: (value) {
+                    if (!context.mounted) return;
+                    if (value == 'visibility') {
+                      changeVisibility();
+                    } else {
+                      remove();
+                    }
+                  },
                 ),
               ],
             ),
-            if (e.note.isNotEmpty) ...[_gap, SelectableText(e.note, style: const TextStyle(height: 1.5))],
-            if (e.levels.isNotEmpty) ...[_gap, _intensities(e)],
-            if (tags.isNotEmpty) ...[_gap, Text(tags.join(' · '), style: _muted)],
-            if (e.answers.any((s) => s.isNotEmpty))
+            Padding(
+              padding: EdgeInsets.only(left: compact ? 0 : 58),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (e.note.isNotEmpty) ...[_gap, _StoryText(e.note)],
+                  if (e.levels.isNotEmpty || tags.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 16,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (e.levels.isNotEmpty) _intensities(e),
+                        if (tags.isNotEmpty) Text(tags.join(' · '), style: _muted),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            for (final path in e.answered)
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                title: Text(_prompts[e.path].first),
+                title: Text(_prompts[path].first),
                 children: [
-                  for (final (i, t) in e.answers.indexed)
+                  for (final (i, t) in e.answersFor(path).indexed)
                     if (t.isNotEmpty) ...[
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: Text(_prompts[e.path][i + 1], style: _muted),
+                        child: Text(_prompts[path][i + 1], style: _muted),
                       ),
-                      SelectableText(t),
+                      _selectable(t),
                       _gap,
                     ],
                 ],
@@ -120,86 +165,37 @@ class _Note extends StatelessWidget {
   }
 }
 
-class _Summary extends StatelessWidget {
-  const _Summary(this.day, this.rows, this.onFilter);
-  final DateTime day;
-  final List<_Entry> rows;
-  final ValueChanged<int> onFilter;
+Widget _selectable(String text, {TextStyle? style}) => ConstrainedBox(
+  constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+  child: SelectableText(text, style: style),
+);
+
+class _StoryText extends StatefulWidget {
+  const _StoryText(this.text);
+  final String text;
+  @override
+  State<_StoryText> createState() => _StoryTextState();
+}
+
+class _StoryTextState extends State<_StoryText> {
+  bool expanded = false;
   @override
   Widget build(BuildContext context) {
-    final start = _shift(day, -6);
-    final week = rows.where((row) => !row.date.isBefore(start) && !row.date.isAfter(day)).toList();
-    final days = week.map((e) => e.date).toSet();
-    final counts = [for (var i = 0; i < _events.length; i++) (i, week.where((e) => e.tags.contains(i)).length)]
-      ..sort((a, b) => b.$2.compareTo(a.$2));
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: _pad,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('${_pretty(start)} — ${_pretty(day)}', style: _muted),
-            Text('Неделя в заметках', style: _heading),
-            _gap,
-            Text('Дней с записями · ${days.length} из 7\nВсего записей · ${week.length}'),
-            _gap,
-            Row(
-              children: [
-                for (var j = 0; j < 7; j++)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: Column(
-                        children: [
-                          Text(_week[_shift(start, j).weekday - 1], style: _muted),
-                          const SizedBox(height: 5),
-                          Container(
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: days.contains(_shift(start, j)) ? AppColors.gold : AppColors.surfaceTop,
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            if (counts.first.$2 > 0) ...[
-              _gap,
-              Text('Частые события. Нажми для поиска за всё время.', style: _muted),
-              for (final (i, n) in counts.take(3))
-                if (n > 0)
-                  InkWell(
-                    onTap: () => onFilter(i),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Row(
-                        children: [
-                          Expanded(child: Text(_events[i])),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: LinearProgressIndicator(
-                              value: n / week.length,
-                              color: AppColors.gold,
-                              backgroundColor: AppColors.surfaceTop,
-                              minHeight: 6,
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text('$n'),
-                          const Icon(Icons.chevron_right, size: 18),
-                        ],
-                      ),
-                    ),
-                  ),
-            ],
-          ],
+    final compact = widget.text.length > 250 || '\n'.allMatches(widget.text).length >= 5;
+    const style = TextStyle(height: 1.5, fontSize: 17);
+    if (!compact) return _selectable(widget.text, style: style);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!expanded)
+          Text(widget.text, maxLines: 5, overflow: TextOverflow.ellipsis, style: style)
+        else
+          _selectable(widget.text, style: style),
+        TextButton(
+          onPressed: () => setState(() => expanded = !expanded),
+          child: Text(expanded ? 'Свернуть текст' : 'Читать целиком'),
         ),
-      ),
+      ],
     );
   }
 }

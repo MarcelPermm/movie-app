@@ -21,33 +21,35 @@ class _SpendCalendar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final last = DateTime(month.year, month.month + 1, 0).day;
-    final peak = totals.values.fold<int>(1, math.max);
+    final peak = totals.values.fold<int>(1, (max, amount) => math.max(max, amount.abs()));
     final motion = !MediaQuery.disableAnimationsOf(context);
     final prefix = ymd(month).substring(0, 8);
     Widget day(int d) {
       final key = '$prefix${d.toString().padLeft(2, '0')}';
       final amount = totals[key] ?? 0;
       final selected = active == key;
-      final ink = selected || active == null ? accent : AppColors.textDim;
+      final fraction = amount.abs() / peak;
+      final color = amount < 0 ? AppColors.green : accent;
+      final ink = selected || active == null ? color : AppColors.textDim;
       final label = '$d ${_BudgetScreenState._months[month.month - 1]} · ${formatCents(amount)}';
       return Expanded(
         child: Tooltip(
           message: label,
           waitDuration: const Duration(milliseconds: 110),
           child: Semantics(
-            button: amount > 0,
+            button: amount != 0,
             selected: selected,
             child: InkWell(
               key: ValueKey('spend-$key'),
               borderRadius: BorderRadius.circular(4),
               onTap: amount == 0 ? null : () => onChanged(selected ? null : key),
               child: Align(
-                alignment: Alignment.bottomCenter,
+                alignment: amount < 0 ? Alignment.topCenter : Alignment.bottomCenter,
                 child: AnimatedContainer(
                   duration: motion ? const Duration(milliseconds: 210) : Duration.zero,
                   curve: Curves.easeOutCubic,
                   margin: const EdgeInsets.symmetric(horizontal: 1.6),
-                  height: amount == 0 ? 2 : 4 + 56 * amount / peak,
+                  height: amount == 0 ? 2 : 4 + 56 * fraction,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(3),
                     color: amount == 0
@@ -57,7 +59,7 @@ class _SpendCalendar extends StatelessWidget {
                                 ? 1.0
                                 : active != null
                                 ? .32
-                                : .55 + .45 * amount / peak,
+                                : .55 + .45 * fraction,
                           ),
                   ),
                 ),
@@ -95,6 +97,8 @@ class _SpendCalendar extends StatelessWidget {
               ],
             ),
           ),
+          if (totals.values.any((amount) => amount < 0))
+            Text('↑ Расходы · ↓ Возвраты', style: TextStyle(fontSize: 12, color: AppColors.textDim)),
           if (active != null)
             Align(
               alignment: Alignment.centerLeft,
@@ -298,7 +302,7 @@ class _Balance extends StatelessWidget {
       dimension: wide ? 104 : 72,
       child: _Donut(
         slices: slices,
-        total: spent,
+        total: _sliceTotal(slices),
         selected: selected,
         onSelect: onSelect,
         child: Text('$count', style: AppText.number(wide ? 28 : 22, color: ink)),
@@ -399,6 +403,10 @@ List<_Slice> _distribution(BudgetRepository repo, Map<int?, int> spent, Map<int,
   }
   return slices..sort((a, b) => b.amount.compareTo(a.amount));
 }
+
+// В круг попадают только положительные категории. Из-за возвратов
+// итог месяца может быть нулевым даже при наличии таких категорий.
+int _sliceTotal(List<_Slice> slices) => slices.fold(0, (total, slice) => total + slice.amount);
 
 class _DistributionPanel extends StatefulWidget {
   final List<_Slice> slices;

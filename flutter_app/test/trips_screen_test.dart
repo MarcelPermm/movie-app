@@ -150,12 +150,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(TripDetailScreen), findsOneWidget);
       expect(find.text('Запланировано ещё 6 000 ₽'), findsOneWidget);
+      final detailList = find.descendant(
+        of: find.byKey(const ValueKey('trip-detail-scroll')),
+        matching: find.byType(Scrollable),
+      ).first;
+      // The day strip has its own scrollable. Scroll the active detail pane.
+      await tester.scrollUntilVisible(find.text('По категориям'), 200, scrollable: detailList);
       expect(find.text('По категориям'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.scrollUntilVisible(
         find.text('Билеты на самолёт'),
         220,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: detailList,
       );
       await Scrollable.ensureVisible(
         tester.element(find.byTooltip('Изменить город').first),

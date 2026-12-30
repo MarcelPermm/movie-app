@@ -38,6 +38,68 @@ const _prompts = [
     'Что в нём было для меня важным?',
     'Как повторить что-то похожее?',
   ],
+  // Entries use numeric paths and positional answers. Preserve the three V6
+  // paths verbatim so an older answer always appears under its own question.
+  [
+    'Разобрать по шагам',
+    'Что произошло?',
+    'Какие чувства появились?',
+    'Какая мысль возникла?',
+    'Что ещё могло бы это объяснить?',
+    'Что мне сейчас поможет?',
+  ],
+  ['Следующий шаг', 'Что мне сейчас поможет?'],
+  ['Запомнить деталь', 'Какую деталь хочется запомнить?'],
+  // Path IDs are shared with other devices. Append new prompts only.
+  [
+    'Мой день',
+    'Какой момент сегодня запомнился?',
+    'Что порадовало или огорчило?',
+    'Что из этого дня хочется сохранить?',
+  ],
+  [
+    'Приятный момент',
+    'В какой момент стало хорошо?',
+    'Какая деталь до сих пор перед глазами?',
+    'Есть ли что-то, за что я благодарен?',
+  ],
+  [
+    'Тревога',
+    'Что сейчас тревожит?',
+    'Что об этом уже известно наверняка?',
+    'Что в моих силах сделать сейчас?',
+  ],
+  [
+    'Усталость',
+    'На что сегодня ушло больше всего сил?',
+    'Что можно спокойно отложить?',
+    'Какой отдых мне сейчас доступен?',
+  ],
+  [
+    'Злость',
+    'Что меня задело?',
+    'Что мне важно защитить?',
+    'Что хочется сказать, когда буду готов к разговору?',
+  ],
+  [
+    'Неопределённость',
+    'На какой вопрос пока нет ответа?',
+    'Что остаётся опорой прямо сейчас?',
+    'Когда имеет смысл вернуться к этому вопросу?',
+  ],
+  [
+    'Одиночество',
+    'Каких моментов с другими мне не хватает?',
+    'Какой контакт сейчас был бы комфортным?',
+    'Что я могу сделать для себя сегодня?',
+  ],
+  [
+    'Сложный выбор',
+    'Между какими вариантами я выбираю?',
+    'Что для меня важнее всего в этом решении?',
+    'Что я получаю и чем рискую в каждом варианте?',
+    'Какой маленький шаг поможет мне определиться?',
+  ],
 ];
 const _week = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 const _months = [
@@ -66,44 +128,52 @@ class _Entry {
   String time = '', note = '';
   int mood = -1, active = 0, energy = -1, path = -1;
   int? marker;
+  int step = 0;
+  String? base;
+  bool hidden = false, paused = false;
   final levels = <int, int>{}, tags = <int>{};
-  final reflection = [for (final p in _prompts) List.filled(p.length - 1, '')];
-  List<String> get answers => path < 0 ? [] : reflection[path];
+  // Most records contain only a mood or a note. Allocate only answered paths.
+  final _sets = <int, List<String>>{};
+  List<String> answersFor(int p) => _sets.putIfAbsent(p, () => List.filled(_prompts[p].length - 1, ''));
+  List<String> get answers => path < 0 ? const [] : answersFor(path);
+  Iterable<int> get answered => _sets.keys.where((p) => _sets[p]!.any((a) => a.trim().isNotEmpty));
   bool get empty =>
-      mood < 0 &&
-      energy < 0 &&
-      note.trim().isEmpty &&
-      levels.isEmpty &&
-      tags.isEmpty &&
-      answers.every((s) => s.trim().isEmpty);
-  bool get details => energy >= 0 || levels.isNotEmpty || tags.isNotEmpty || path >= 0;
-  bool get hasDraft => !empty || id != null || reflection.expand((v) => v).any((s) => s.trim().isNotEmpty);
+      mood < 0 && energy < 0 && note.trim().isEmpty && levels.isEmpty && tags.isEmpty && answered.isEmpty;
+  bool get hasDraft => !empty || id != null;
   _Entry(this.date, [this.id]);
 
-  Map<String, dynamic> encode() => {
+  Map<String, dynamic> encode({bool draft = false}) => {
     'date': date.toIso8601String().substring(0, 10),
-    'time': time.isEmpty ? _clock(DateTime.now()) : time,
-    'txt': note.trim(),
+    'time': time.isEmpty && !draft ? _clock(DateTime.now()) : time,
+    'txt': draft ? note : note.trim(),
     'm': mood,
     'energy': energy,
     'path': path,
     'tags': tags.toList()..sort(),
     'levels': {for (final e in levels.entries) e.key.toString(): e.value},
-    'answers': answers.map((s) => s.trim()).toList(),
+    'answers': draft ? answers : answers.map((s) => s.trim()).toList(),
+    if (hidden) 'hidden': true,
+    if (answered.any((p) => p != path))
+      'otherAnswers': {
+        for (final p in answered)
+          if (p != path) '$p': draft ? answersFor(p) : answersFor(p).map((s) => s.trim()).toList(),
+      },
+    if (draft) ...{'id': id, 'base': base, 'step': step, 'paused': paused, 'active': active},
   };
 
-  static _Entry? decode(String id, dynamic data) {
+  static _Entry? decode(String? id, dynamic data, {bool draft = false}) {
     if (data is! Map || data['date'] is! String || data['time'] is! String) return null;
     final date = DateTime.tryParse(data['date']);
     if (date == null ||
         date.year < 1900 ||
         date.toIso8601String().substring(0, 10) != data['date'] ||
-        !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(data['time'])) {
+        (!(draft && data['time'] == '') && !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(data['time']))) {
       return null;
     }
     int index(dynamic n, List values) => n is int && n >= 0 && n < values.length ? n : -1;
     final row = _Entry(date, id)
       ..time = data['time']
+      ..hidden = data['hidden'] == true
       ..note = data['txt'] is String ? data['txt'] : ''
       ..mood = index(data['m'], _moods)
       ..energy = index(data['energy'], _energy)
@@ -118,11 +188,26 @@ class _Entry {
     if (data['tags'] case List tags) {
       row.tags.addAll(tags.whereType<int>().where((i) => index(i, _events) >= 0));
     }
-    if (data['answers'] case List answers) {
-      for (var i = 0; i < math.min(row.answers.length, answers.length); i++) {
-        if (answers[i] is String) row.answers[i] = answers[i];
+    void readAnswers(List<String> target, dynamic answers) {
+      if (answers is! List) return;
+      for (var i = 0; i < math.min(target.length, answers.length); i++) {
+        if (answers[i] is String) target[i] = answers[i];
       }
     }
-    return row.empty ? null : row;
+
+    readAnswers(row.answers, data['answers']);
+    if (data['otherAnswers'] case Map other) {
+      for (var p = 0; p < _prompts.length; p++) {
+        if (p != row.path && other['$p'] is List) readAnswers(row.answersFor(p), other['$p']);
+      }
+    }
+    if (draft) {
+      row.base = data['base'] is String ? data['base'] : null;
+      row.paused = data['paused'] == true;
+      row.step = math.max(0, index(data['step'], row.answers));
+      final active = index(data['active'], _feelings);
+      if (active >= 0) row.active = active;
+    }
+    return row.empty && !(draft && row.hasDraft) ? null : row;
   }
 }

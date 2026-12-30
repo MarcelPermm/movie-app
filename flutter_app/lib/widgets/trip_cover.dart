@@ -7,7 +7,10 @@ import '../core/local_store.dart';
 import '../models/trip.dart';
 
 String _photoKey(int id) => 'localPostcard-$id::u${Organizer.user}';
-String? coverType(int? id) => Organizer.data['cover-$id'] as String?;
+String? coverType(int? id) {
+  final value = Organizer.travel['cover-$id'];
+  return value is String ? value : null;
+}
 MemoryImage? tripPhoto(int? id) {
   if (id == null || Organizer.user == null) return null;
   final bytes = LocalStore.readMap(_photoKey(id))?['image'];

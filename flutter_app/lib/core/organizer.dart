@@ -10,6 +10,19 @@ class Organizer {
   static int? get user => LocalStore.activeOwner;
   static Map<String, dynamic> get data =>
       user == null || !LocalStore.ready ? {} : LocalStore.readMap('organizer::u$user') ?? {};
+  static final _tripIndex = Object();
+
+  /// Travel readers never need a diary, even when they share a sync document.
+  static Map<String, dynamic> get travel => LocalStore.organizerView(_tripIndex, (doc) {
+    return Map<String, dynamic>.unmodifiable({
+      for (final e in doc.entries)
+        if (e.key == 'privacy' || e.key == 'tripPrivacy' ||
+            e.key.startsWith('cover-') || e.key.startsWith('packing-') ||
+            e.key.startsWith('stop-') || e.key.startsWith('stopDetails-'))
+          e.key: e.value is Map ? Map.unmodifiable(e.value) : e.value,
+    });
+  });
+
   static Future<void> update(Map<String, dynamic> fields) async {
     final owner = user;
     if (owner == null || !LocalStore.ready) return;

@@ -1,326 +1,315 @@
 part of 'trip_detail_screen.dart';
 
-/// Calendar dates are indexed in UTC to avoid losing a day at a DST change.
-/// The operations themselves stay in the trip ledger at their original dates.
-class _TripDays extends StatefulWidget {
-  const _TripDays({
-    super.key,
-    required this.trip,
-    required this.cities,
-    required this.rows,
-    required this.date,
-    required this.tile,
-    required this.dayLabel,
-    required this.onAdd,
-    required this.onDate,
-    required this.route,
-  });
-  final Trip trip;
-  final List<Trip> cities;
+int _sum(Iterable<TripExpense> entries) => entries.fold(0, (total, e) => total + e.cents);
+
+/// One calendar shared by the agenda and ledger. Only bank dates affect totals.
+/// The range is indexed lazily in UTC so a DST change never removes a date.
+class _TripCalendar {
+  final TripSchedule schedule;
   final List<TripExpense> rows;
-  final String? date;
-  final Widget Function(TripExpense) tile;
-  final String Function(String) dayLabel;
-  final ValueChanged<DateTime> onAdd;
+  final List<TripStop> stops;
+  final Map<String, List<TripStop>> events = {};
+  final Map<String, TripStop?> links = {};
+  final Map<String, List<TripExpense>> payments = {};
+  final Map<String, List<TripExpense>> related = {};
+  final List<TripExpense> advances = [], later = [], refunds = [], undated = [];
+  final List<String> prefix = [], suffix = [];
+  final Map<String, int> daily = {};
+  late final int count, span;
+  late final DateTime origin;
+  late final String selected;
+  late final TripStop? next;
+  int peak = 1;
+  int inTrip = 0;
+  int outstanding = 0;
+
+  _TripCalendar(this.schedule, this.rows, this.stops, String? focus, DateTime now) {
+    final start = schedule.start;
+    final end = schedule.end;
+    final range = start != null && end != null && !end.isBefore(start);
+    origin = range ? DateTime.utc(start.year, start.month, start.day) : DateTime.utc(now.year, now.month, now.day);
+    span = range ? DateTime.utc(end.year, end.month, end.day).difference(origin).inDays + 1 : 0;
+    final extra = <String>{};
+    for (final event in stops) {
+      (events[event.day] ??= []).add(event);
+      // Ambiguous IDs in old merged trips must never lead to a guessed link.
+      links[event.id] = links.containsKey(event.id) ? null : event;
+      extra.add(event.day);
+    }
+    next = TripStop.next(stops, now);
+    for (final row in rows) {
+      if (!row.isPaid) outstanding += row.plannedAmount ?? 0;
+      if (row.isRefund) refunds.add(row);
+      if (row.stopId case final id? when links[id] != null) {
+        (related[id] ??= []).add(row);
+      }
+      final date = parseDate(row.date);
+      if (date == null || ymd(date) != row.date) {
+        undated.add(row);
+        continue;
+      }
+      (payments[row.date] ??= []).add(row);
+      if (start != null && date.isBefore(start)) {
+        if (!row.isRefund) advances.add(row);
+      } else if (end != null && date.isAfter(end)) {
+        if (!row.isRefund) later.add(row);
+      } else {
+        if (!row.isRefund) inTrip += row.cents;
+        if (!range) extra.add(row.date);
+      }
+    }
+    for (final entry in payments.entries) {
+      final net = daily[entry.key] = _sum(entry.value);
+      if (net.abs() > peak) peak = net.abs();
+    }
+    final today = ymd(now);
+    if (!range) {
+      extra.add(ymd(start ?? end ?? (extra.isEmpty ? now : parseDate(extra.first)!)));
+    }
+    for (final date in extra.toList()..sort()) {
+      if (!range || date.compareTo(ymd(start)) < 0) {
+        prefix.add(date);
+      } else if (date.compareTo(ymd(end)) > 0) {
+        suffix.add(date);
+      }
+    }
+    count = prefix.length + span + suffix.length;
+    selected = focus != null && indexOf(focus) >= 0
+        ? focus
+        : indexOf(today) >= 0
+        ? today
+        : range
+        ? ymd(start)
+        : dayAt(0);
+  }
+
+  int indexOf(String day) {
+    final parsed = DateTime.tryParse('${day}T00:00Z');
+    if (parsed == null) return -1;
+    final delta = parsed.difference(origin).inDays;
+    if (delta >= 0 && delta < span) return prefix.length + delta;
+    final trailing = suffix.indexOf(day);
+    return trailing != -1 ? prefix.length + span + trailing : prefix.indexOf(day);
+  }
+
+  String dayAt(int i) {
+    if (i < prefix.length) return prefix[i];
+    final n = i - prefix.length;
+    if (n < span) return ymd(origin.add(Duration(days: n)));
+    return suffix[n - span];
+  }
+}
+
+const _weekday = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+String _dayLabel(String day) {
+  final d = parseDate(day);
+  return d == null ? day : '${d.day} ${monthGenitive[d.month - 1]}';
+}
+
+class _TripDays extends StatefulWidget {
+  const _TripDays({super.key, required this.calendar, required this.wide, required this.hide, required this.onDate});
+  final _TripCalendar calendar;
+  final bool wide;
+  final bool hide;
   final ValueChanged<String> onDate;
-  final ValueChanged<String> route;
+
   @override
   State<_TripDays> createState() => _TripDaysState();
 }
 
 class _TripDaysState extends State<_TripDays> {
-  bool advance = false;
-  static const week = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
-  int sum(Iterable<TripExpense> rows) => rows.fold<int>(0, (n, e) => n + e.cents);
+  ScrollController? _scroll;
+  int? _lastIndex;
+  double? _lastExtent;
+  double? _lastViewport;
 
-  Widget _amount(String name, int cents, {bool strong = false}) => Row(
-    children: [
-      Expanded(
-        child: Text(name, style: strong ? AppText.display(19) : TextStyle(color: AppColors.textDim)),
-      ),
-      const SizedBox(width: 10),
-      Flexible(
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            formatCents(cents),
-            style: TextStyle(fontSize: strong ? 18 : 15, fontWeight: FontWeight.w700),
-          ),
-        ),
-      ),
-    ],
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final all = widget.rows;
-    final trip = widget.trip;
-    final start = parseDate(trip.startDate);
-    final end = parseDate(trip.endDate);
-    final events = [
-      for (final t in [trip, ...widget.cities]) ...stopsFor(t),
-    ]..sort((a, b) => a.key.split('/')[1].compareTo(b.key.split('/')[1]));
-    final byDay = <String, List<TripExpense>>{};
-    final before = <TripExpense>[], after = <TripExpense>[], undated = <TripExpense>[];
-    for (final e in all) {
-      final date = parseDate(e.date);
-      if (date == null) {
-        undated.add(e);
-      } else if (start != null && date.isBefore(start)) {
-        before.add(e);
-      } else if (end != null && date.isAfter(end)) {
-        after.add(e);
-      } else {
-        (byDay[ymd(date)] ??= []).add(e);
-      }
-    }
-    final known = byDay.keys.toList()..sort();
-    final dated = start != null && end != null && !end.isBefore(start);
-    final origin = dated ? DateTime.utc(start.year, start.month, start.day) : null;
-    final length = dated
-        ? DateTime.utc(end.year, end.month, end.day).difference(origin!).inDays + 1
-        : known.length;
-    String dayAt(int index) => origin == null ? known[index] : ymd(origin.add(Duration(days: index)));
-    final today = ymd(DateTime.now());
-    bool contains(String? value) =>
-        value != null &&
-        length > 0 &&
-        (dated
-            ? value.compareTo(dayAt(0)) >= 0 && value.compareTo(dayAt(length - 1)) <= 0
-            : known.contains(value));
-    final selected = contains(widget.date)
-        ? widget.date!
-        : contains(today)
-        ? today
-        : known.firstOrNull ?? (length > 0 ? dayAt(0) : today);
-    final daily = <String, int>{for (final entry in byDay.entries) entry.key: sum(entry.value)};
-    final peak = daily.values.fold<int>(1, (p, n) => n > p ? n : p);
-    final rows = byDay[selected] ?? const <TripExpense>[];
-    final agenda = events.where((s) => s.key.split('/')[1].startsWith(selected));
-    final chosen = parseDate(selected)!;
-    final selectedIndex = origin == null
-        ? known.indexOf(selected)
-        : DateTime.utc(chosen.year, chosen.month, chosen.day).difference(origin).inDays;
-    Widget extra(String title, List<TripExpense> entries) => ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      childrenPadding: EdgeInsets.zero,
-      title: _amount(title, sum(entries)),
-      children: [
-        for (final e in entries)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(widget.dayLabel(e.date), style: kEyebrowStyle),
-              widget.tile(e),
-            ],
-          ),
-      ],
-    );
-    return PlannerPanel(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Расходы поездки', style: AppText.display(22)),
-          const SizedBox(height: 12),
-          if (start != null) ...[
-            Row(
-              children: [
-                for (final (flag, name) in [(true, 'До поездки'), (false, 'По дням')])
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () => setState(() => advance = flag),
-                      style: TextButton.styleFrom(
-                        backgroundColor: advance == flag ? AppColors.goldWash(.16) : null,
-                        foregroundColor: advance == flag ? AppColors.gold : AppColors.textDim,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.small)),
-                      ),
-                      child: Text(name, textAlign: TextAlign.center),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (advance && start != null) ...[
-            _amount('Авансы', sum(before), strong: true),
-            if (before.isEmpty)
-              const Padding(padding: EdgeInsets.only(top: 14), child: Text('До поездки оплат пока нет.')),
-            for (final e in before) ...[
-              const SizedBox(height: 12),
-              Text(widget.dayLabel(e.date), style: kEyebrowStyle),
-              widget.tile(e),
-            ],
-            TextButton.icon(
-              icon: const Icon(Icons.add),
-              onPressed: () => widget.onAdd(DateTime(start.year, start.month, start.day - 1)),
-              label: const Text('Добавить предоплату'),
-            ),
-          ] else ...[
-            if (before.isNotEmpty) extra('Предоплата', before),
-            _amount('В поездке', sum(byDay.values.expand((v) => v))),
-            if (length > 0) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 134,
-                child: LayoutBuilder(
-                  builder: (_, box) {
-                    final w = (box.maxWidth / length).clamp(48.0, 76.0);
-                    return _DayBars(
-                      key: ValueKey((trip.id, length, dayAt(0))),
-                      initialOffset: (w * selectedIndex - box.maxWidth / 2 + w / 2).clamp(
-                        0.0,
-                        (w * length - box.maxWidth).clamp(0.0, double.infinity),
-                      ),
-                      count: length,
-                      width: w,
-                      builder: (_, i) {
-                        final day = dayAt(i);
-                        final date = parseDate(day)!;
-                        final amount = daily[day] ?? 0;
-                        final active = day == selected;
-                        final color = active ? AppColors.gold : AppColors.textDim;
-                        return Semantics(
-                          selected: active,
-                          button: true,
-                          label: '${widget.dayLabel(day)} · ${formatCents(amount)}',
-                          child: InkWell(
-                            key: ValueKey('trip-day-$day'),
-                            onTap: () => widget.onDate(day),
-                            borderRadius: BorderRadius.circular(AppRadius.small),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 220),
-                              margin: const EdgeInsets.symmetric(horizontal: 2),
-                              decoration: BoxDecoration(
-                                color: active ? AppColors.goldWash(.13) : null,
-                                borderRadius: BorderRadius.circular(AppRadius.small),
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  Expanded(
-                                    child: Align(
-                                      alignment: Alignment.bottomCenter,
-                                      child: AnimatedContainer(
-                                        duration: MediaQuery.disableAnimationsOf(context)
-                                            ? Duration.zero
-                                            : const Duration(milliseconds: 240),
-                                        width: 14,
-                                        height: 4 + 58 * amount / peak,
-                                        decoration: BoxDecoration(
-                                          color: active
-                                              ? color
-                                              : amount == 0
-                                              ? AppColors.border
-                                              : AppColors.goldWash(.40),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  SizedBox(
-                                    height: 48,
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Column(
-                                        children: [
-                                          Text(
-                                            week[date.weekday - 1],
-                                            style: TextStyle(color: color, fontSize: 12),
-                                          ),
-                                          Text(
-                                            '${date.day}',
-                                            style: TextStyle(
-                                              color: color,
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 18),
-              _amount(widget.dayLabel(selected), sum(rows), strong: true),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: () => widget.route(selected),
-                icon: const Icon(Icons.route_outlined, size: 18),
-                label: Text(
-                  agenda.isEmpty
-                      ? 'К маршруту'
-                      : agenda.map((s) => '${s.key.split('/')[1].substring(11, 16)} · ${s.value}').join('  ·  '),
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (rows.isEmpty) Text('В этот день расходов пока нет.', style: TextStyle(color: AppColors.textDim)),
-              for (final e in rows) widget.tile(e),
-            ] else
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 14),
-                child: Text('Задай даты поездки или добавь первую трату.'),
-              ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: () => widget.onAdd(chosen),
-              icon: const Icon(Icons.add, size: 18),
-              label: Text('Трата за ${widget.dayLabel(selected)}'),
-            ),
-            if (after.isNotEmpty) extra('После поездки', after),
-            if (undated.isNotEmpty) extra('Без даты', undated),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _DayBars extends StatefulWidget {
-  const _DayBars({
-    super.key,
-    required this.initialOffset,
-    required this.count,
-    required this.width,
-    required this.builder,
-  });
-  final double initialOffset;
-  final int count;
-  final double width;
-  final IndexedWidgetBuilder builder;
-  @override
-  State<_DayBars> createState() => _DayBarsState();
-}
-
-class _DayBarsState extends State<_DayBars> {
-  late final ScrollController controller = ScrollController(initialScrollOffset: widget.initialOffset);
   @override
   void dispose() {
-    controller.dispose();
+    _scroll?.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Scrollbar(
-    controller: controller,
-    child: ListView.builder(
-      controller: controller,
-      scrollDirection: Axis.horizontal,
-      itemExtent: widget.width,
-      itemCount: widget.count,
-      itemBuilder: widget.builder,
-    ),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final cal = widget.calendar;
+      final wide = widget.wide;
+      final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+      final minWidth = 50.0 * scale;
+      final arrows = box.maxWidth >= 96 + minWidth * 3 && cal.count * minWidth > box.maxWidth;
+      final viewport = box.maxWidth - (arrows ? 96 : 0);
+      final extent = (viewport / cal.count).clamp(minWidth, (wide ? 196 : 106) * scale);
+      final previews =
+          wide &&
+          extent >= 122 * scale &&
+          (cal.events.isNotEmpty || (!widget.hide && cal.daily.values.any((value) => value != 0)));
+      final index = cal.indexOf(cal.selected);
+      final offset = (extent * (index + 0.5) - viewport / 2).clamp(
+        0.0,
+        (extent * cal.count - viewport).clamp(0.0, double.infinity),
+      );
+      final duration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180);
+      if (_scroll == null) {
+        _scroll = ScrollController(initialScrollOffset: offset, keepScrollOffset: false);
+      } else if (index != _lastIndex || extent != _lastExtent || viewport != _lastViewport) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll!.hasClients || _lastIndex != index) return;
+          if (duration == Duration.zero) {
+            _scroll!.jumpTo(offset);
+          } else {
+            _scroll!.animateTo(offset, duration: duration, curve: Curves.easeOut);
+          }
+        });
+      }
+      _lastIndex = index;
+      _lastExtent = extent;
+      _lastViewport = viewport;
+
+      final height = 18 + (previews ? (widget.hide ? 76 : 96) : 54) * scale;
+      final strip = ListView.builder(
+        key: const ValueKey('trip-day-strip'),
+        controller: _scroll,
+        itemCount: cal.count,
+        itemExtent: extent,
+        scrollDirection: Axis.horizontal,
+        itemBuilder: (context, i) {
+          final day = cal.dayAt(i);
+          final date = parseDate(day)!;
+          final selected = i == index;
+          final today = day == ymd(cal.schedule.today);
+          final events = cal.events[day] ?? const <TripStop>[];
+          final title = events.isEmpty ? 'Без событий' : events.first.title;
+          final amount = cal.daily[day] ?? 0;
+          final week = _weekday[date.weekday - 1];
+          final color = selected || today ? AppColors.gold : AppColors.text;
+          final barWidth = !widget.hide && amount != 0 ? 8 + (extent - 30) * amount.abs() / cal.peak : 0.0;
+          return Semantics(
+            button: true,
+            selected: selected,
+            excludeSemantics: true,
+            label: [
+              if (today) 'Сегодня',
+              week,
+              '${_dayLabel(day)} ${date.year}',
+              title,
+              if (!widget.hide) formatCents(amount),
+            ].join(', '),
+            onTap: () => widget.onDate(day),
+            child: InkWell(
+              key: ValueKey('trip-day-$day'),
+              onTap: () => widget.onDate(day),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    previews && today ? 'Сегодня' : week.toUpperCase(),
+                    style: TextStyle(
+                      color: selected ? color : AppColors.textDim,
+                      height: 1.1,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  SizedBox(
+                    width: double.infinity,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Positioned(
+                          left: i == 0 ? extent / 2 : 0,
+                          right: i == cal.count - 1 ? extent / 2 : 0,
+                          child: Divider(color: AppColors.border),
+                        ),
+                        Container(
+                          width: 42 * scale,
+                          height: 36 * scale,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: selected ? AppColors.gold : AppColors.bg,
+                            shape: AppTheme.spec.id == AppThemeId.classic ? BoxShape.circle : BoxShape.rectangle,
+                            border: !selected && today ? Border.all(color: color) : null,
+                          ),
+                          child: Text(
+                            '${date.day}',
+                            style: AppText.number(20, color: selected ? AppColors.onGold : color),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    height: 5,
+                    child: barWidth > 0
+                        ? Center(
+                            child: Container(
+                              width: barWidth,
+                              height: 3,
+                              color: amount < 0 ? AppColors.green : AppColors.gold,
+                            ),
+                          )
+                        : events.isNotEmpty
+                        ? Icon(Icons.circle, size: 5, color: color)
+                        : null,
+                  ),
+                  if (previews) ...[
+                    const SizedBox(height: 6),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      child: Text(
+                        events.isEmpty ? '' : title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.3,
+                          color: events.isEmpty ? AppColors.textDim : AppColors.text,
+                        ),
+                      ),
+                    ),
+                    if (!widget.hide)
+                      Text(
+                        amount == 0 ? '' : formatCents(amount),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, height: 1.3, color: AppColors.textDim),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      );
+      return SizedBox(
+        height: height,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (arrows)
+              IconButton(
+                key: const ValueKey('trip-prev-day'),
+                constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+                tooltip: 'Предыдущий день',
+                onPressed: index > 0 ? () => widget.onDate(cal.dayAt(index - 1)) : null,
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+            SizedBox(
+              width: (extent * cal.count).clamp(0.0, viewport),
+              child: Scrollbar(controller: _scroll, child: strip),
+            ),
+            if (arrows)
+              IconButton(
+                key: const ValueKey('trip-next-day'),
+                constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+                tooltip: 'Следующий день',
+                onPressed: index < cal.count - 1 ? () => widget.onDate(cal.dayAt(index + 1)) : null,
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+          ],
+        ),
+      );
+    },
   );
 }

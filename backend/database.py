@@ -2224,6 +2224,8 @@ def init_trips_tables():
         """)
         cur.execute("ALTER TABLE trips ADD COLUMN IF NOT EXISTS event_type TEXT DEFAULT 'trip'")
         cur.execute("ALTER TABLE trips ADD COLUMN IF NOT EXISTS subtitle TEXT DEFAULT ''")
+        cur.execute("ALTER TABLE trips ADD COLUMN IF NOT EXISTS client_ref TEXT")
+        cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS trips_retry ON trips (user_id, client_ref)")
         cur.execute("ALTER TABLE trips ADD COLUMN IF NOT EXISTS parent_id INTEGER DEFAULT NULL REFERENCES trips(id) ON DELETE SET NULL")
         cur.execute("""
             CREATE TABLE IF NOT EXISTS trip_day_notes (
@@ -2254,6 +2256,9 @@ def init_trips_tables():
         cur.execute("ALTER TABLE trip_expenses ADD COLUMN IF NOT EXISTS planned_max INTEGER")
         cur.execute("ALTER TABLE trip_expenses ADD COLUMN IF NOT EXISTS subcategory TEXT DEFAULT ''")
         cur.execute("ALTER TABLE trip_expenses ADD COLUMN IF NOT EXISTS day TEXT DEFAULT ''")
+        cur.execute("ALTER TABLE trip_expenses ADD COLUMN IF NOT EXISTS client_ref TEXT")
+        cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS trip_expenses_retry "
+                    "ON trip_expenses (user_id, trip_id, client_ref)")
         conn.commit()
     finally:
         conn.close()
@@ -2284,7 +2289,7 @@ def budget_month_payments(user_id: int, year: int, month: int) -> dict:
             ), paid AS (
                 SELECT e.* FROM trip_expenses e
                 JOIN owned o ON o.id = e.trip_id AND o.user_id = e.user_id
-                WHERE e.amount > 0 AND e.date >= %s AND e.date < %s
+                WHERE e.amount <> 0 AND e.date >= %s AND e.date < %s
             ), roots AS (
                 SELECT DISTINCT COALESCE(parent_id, id) AS root FROM owned
                 WHERE (start_date < %s AND COALESCE(end_date, start_date) >= %s)
@@ -2357,14 +2362,15 @@ def get_trips_for_month(user_id: int, year: int, month: int) -> list:
 
 def add_trip(user_id: int, name: str, emoji: str = "✈️",
              start_date: str = None, end_date: str = None, planned_total: int = 0,
-             event_type: str = "trip", subtitle: str = "") -> dict:
+             event_type: str = "trip", subtitle: str = "", client_ref: str = None) -> dict:
     conn = _get_conn()
     try:
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO trips (user_id,name,emoji,start_date,end_date,planned_total,event_type,subtitle) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
-            (user_id, name, emoji, start_date, end_date, planned_total, event_type, subtitle)
+            "INSERT INTO trips (user_id,name,emoji,start_date,end_date,planned_total,event_type,subtitle,client_ref) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (user_id,client_ref) DO UPDATE SET client_ref=EXCLUDED.client_ref RETURNING *",
+            (user_id, name, emoji, start_date, end_date, planned_total, event_type, subtitle, client_ref or None)
         )
         row = dict(cur.fetchone())
         conn.commit()
@@ -2581,16 +2587,18 @@ def get_trip_expenses(trip_id: int, user_id: int) -> list:
 def add_trip_expense(trip_id: int, user_id: int, date: str, amount: int,
                      planned_amount: int = None, category: str = "",
                      note: str = "", emoji: str = "", city: str = "",
-                     planned_max: int = None, subcategory: str = "", day: str = "") -> dict:
+                     planned_max: int = None, subcategory: str = "", day: str = "",
+                     client_ref: str = None) -> dict:
     conn = _get_conn()
     try:
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO trip_expenses "
-            "(trip_id,user_id,date,amount,planned_amount,category,note,emoji,city,planned_max,subcategory,day) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+            "(trip_id,user_id,date,amount,planned_amount,category,note,emoji,city,planned_max,subcategory,day,client_ref) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (user_id,trip_id,client_ref) DO UPDATE SET client_ref=EXCLUDED.client_ref RETURNING *",
             (trip_id, user_id, date, amount, planned_amount, category, note, emoji, city,
-             planned_max, subcategory, day)
+             planned_max, subcategory, day, client_ref or None)
         )
         row = dict(cur.fetchone())
         conn.commit()

@@ -1,30 +1,37 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'trip_tools.dart';
+import 'trip_wallet.dart';
+import '../widgets/travel_story.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../widgets/task_bits.dart' show monthGenitive;
+import '../widgets/trip_memory.dart';
 import '../core/organizer.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../data/trip_repository.dart';
+import '../data/notebook_repository.dart';
 import '../core/local_ledger.dart';
 import '../models/json.dart';
 import '../models/trip.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
-import '../widgets/planner.dart';
 import '../widgets/trip_postcard.dart';
 
 part 'trip_days.dart';
+part 'trip_front.dart';
+part 'trip_event.dart';
+part 'trip_expense.dart';
 
-/// Экран поездки: сколько заложено, сколько ушло и на что.
-///
-/// Многогородняя поездка (на сервере — группа) показывается как на сайте:
-/// сверху сводка по статьям за всю поездку, ниже — каждый город со своим
-/// планом и тратами. У обычной поездки траты разбиваются по городам из
-/// поля «город», если оно заполнено, иначе — по датам.
 class TripDetailScreen extends StatefulWidget {
   final int tripId;
-
   final bool startExpense;
-  const TripDetailScreen({super.key, required this.tripId, this.startExpense = false});
+
+  /// Local calendar key (yyyy-MM-dd), e.g. when opening a date from the trip calendar.
+  final String? initialDay;
+  const TripDetailScreen({super.key, required this.tripId, this.startExpense = false, this.initialDay});
 
   @override
   State<TripDetailScreen> createState() => _TripDetailScreenState();
@@ -34,23 +41,31 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
   bool _busy = false;
   int _tab = 0;
   String? _selectedDay;
-  final _routeKey = GlobalKey();
-  final _expenseKey = GlobalKey();
+  final _scroll = ScrollController();
+  final Set<String> _collapsed = {};
+  late _TripCalendar _calendar;
+  late bool _hide;
+  Timer? _clock;
+  final _drafts = <String, _ExpenseDraft>{};
 
-  void _show(int tab, {String? day}) {
-    setState(() {
-      _tab = tab;
-      if (day != null) _selectedDay = day;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+  @override
+  void initState() {
+    super.initState();
+    _selectedDay = widget.initialDay;
+    Organizer.watch.addListener(_changed);
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) => _changed());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      final target = (tab == 0 ? _routeKey : _expenseKey).currentContext;
-      if (target != null) {
-        Scrollable.ensureVisible(
-          target,
-          alignment: .16,
-          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240),
-        );
+      final repo = context.read<TripRepository>();
+      if (Organizer.travel['packing-${widget.tripId}'] != null) {
+        context.read<NotebookRepository?>()?.load();
+      }
+      final load = repo.loadTree(widget.tripId);
+      if (widget.startExpense) {
+        final trip = repo.tripById(widget.tripId);
+        if (trip == null) return;
+        if (trip.isGroup && repo.citiesOf(trip.id).isEmpty) await load;
+        if (mounted) await _addExpense(date: DateTime.now());
       }
     });
   }
@@ -61,327 +76,393 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
 
   @override
   void dispose() {
+    _clock?.cancel();
+    _scroll.dispose();
     Organizer.watch.removeListener(_changed);
     super.dispose();
   }
 
-  /// Свёрнутые города — их траты спрятаны, виден только заголовок.
-  final Set<String> _collapsed = {};
-
-  @override
-  void initState() {
-    super.initState();
-    Organizer.watch.addListener(_changed);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      final repo = context.read<TripRepository>();
-      final load = repo.loadTree(widget.tripId);
-      if (widget.startExpense) {
-        final trip = repo.tripById(widget.tripId);
-        if (trip == null) return;
-        if (trip.isGroup && repo.citiesOf(trip.id).isEmpty) await load;
-        if (mounted) await _addExpense(trip, trip.isGroup ? repo.citiesOf(trip.id) : []);
-      }
+  void _show(int tab, {String? day}) {
+    setState(() {
+      _tab = tab;
+      if (day != null) _selectedDay = day;
     });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _notice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
     final repo = context.watch<TripRepository>();
     final trip = repo.tripById(widget.tripId);
-
     if (trip == null) {
       return Scaffold(
         appBar: AppBar(),
         body: const EmptyHint(emoji: '🧳', text: 'Поездка не найдена'),
       );
     }
-
-    final cities = trip.isGroup ? repo.citiesOf(trip.id) : const <Trip>[];
+    final cities = repo.citiesOf(trip.id);
     final expenses = repo.expensesOfTree(trip);
-    final reserved = expenses.where((e) => !e.isPaid).fold<int>(0, (n, e) => n + (e.plannedAmount ?? 0));
-    final summary = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TripPostcard(
-          destination: trip.name,
-          tripId: trip.id,
-          compact: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TripOverview(
-                schedule: TripSchedule(trip, DateTime.now()),
-                cities: cities,
-                actualCents: expenses.fold<int>(0, (n, e) => n + e.cents),
-                planned: repo.plannedOf(trip),
-              ),
-              if (reserved > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Text(
-                    'Запланировано ещё ${formatMoney(reserved)}',
-                    style: TextStyle(color: AppColors.blue, fontWeight: FontWeight.w600),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-    final route = TripTools(
-      trip,
-      key: _routeKey,
-      focus: _selectedDay,
-      onDay: (day) => _show(1, day: day),
-    );
-    final packing = TripTools(trip, packing: true);
-    final costs = _TripDays(
-      trip: trip,
-      cities: cities,
-      rows: expenses,
-      date: _selectedDay,
-      key: _expenseKey,
-      tile: _buildExpenseTile,
-      dayLabel: _dayLabel,
-      onAdd: (d) => _addExpense(trip, cities, date: d),
-      onDate: (day) => setState(() => _selectedDay = day),
-      route: (day) => _show(0, day: day),
-    );
-    final breakdown = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (expenses.any((e) => e.isPaid)) ...[
-          const SizedBox(height: 12),
-          if (MediaQuery.sizeOf(context).width < 860 &&
-              expenses.where((e) => e.isPaid).map((e) => e.category).toSet().length > 3)
-            ExpansionTile(title: const Text('Структура расходов'), children: [_buildCategories(expenses)])
-          else
-            _buildCategories(expenses),
-        ],
-      ],
-    );
-    final ledger = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          runSpacing: 10,
-          spacing: 8,
+    final now = DateTime.now();
+    final schedule = TripSchedule(trip, now);
+    final stops = TripStop.read([trip.id, for (final c in cities) c.id]);
+    final cal = _calendar = _TripCalendar(schedule, expenses, stops, _selectedDay, now);
+    _hide = tripAmountsHidden;
+    final selected = cal.selected;
+    final dayRows = cal.payments[selected] ?? const <TripExpense>[];
+    final events = cal.events[selected] ?? const <TripStop>[];
+    final phase = schedule.phase;
+    final next = _tab == 0 && phase == TripPhase.active && (cal.next?.day == selected || _selectedDay == null)
+        ? cal.next
+        : null;
+    final dayText = _dayLabel(selected);
+    final advance = phase == TripPhase.future && _tab != 1 && _selectedDay == null;
+    final preset = advance ? now : parseDate(selected)!;
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final available = (MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal).clamp(0.0, 1280.0);
+    final wideLayout = available >= 900 && available >= 635 * scale && MediaQuery.sizeOf(context).height >= 360;
+    final add = LayoutBuilder(
+      builder: (context, box) {
+        final room = box.maxWidth / scale;
+        final dated = _tab == 1 && scale < 1.6;
+        final compact = room < (dated ? 340 : 194);
+        final label = dated
+            ? 'Трата за $dayText'
+            : advance && room >= 258
+            ? 'Предоплата'
+            : room >= 326
+            ? 'Добавить трату'
+            : 'Трата';
+        return Row(
           children: [
-            Text(trip.isGroup ? 'Города' : 'Все траты', style: AppText.display(23)),
-            if (!trip.isGroup || cities.isNotEmpty)
-              FilledButton.icon(
-                onPressed: () => _addExpense(trip, cities),
-                icon: const Icon(Icons.add_rounded, size: 20),
-                label: Text('Добавить трату', style: TextStyle(fontFamily: AppTheme.spec.bodyFont)),
-                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13)),
-              ),
-          ],
-        ),
-        if (trip.isGroup)
-          ..._buildCityBlocks(repo, trip, cities)
-        else if (expenses.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: PlannerPanel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.receipt_long_outlined, size: 30, color: AppColors.gold),
-                  const SizedBox(height: 14),
-                  Text('Трат пока нет', style: AppText.display(21)),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Добавь стоимость билетов или жилья. План и оплату можно записать отдельно.',
-                    style: TextStyle(color: AppColors.textDim),
+            TripWalletButton(tripId: trip.id, compact: compact),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Tooltip(
+                message: 'Добавить трату',
+                child: FilledButton.icon(
+                  key: const ValueKey('trip-add-expense'),
+                  icon: const Icon(Icons.add_rounded, size: 22),
+                  onPressed: () => _addExpense(date: preset),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 50),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
                   ),
-                ],
+                  label: Text(label, textAlign: TextAlign.center),
+                ),
               ),
             ),
+          ],
+        );
+      },
+    );
+
+    final tabs = _TripTabs(selected: _tab, onSelect: _show);
+    final days = _TripDays(
+      key: ValueKey((trip.id, wideLayout)),
+      calendar: cal,
+      hide: _hide,
+      wide: wideLayout,
+      onDate: (day) => _show(_tab, day: day),
+    );
+    final front = _TripFront(
+      cal: cal,
+      cities: cities,
+      wide: wideLayout,
+      hide: _hide,
+      next: next,
+      onOpen: () => next != null ? _openStop(next) : _editTrip(trip),
+      onPacking: () => _show(2),
+      now: now,
+    );
+
+    final amount = cal.daily[selected] ?? 0;
+    final heading = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            _tab == 1 && dayRows.isNotEmpty ? 'Операции за $dayText' : dayText,
+            style: AppText.display(_tab == 1 ? (wideLayout ? 27 : 19) : (wideLayout ? 36 : 26), height: 1.24),
+          ),
+        ),
+        if (phase == TripPhase.active && selected != ymd(schedule.today) && cal.indexOf(ymd(schedule.today)) >= 0)
+          TextButton.icon(
+            key: const ValueKey('trip-today'),
+            icon: const Icon(Icons.today_outlined, size: 18),
+            onPressed: () {
+              _selectedDay = null;
+              _show(_tab);
+            },
+            label: const Text('Сегодня'),
+          ),
+        if (_tab == 0)
+          TextButton.icon(
+            key: const ValueKey('day-ledger'),
+            icon: const Icon(Icons.account_balance_wallet_outlined, size: 18),
+            onPressed: () => _show(1, day: selected),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+            ),
+            label: Text(_hide ? 'Траты' : 'Траты · ${formatCents(amount)}'),
           )
         else
-          ..._buildSingleTrip(expenses),
-        if (!LocalLedger.owns(trip.id))
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _busy ? null : () => _addCity(trip),
-                icon: const Icon(Icons.add_location_alt_outlined, size: 20),
-                label: Text('Добавить город', style: TextStyle(fontFamily: AppTheme.spec.bodyFont)),
-              ),
-            ),
-          ),
+          Text(_hide ? 'Суммы скрыты' : formatCents(amount), style: AppText.number(wideLayout ? 26 : 20)),
       ],
     );
 
+    Widget header() => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (repo.lastError != null)
+          TextButton.icon(
+            icon: const Icon(Icons.sync_problem),
+            onPressed: () => repo.loadTree(trip.id, forceRefresh: true),
+            label: const Text('Не удалось обновить данные · Повторить'),
+          ),
+        if (_tab == 1 && !wideLayout) ...[
+          _moneySummary(cal, repo.plannedOf(trip)),
+          Divider(height: 20, color: AppColors.border),
+        ],
+        if (_tab != 2) ...[days, SizedBox(height: wideLayout ? 20 : 6), heading, SizedBox(height: wideLayout ? 14 : 6)],
+        if (_tab == 1 && dayRows.isEmpty) const Text('В этот день расходов пока нет.'),
+        if (_tab == 0 && events.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text('Событий пока нет', style: TextStyle(color: AppColors.textDim)),
+          ),
+        if (_tab == 0 && events.length > 4) _newStopButton(selected),
+      ],
+    );
+
+    final contentCount = _tab == 0
+        ? events.length
+        : _tab == 1
+        ? dayRows.length
+        : 1;
+    final showGroups = trip.isGroup && _tab == 0;
+    final showSummary = _tab == 1 || showGroups;
+    Widget footer() => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_tab == 0) ...[
+          if (events.length <= 4) _newStopButton(selected),
+          const SizedBox(height: 10),
+          TripMemory(tripId: trip.id, day: selected),
+          if (wideLayout && !trip.isGroup && dayRows.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Text('Операции за $dayText', style: AppText.display(19, height: 1.2)),
+            const SizedBox(height: 6),
+            for (final e in dayRows.take(3)) _buildExpenseTile(e),
+            if (dayRows.length > 3)
+              TextButton(
+                onPressed: () => _show(1, day: selected),
+                child: const Text('Все операции за день'),
+              ),
+          ],
+        ],
+        if (showSummary) ...[
+          if (!_hide && expenses.any((e) => e.cents > 0)) ...[const SizedBox(height: 16), _buildCategories(expenses)],
+          const SizedBox(height: 16),
+          if (trip.isGroup) ...[
+            Text('Города', style: AppText.display(22)),
+            ..._buildCityBlocks(repo, trip, cities),
+          ] else if (expenses.isNotEmpty)
+            ExpansionTile(
+              key: const PageStorageKey('trip-full-ledger'),
+              title: const Text('Все траты'),
+              tilePadding: EdgeInsets.zero,
+              children: _buildSingleTrip(expenses),
+            ),
+          if (!LocalLedger.owns(trip.id))
+            TextButton.icon(
+              onPressed: _busy ? null : () => _addCity(trip),
+              icon: const Icon(Icons.add_location_alt_outlined),
+              label: const Text('Добавить город'),
+            ),
+        ],
+      ],
+    );
+
+    final inset = available < 360
+        ? 12.0
+        : available < 600
+        ? 18.0
+        : 28.0;
+    final margin =
+        (MediaQuery.sizeOf(context).width - available - MediaQuery.paddingOf(context).horizontal) / 2 + inset;
+    final back = Navigator.canPop(context);
+    final detail = RefreshIndicator(
+      onRefresh: () => repo.loadTree(trip.id, forceRefresh: true),
+      child: ListView.builder(
+        key: const ValueKey('trip-detail-scroll'),
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 28),
+        itemCount: contentCount + 2,
+        itemBuilder: (context, i) {
+          Widget entry() {
+            if (i == 0) return header();
+            if (i > contentCount) return footer();
+            if (_tab == 2) return TripPacking(trip);
+            if (_tab == 1) return _buildExpenseTile(dayRows[i - 1]);
+            final stop = events[i - 1];
+            return _RoutePoint(
+              stop,
+              before: i > 1 ? events[i - 2] : null,
+              after: i < contentCount ? events[i] : null,
+              current: stop == next,
+              linked: cal.related[stop.id]?.length ?? 0,
+              onTap: () => _openStop(stop),
+              wide: wideLayout,
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (i == 0 && _tab == 0 && !wideLayout) front,
+              Padding(padding: EdgeInsets.fromLTRB(wideLayout ? 0 : inset, i == 0 ? 12 : 0, inset, 0), child: entry()),
+            ],
+          );
+        },
+      ),
+    );
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 0,
-        title: Row(
-          children: [
-            TripSymbol(trip.emoji, size: 20),
-            const SizedBox(width: 9),
-            Flexible(
-              child: Text(
-                trip.name,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
+        toolbarHeight: wideLayout ? 88 : 56,
+        leadingWidth: back ? margin + 40 : null,
+        leading: back ? const Align(alignment: Alignment.centerRight, child: BackButton()) : null,
+        titleSpacing: back ? 8 : margin,
+        title: Text(
+          trip.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppText.display(
+            wideLayout
+                ? 40
+                : available < 360
+                ? 20
+                : 24,
+            height: 1.2,
+          ),
         ),
         actions: [
-          if (_busy)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: 14),
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.gold),
-              ),
-            ),
+          if (_busy) const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          IconButton(
+            tooltip: _hide ? 'Показать суммы' : 'Скрыть суммы',
+            icon: Icon(_hide ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+            onPressed: () async {
+              try {
+                await setTripAmountsHidden(!_hide);
+              } catch (_) {
+                _notice('Не удалось сохранить настройку. Попробуй ещё раз.');
+              }
+            },
+          ),
           IconButton(
             tooltip: 'Изменить поездку',
-            icon: Icon(Icons.edit_outlined, color: AppColors.textDim),
+            icon: const Icon(Icons.edit_outlined),
             onPressed: () => _editTrip(trip),
           ),
-          if (LocalLedger.owns(trip.id))
-            Tooltip(
-              message: 'Поездка из бюджета аккаунта',
-              child: Icon(Icons.cloud_outlined, color: AppColors.textDim, size: 19),
-            )
-          else
+          if (!LocalLedger.owns(trip.id))
             IconButton(
               tooltip: 'Добавить город',
-              icon: Icon(Icons.add_location_alt_outlined, color: AppColors.textDim),
+              icon: const Icon(Icons.add_location_alt_outlined),
               onPressed: _busy ? null : () => _addCity(trip),
             ),
-          IconButton(
-            tooltip: 'Добавить трату',
-            icon: Icon(Icons.add, color: AppColors.gold),
-            onPressed: () => _addExpense(trip, cities),
-          ),
-          const SizedBox(width: 6),
+          SizedBox(width: (margin - 10).clamp(0.0, double.infinity)),
         ],
       ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1200),
-            child: RefreshIndicator(
-              color: AppColors.gold,
-              backgroundColor: AppColors.sheet,
-              onRefresh: () => repo.loadTree(trip.id, forceRefresh: true),
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  final wide = box.maxWidth >= 860;
-                  final inset = wide ? 30.0 : 16.0;
-
-                  final sections = wide ? ['Все траты', 'По дням'] : ['Маршрут', 'Расходы', 'Сборы'];
-                  final tabs = Material(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(AppRadius.medium),
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Row(
-                        children: [
-                          for (final (index, name) in sections.indexed)
-                            Expanded(
-                              child: Semantics(
-                                selected: _tab == index,
-                                child: TextButton(
-                                  onPressed: () => setState(() => _tab = index),
-                                  style: TextButton.styleFrom(
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(AppRadius.small),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 3),
-                                    foregroundColor: index == _tab ? AppColors.onGold : AppColors.textDim,
-                                    backgroundColor: index == _tab ? AppColors.gold : null,
-                                  ),
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                  return ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.fromLTRB(inset, 12, inset, 32),
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          summary,
-                          const SizedBox(height: 16),
-                          if (wide)
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  flex: 10,
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [route, const SizedBox(height: 16), packing],
-                                  ),
-                                ),
-                                const SizedBox(width: 20),
-                                Expanded(
-                                  flex: 11,
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [
-                                      tabs,
-                                      const SizedBox(height: 14),
-                                      if (_tab == 1) costs else ledger,
-                                      breakdown,
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            )
-                          else ...[
-                            tabs,
-                            const SizedBox(height: 14),
-                            if (_tab == 2)
-                              packing
-                            else if (_tab == 1) ...[
-                              costs,
-                              breakdown,
-                            ] else ...[
-                              route,
-                              breakdown,
-                              const SizedBox(height: 16),
-                              ledger,
-                            ],
-                          ],
-                        ],
-                      ),
-                    ],
-                  );
-                },
+      bottomNavigationBar: wideLayout
+          ? null
+          : SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: inset, vertical: 8),
+                child: add,
               ),
             ),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: available,
+            child: wideLayout
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: available * .43,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: inset, right: 24),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  key: ValueKey('trip-overview-$_tab'),
+                                  primary: false,
+                                  padding: const EdgeInsets.only(bottom: 20),
+                                  child: _tab == 1 ? _moneySummary(cal, repo.plannedOf(trip)) : front,
+                                ),
+                              ),
+                              const Divider(height: 32),
+                              add,
+                              const SizedBox(height: 20),
+                            ],
+                          ),
+                        ),
+                      ),
+                      VerticalDivider(width: 1, color: AppColors.border),
+                      const SizedBox(width: 26),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.only(right: inset),
+                              child: tabs,
+                            ),
+                            Expanded(child: detail),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      tabs,
+                      Expanded(child: detail),
+                    ],
+                  ),
           ),
         ),
       ),
     );
   }
 
+  Widget _newStopButton(String day) => TextButton.icon(
+    icon: const Icon(Icons.add_alarm_outlined, size: 20),
+    onPressed: () => _editStop(day),
+    style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+    label: const Text('Добавить событие'),
+  );
+
   /// Сводка по статьям за всю поездку: куда ушли деньги.
   Widget _buildCategories(List<TripExpense> expenses) {
     final sums = <String, int>{};
-    for (final e in expenses.where((e) => e.isPaid)) {
+    for (final e in expenses.where((e) => e.cents > 0)) {
       final key = e.category.trim().isEmpty ? 'Прочее' : e.category.trim();
       sums[key] = (sums[key] ?? 0) + e.cents;
     }
@@ -389,11 +470,13 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
     final colors = [AppColors.blue, AppColors.gold, AppColors.green, AppColors.red];
     final total = entries.fold<int>(0, (sum, e) => sum + e.value);
 
-    return PlannerPanel(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('По категориям', style: AppText.display(21)),
+          if (expenses.any((e) => e.isRefund)) const Text('Списания до возвратов'),
           const SizedBox(height: 8),
           ...entries.indexed.map((item) {
             final (i, e) = item;
@@ -422,7 +505,7 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                     child: LinearProgressIndicator(
                       value: e.value / total,
                       minHeight: 4,
-                      backgroundColor: AppColors.bg,
+                      backgroundColor: AppColors.border,
                       valueColor: AlwaysStoppedAnimation(colors[i % colors.length]),
                     ),
                   ),
@@ -520,16 +603,14 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
             onLongPress: onMenu,
             child: Container(
               padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-              decoration: cardDecoration(highlighted: true),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: AppColors.border)),
+              ),
               child: Column(
                 children: [
                   Row(
                     children: [
-                      Icon(
-                        collapsed ? Icons.chevron_right : Icons.expand_more,
-                        size: 20,
-                        color: AppColors.textDim,
-                      ),
+                      Icon(collapsed ? Icons.chevron_right : Icons.expand_more, size: 20, color: AppColors.textDim),
                       const SizedBox(width: 4),
                       TripSymbol(emoji, size: 18),
                       const SizedBox(width: 10),
@@ -549,14 +630,12 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                       if (onEdit != null)
                         IconButton(
                           tooltip: 'Изменить город',
-                          visualDensity: VisualDensity.compact,
                           icon: Icon(Icons.edit_outlined, size: 17, color: AppColors.textDim),
                           onPressed: onEdit,
                         ),
                       if (onMenu != null)
                         IconButton(
                           tooltip: 'Действия с городом',
-                          visualDensity: VisualDensity.compact,
                           icon: Icon(Icons.more_vert, size: 18, color: AppColors.textDim),
                           onPressed: onMenu,
                         )
@@ -564,21 +643,22 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                         const SizedBox(width: 8),
                     ],
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 28, right: 10, top: 4),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        plan > 0 ? '${formatCents(spent)} из ${formatMoney(plan)}' : formatCents(spent),
-                        style: TextStyle(
-                          color: over ? AppColors.red : AppColors.text,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
+                  if (!_hide)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 28, right: 10, top: 4),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          plan > 0 ? '${formatCents(spent)} из ${formatMoney(plan)}' : formatCents(spent),
+                          style: TextStyle(
+                            color: over ? AppColors.red : AppColors.text,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  if (plan > 0) ...[
+                  if (plan > 0 && !_hide) ...[
                     const SizedBox(height: 9),
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
@@ -709,9 +789,8 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
   Future<void> _addCity(Trip trip) async {
     final result = await showDialog<_CityForm>(
       context: context,
-      builder: (_) => _CityDialog(
-        hint: trip.isGroup ? null : '«${trip.name}» станет первым городом, а поездка — многогородней',
-      ),
+      builder: (_) =>
+          _CityDialog(hint: trip.isGroup ? null : '«${trip.name}» станет первым городом, а поездка — многогородней'),
     );
     if (result == null || !mounted) return;
 
@@ -769,462 +848,19 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
           child: Row(
             children: [
               Expanded(child: Text(_dayLabel(date), style: kEyebrowStyle)),
-              Expanded(
-                child: Text(
-                  formatCents(total),
-                  textAlign: TextAlign.end,
-                  style: TextStyle(color: AppColors.textDim, fontSize: 12, fontWeight: FontWeight.w700),
+              if (!_hide)
+                Expanded(
+                  child: Text(
+                    formatCents(total),
+                    textAlign: TextAlign.end,
+                    style: TextStyle(color: AppColors.textDim, fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
                 ),
-              ),
             ],
           ),
         ),
         ...expenses.map(_buildExpenseTile),
       ],
-    );
-  }
-
-  static const _months = [
-    'января',
-    'февраля',
-    'марта',
-    'апреля',
-    'мая',
-    'июня',
-    'июля',
-    'августа',
-    'сентября',
-    'октября',
-    'ноября',
-    'декабря',
-  ];
-
-  String _dayLabel(String date) {
-    final d = parseDate(date);
-    if (d == null) return date;
-    return '${d.day} ${_months[d.month - 1]}';
-  }
-
-  Widget _buildExpenseTile(TripExpense expense) {
-    final planned = expense.plannedAmount;
-
-    return Dismissible(
-      key: ValueKey('trip-expense-${expense.id}'),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        decoration: BoxDecoration(
-          color: AppColors.red.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(AppRadius.small),
-        ),
-        child: Icon(Icons.delete_outline, color: AppColors.red),
-      ),
-      onDismissed: (_) => context.read<TripRepository>().removeExpense(expense),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.small),
-        onTap: () => _editExpense(expense),
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: cardDecoration(),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      expense.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: AppColors.text, fontSize: 14.5),
-                    ),
-                    if (expense.note.isNotEmpty || expense.city.isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        [
-                          if (expense.city.isNotEmpty) expense.city,
-                          if (expense.note.isNotEmpty) expense.note,
-                        ].join('  ·  '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: AppColors.textDim, fontSize: 12),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      expense.isPaid ? formatCents(expense.cents) : '—',
-                      style: TextStyle(
-                        color: expense.isPaid ? AppColors.text : AppColors.textDim,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (planned != null && planned > 0)
-                      Text(
-                        'план ${formatMoney(planned)}',
-                        style: TextStyle(color: AppColors.textDim, fontSize: 11),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _addExpense(Trip trip, List<Trip> cities, {DateTime? date}) async {
-    if (trip.isGroup && cities.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Сначала добавь город — траты многогородней поездки живут в городах')),
-      );
-      return;
-    }
-    final result = await showModalBottomSheet<_TripExpenseForm>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.sheet,
-      builder: (_) => _TripExpenseSheet(
-        initialDate: date ?? _defaultDate(trip),
-        cities: cities,
-        local: LocalLedger.owns(trip.id),
-      ),
-    );
-    if (result == null || !mounted) return;
-
-    await context.read<TripRepository>().addExpense(
-      result.tripId ?? trip.id,
-      amount: result.amount,
-      amountCents: result.amountCents,
-      plannedAmount: result.planned,
-      date: result.date,
-      category: result.category,
-      note: result.note,
-      city: result.city,
-    );
-  }
-
-  /// Сегодня, если поездка идёт сейчас, иначе — её первый день.
-  DateTime _defaultDate(Trip trip) {
-    final now = DateUtils.dateOnly(DateTime.now());
-    final start = parseDate(trip.startDate);
-    final end = parseDate(trip.endDate);
-    if (start != null && end != null && !now.isBefore(start) && !now.isAfter(end)) {
-      return now;
-    }
-    return start ?? now;
-  }
-
-  Future<void> _editExpense(TripExpense expense) async {
-    final result = await showModalBottomSheet<_TripExpenseForm>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.sheet,
-      builder: (_) => _TripExpenseSheet(initial: expense, local: LocalLedger.owns(expense.tripId)),
-    );
-    if (result == null || !mounted) return;
-
-    await context.read<TripRepository>().updateExpense(
-      expense,
-      amount: result.amount,
-      amountCents: result.amountCents,
-      plannedAmount: result.planned,
-      category: result.category,
-      note: result.note,
-      city: result.city,
-    );
-  }
-}
-
-class _TripExpenseForm {
-  final int amount;
-  final int? amountCents;
-  final int? planned;
-  final DateTime date;
-  final String category;
-  final String note;
-  final String city;
-
-  /// Город многогородней поездки, в который ложится трата.
-  final int? tripId;
-
-  const _TripExpenseForm({
-    required this.amount,
-    this.amountCents,
-    required this.date,
-    this.planned,
-    this.category = '',
-    this.note = '',
-    this.city = '',
-    this.tripId,
-  });
-}
-
-/// Ввод траты поездки. Отдельно сумма факта и сумма плана: в поездке сначала
-/// записывают, сколько собираются потратить, и только потом — сколько вышло.
-class _TripExpenseSheet extends StatefulWidget {
-  final TripExpense? initial;
-  final DateTime? initialDate;
-
-  /// Города многогородней поездки. Если не пусто — город выбирается
-  /// из них, а не вписывается текстом.
-  final List<Trip> cities;
-
-  final bool local;
-  const _TripExpenseSheet({this.initial, this.initialDate, this.cities = const [], required this.local});
-
-  @override
-  State<_TripExpenseSheet> createState() => _TripExpenseSheetState();
-}
-
-class _TripExpenseSheetState extends State<_TripExpenseSheet> {
-  late final _amount = TextEditingController(
-    text: (widget.initial?.cents ?? 0) > 0 ? editableMoney(widget.initial!.cents) : '',
-  );
-  late final _planned = TextEditingController(
-    text: (widget.initial?.plannedAmount ?? 0) > 0 ? '${widget.initial!.plannedAmount}' : '',
-  );
-  late final _category = TextEditingController(text: widget.initial?.category ?? '');
-  late final _note = TextEditingController(text: widget.initial?.note ?? '');
-  late final _city = TextEditingController(text: widget.initial?.city ?? '');
-
-  late DateTime _date = parseDate(widget.initial?.date) ?? widget.initialDate ?? DateTime.now();
-
-  /// Выбранный город: по умолчанию тот, в чьи даты попадает трата.
-  late int? _cityId = _cityForDate(_date);
-
-  int? _cityForDate(DateTime date) {
-    if (widget.cities.isEmpty) return null;
-    final day = ymd(date);
-    for (final c in widget.cities) {
-      final from = c.startDate ?? '';
-      final to = c.endDate ?? from;
-      if (from.isNotEmpty && day.compareTo(from) >= 0 && day.compareTo(to) <= 0) return c.id;
-    }
-    return widget.cities.first.id;
-  }
-
-  static const _presets = [
-    (Icons.hotel_rounded, 'Жильё'),
-    (Icons.flight_takeoff_rounded, 'Дорога'),
-    (Icons.restaurant_rounded, 'Еда'),
-    (Icons.confirmation_number_outlined, 'Развлечения'),
-    (Icons.local_taxi_outlined, 'Транспорт'),
-    (Icons.shopping_bag_outlined, 'Покупки'),
-  ];
-
-  @override
-  void dispose() {
-    _amount.dispose();
-    _planned.dispose();
-    _category.dispose();
-    _note.dispose();
-    _city.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickDate() async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: _date.isBefore(DateTime(now.year - 3)) ? _date : DateTime(now.year - 3),
-      lastDate: _date.isAfter(DateTime(now.year + 5)) ? _date : DateTime(now.year + 5),
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        _date = picked;
-        _cityId = _cityForDate(picked);
-      });
-    }
-  }
-
-  void _submit() {
-    final cents = _amount.text.trim().isEmpty ? 0 : parseMoneyCents(_amount.text);
-    if (cents == null || (!widget.local && cents % 100 != 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(widget.local ? 'Проверьте сумму' : 'Для синхронизации укажите целые рубли')),
-      );
-      return;
-    }
-    final planned = int.tryParse(_planned.text.trim());
-    // Пустая запись бессмысленна: либо потратили, либо запланировали.
-    if (cents <= 0 && (planned == null || planned <= 0)) return;
-
-    Navigator.pop(
-      context,
-      _TripExpenseForm(
-        amount: (cents / 100).round(),
-        amountCents: widget.local ? cents : null,
-        planned: planned,
-        date: _date,
-        category: _category.text.trim(),
-        note: _note.text.trim(),
-        city: widget.cities.isEmpty ? _city.text.trim() : '',
-        tripId: _cityId,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: MediaQuery.viewInsetsOf(context).bottom + 20),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.initial == null ? 'Трата в поездке' : 'Изменить трату',
-              style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _amount,
-                    autofocus: true,
-                    keyboardType: TextInputType.numberWithOptions(decimal: widget.local),
-                    decoration: const InputDecoration(
-                      hintText: 'Потрачено, ₽',
-                      prefixIcon: Icon(Icons.payments_outlined, size: 19),
-                    ),
-                    style: TextStyle(color: AppColors.text, fontSize: 16),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: _planned,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(hintText: 'План, ₽'),
-                    style: TextStyle(color: AppColors.text, fontSize: 16),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Text('НА ЧТО', style: kEyebrowStyle),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _presets.map((p) {
-                final selected = _category.text.trim() == p.$2;
-                return GestureDetector(
-                  onTap: () => setState(() => _category.text = selected ? '' : p.$2),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      gradient: selected ? AppColors.goldGradient : null,
-                      color: selected ? null : AppColors.bg,
-                      border: Border.all(color: selected ? Colors.transparent : AppColors.border),
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(p.$1, size: 18, color: selected ? AppColors.bg : AppColors.text),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            p.$2,
-                            style: TextStyle(
-                              color: selected ? AppColors.bg : AppColors.text,
-                              fontSize: 12.5,
-                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _category,
-              decoration: const InputDecoration(hintText: 'Или своё название'),
-              style: TextStyle(color: AppColors.text),
-            ),
-            const SizedBox(height: 10),
-            if (widget.cities.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text('ГОРОД', style: kEyebrowStyle),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: widget.cities.map((c) {
-                  final selected = c.id == _cityId;
-                  return GestureDetector(
-                    onTap: () => setState(() => _cityId = c.id),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: selected ? AppColors.goldWash(0.2) : AppColors.bg,
-                        border: Border.all(color: selected ? AppColors.gold : AppColors.border),
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
-                      child: Text(
-                        c.name,
-                        style: TextStyle(
-                          color: selected ? AppColors.gold : AppColors.text,
-                          fontSize: 12.5,
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ] else
-              TextField(
-                controller: _city,
-                decoration: const InputDecoration(
-                  hintText: 'Город',
-                  prefixIcon: Icon(Icons.place_outlined, size: 19),
-                ),
-                style: TextStyle(color: AppColors.text),
-              ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _note,
-              decoration: const InputDecoration(hintText: 'Комментарий'),
-              style: TextStyle(color: AppColors.text),
-              onSubmitted: (_) => _submit(),
-            ),
-            const SizedBox(height: 14),
-            OutlinedButton.icon(
-              onPressed: _pickDate,
-              icon: const Icon(Icons.event_outlined, size: 18),
-              label: Text(ymd(_date)),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _submit,
-                child: Text(widget.initial == null ? 'Добавить' : 'Сохранить'),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -1343,18 +979,19 @@ class _CityDialogState extends State<_CityDialog> {
               OutlinedButton.icon(
                 onPressed: _pickRange,
                 icon: const Icon(Icons.date_range_outlined, size: 18),
-                label: Text(
-                  _start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}',
-                ),
+                label: Text(_start == null ? 'Выбрать даты' : '${ymd(_start!)} — ${_end == null ? '?' : ymd(_end!)}'),
               ),
               const SizedBox(height: 14),
-              TextField(
-                controller: _planned,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'План, ₽', hintText: 'можно пропустить'),
-                style: TextStyle(color: AppColors.text),
-                onSubmitted: (_) => _submit(),
-              ),
+              if (widget.initial != null && tripAmountsHidden)
+                const Text("Суммы скрыты")
+              else
+                TextField(
+                  controller: _planned,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'План, ₽', hintText: 'можно пропустить'),
+                  style: TextStyle(color: AppColors.text),
+                  onSubmitted: (_) => _submit(),
+                ),
             ],
           ],
         ),

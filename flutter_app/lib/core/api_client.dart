@@ -8,6 +8,7 @@ import 'config.dart';
 import 'http_factory.dart';
 import 'session.dart';
 import 'sync_queue.dart';
+import 'trip_aliases.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -32,9 +33,9 @@ class ApiClient {
 
   /// Клиент собирается фабрикой: на десктопе и мобильных ему нужны
   /// настройки, которых в вебе не существует (см. http_factory_io.dart).
-  final http.Client _http = createHttpClient();
+  final http.Client _http;
 
-  ApiClient(this.session);
+  ApiClient(this.session, {http.Client? transport}) : _http = transport ?? createHttpClient();
 
   Uri _uri(String path, Map<String, String>? query) {
     final params = <String, String>{...?query};
@@ -78,6 +79,13 @@ class ApiClient {
       payload.putIfAbsent('user_id', () => session.userId);
     }
 
+    if (TripAliases.isTemporary(path)) {
+      path = TripAliases.resolve(user, path);
+      if (TripAliases.isTemporary(path)) {
+        return _handleOffline(method, path, payload, query, queueOnFailure, user,
+            'Ожидается синхронизация поездки');
+      }
+    }
     final uri = _uri(path, query);
     final headers = {if (isWrite && body != null) 'Content-Type': 'application/json'};
 

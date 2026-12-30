@@ -63,16 +63,15 @@ class Trip {
     final start = parseDate(startDate);
     if (start == null) return null;
     final today = DateTime.now();
-    final days = DateTime(start.year, start.month, start.day)
-        .difference(DateTime(today.year, today.month, today.day))
-        .inDays;
+    final days = DateTime(
+      start.year,
+      start.month,
+      start.day,
+    ).difference(DateTime(today.year, today.month, today.day)).inDays;
     return days > 0 ? days : null;
   }
 
-  static const _months = [
-    'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
-    'июл', 'авг', 'сен', 'окт', 'ноя', 'дек',
-  ];
+  static const _months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
   static String? _short(String? raw) {
     final d = parseDate(raw);
@@ -81,30 +80,30 @@ class Trip {
   }
 
   factory Trip.fromJson(Map<String, dynamic> j) => Trip(
-        id: asInt(j['id']),
-        name: asString(j['name']),
-        emoji: asString(j['emoji'], '✈️'),
-        startDate: asStringOrNull(j['start_date'])?.split('T').first,
-        endDate: asStringOrNull(j['end_date'])?.split('T').first,
-        plannedTotal: asInt(j['planned_total']),
-        actualTotal: asInt(j['actual_total']),
-        eventType: asString(j['event_type'], 'trip'),
-        subtitle: asString(j['subtitle']),
-        parentId: asIntOrNull(j['parent_id']),
-      );
+    id: asInt(j['id']),
+    name: asString(j['name']),
+    emoji: asString(j['emoji'], '✈️'),
+    startDate: asStringOrNull(j['start_date'])?.split('T').first,
+    endDate: asStringOrNull(j['end_date'])?.split('T').first,
+    plannedTotal: asInt(j['planned_total']),
+    actualTotal: asInt(j['actual_total']),
+    eventType: asString(j['event_type'], 'trip'),
+    subtitle: asString(j['subtitle']),
+    parentId: asIntOrNull(j['parent_id']),
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'emoji': emoji,
-        'start_date': startDate,
-        'end_date': endDate,
-        'planned_total': plannedTotal,
-        'actual_total': actualTotal,
-        'event_type': eventType,
-        'subtitle': subtitle,
-        'parent_id': parentId,
-      };
+    'id': id,
+    'name': name,
+    'emoji': emoji,
+    'start_date': startDate,
+    'end_date': endDate,
+    'planned_total': plannedTotal,
+    'actual_total': actualTotal,
+    'event_type': eventType,
+    'subtitle': subtitle,
+    'parent_id': parentId,
+  };
 
   Trip copyWith({
     String? name,
@@ -116,19 +115,18 @@ class Trip {
     String? subtitle,
     int? parentId,
     bool clearParent = false,
-  }) =>
-      Trip(
-        id: id,
-        name: name ?? this.name,
-        emoji: emoji ?? this.emoji,
-        startDate: startDate ?? this.startDate,
-        endDate: endDate ?? this.endDate,
-        plannedTotal: plannedTotal ?? this.plannedTotal,
-        actualTotal: actualTotal ?? this.actualTotal,
-        eventType: eventType,
-        subtitle: subtitle ?? this.subtitle,
-        parentId: clearParent ? null : (parentId ?? this.parentId),
-      );
+  }) => Trip(
+    id: id,
+    name: name ?? this.name,
+    emoji: emoji ?? this.emoji,
+    startDate: startDate ?? this.startDate,
+    endDate: endDate ?? this.endDate,
+    plannedTotal: plannedTotal ?? this.plannedTotal,
+    actualTotal: actualTotal ?? this.actualTotal,
+    eventType: eventType,
+    subtitle: subtitle ?? this.subtitle,
+    parentId: clearParent ? null : (parentId ?? this.parentId),
+  );
 
   /// Дата начала — по ней план поездки относится к месяцу.
   DateTime? get start => parseDate(startDate);
@@ -145,28 +143,21 @@ class TripSpending {
   final String tripEmoji;
   final TripExpense expense;
 
-  const TripSpending({
-    required this.tripId,
-    required this.tripName,
-    required this.tripEmoji,
-    required this.expense,
-  });
+  const TripSpending({required this.tripId, required this.tripName, required this.tripEmoji, required this.expense});
 
   factory TripSpending.fromJson(Map<String, dynamic> j) => TripSpending(
-        tripId: asInt(j['trip_id']),
-        tripName: asString(j['trip_name']),
-        tripEmoji: asString(j['trip_emoji'], '✈️'),
-        expense: TripExpense.fromJson(
-          Map<String, dynamic>.from(j['expense'] as Map),
-        ),
-      );
+    tripId: asInt(j['trip_id']),
+    tripName: asString(j['trip_name']),
+    tripEmoji: asString(j['trip_emoji'], '✈️'),
+    expense: TripExpense.fromJson(Map<String, dynamic>.from(j['expense'] as Map)),
+  );
 
   Map<String, dynamic> toJson() => {
-        'trip_id': tripId,
-        'trip_name': tripName,
-        'trip_emoji': tripEmoji,
-        'expense': expense.toJson(),
-      };
+    'trip_id': tripId,
+    'trip_name': tripName,
+    'trip_emoji': tripEmoji,
+    'expense': expense.toJson(),
+  };
 }
 
 /// Трата внутри поездки.
@@ -218,39 +209,54 @@ class TripExpense {
   }
 
   /// Потрачено ли уже. Пока сумма нулевая — это только план.
-  bool get isPaid => cents > 0;
+  bool get isPaid => cents != 0;
+  bool get isRefund => cents < 0;
+
+  // The existing day field is free text. A versioned suffix keeps the
+  // original label and stable event ID independent of the bank date.
+  static final _stop = RegExp(r'(?:^|\n)\[monkey:stop:1:([a-zA-Z0-9_-]{1,64})\]$');
+  String? get stopId => _stop.firstMatch(day)?.group(1);
+  String get dayLabel => day.replaceFirst(_stop, '');
+  static String withStop(String originalDay, String? id) {
+    final label = originalDay.replaceFirst(_stop, '');
+    if (id == null || id.isEmpty) return label;
+    if (!RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(id)) {
+      throw ArgumentError.value(id, 'id');
+    }
+    return '${label.isEmpty ? '' : '$label\n'}[monkey:stop:1:$id]';
+  }
 
   factory TripExpense.fromJson(Map<String, dynamic> j) => TripExpense(
-        id: asInt(j['id']),
-        tripId: asInt(j['trip_id']),
-        date: asString(j['date']).split('T').first,
-        amount: asInt(j['amount']),
-        amountCents: asIntOrNull(j['amount_cents']),
-        plannedAmount: asIntOrNull(j['planned_amount']),
-        plannedMax: asIntOrNull(j['planned_max']),
-        category: asString(j['category']),
-        subcategory: asString(j['subcategory']),
-        day: asString(j['day']),
-        note: asString(j['note']),
-        emoji: asString(j['emoji']),
-        city: asString(j['city']),
-      );
+    id: asInt(j['id']),
+    tripId: asInt(j['trip_id']),
+    date: asString(j['date']).split('T').first,
+    amount: asInt(j['amount']),
+    amountCents: asIntOrNull(j['amount_cents']),
+    plannedAmount: asIntOrNull(j['planned_amount']),
+    plannedMax: asIntOrNull(j['planned_max']),
+    category: asString(j['category']),
+    subcategory: asString(j['subcategory']),
+    day: asString(j['day']),
+    note: asString(j['note']),
+    emoji: asString(j['emoji']),
+    city: asString(j['city']),
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'trip_id': tripId,
-        'date': date,
-        'amount': amount,
-        if (amountCents != null) 'amount_cents': amountCents,
-        'planned_amount': plannedAmount,
-        'planned_max': plannedMax,
-        'category': category,
-        'subcategory': subcategory,
-        'day': day,
-        'note': note,
-        'emoji': emoji,
-        'city': city,
-      };
+    'id': id,
+    'trip_id': tripId,
+    'date': date,
+    'amount': amount,
+    if (amountCents != null) 'amount_cents': amountCents,
+    'planned_amount': plannedAmount,
+    'planned_max': plannedMax,
+    'category': category,
+    'subcategory': subcategory,
+    'day': day,
+    'note': note,
+    'emoji': emoji,
+    'city': city,
+  };
 
   TripExpense copyWith({
     int? amount,
@@ -261,20 +267,19 @@ class TripExpense {
     String? city,
     String? day,
     String? date,
-  }) =>
-      TripExpense(
-        id: id,
-        tripId: tripId,
-        date: date ?? this.date,
-        amount: amount ?? this.amount,
-        amountCents: amountCents ?? (amount == null || amount == this.amount ? this.amountCents : null),
-        plannedAmount: plannedAmount ?? this.plannedAmount,
-        plannedMax: plannedMax,
-        category: category ?? this.category,
-        subcategory: subcategory,
-        day: day ?? this.day,
-        note: note ?? this.note,
-        emoji: emoji,
-        city: city ?? this.city,
-      );
+  }) => TripExpense(
+    id: id,
+    tripId: tripId,
+    date: date ?? this.date,
+    amount: amount ?? this.amount,
+    amountCents: amountCents ?? (amount == null || amount == this.amount ? this.amountCents : null),
+    plannedAmount: plannedAmount ?? this.plannedAmount,
+    plannedMax: plannedMax,
+    category: category ?? this.category,
+    subcategory: subcategory,
+    day: day ?? this.day,
+    note: note ?? this.note,
+    emoji: emoji,
+    city: city ?? this.city,
+  );
 }

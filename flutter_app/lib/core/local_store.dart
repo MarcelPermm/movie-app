@@ -26,6 +26,7 @@ class LocalStore {
   /// Migrate the old unscoped game records once to the signed-in profile.
   static void bind(int? user) {
     if (_owner != user) {
+      _dropViews();
       _owner = user;
       ownerChanged.value++;
     }
@@ -88,6 +89,27 @@ class LocalStore {
 
   // ─── Отдельные объекты ──────────────────────────────────────────────
 
+  // Cache only derived read views for the signed-in profile. Each view
+  // supplies a private token. Checking the actual string also covers
+  // externally installed data and failed preference writes rolled back.
+  static final _views = <Object, Object>{};
+  static String? _source;
+  static void _dropViews() {
+    _source = null;
+    _views.clear();
+  }
+
+  static T organizerView<T extends Object>(Object token, T Function(Map<String, dynamic>) select) {
+    if (!ready || _owner == null) return select(const {});
+    final key = 'organizer::u$_owner';
+    final source = _p.getString(key);
+    if (!identical(_source, source)) {
+      _dropViews();
+      _source = source;
+    }
+    return _views.putIfAbsent(token, () => select(readMap(key) ?? const {})) as T;
+  }
+
   static Map<String, dynamic>? readMap(String key) {
     final raw = _p.getString(_scoped(key));
     if (raw == null) return null;
@@ -108,6 +130,7 @@ class LocalStore {
     bool installing = false,
   }) async {
     key=_scoped(key);
+    if (key == 'organizer::u$_owner') _dropViews();
     final before = requireSuccess ? _p.getString(key) : null;
     final encoded = jsonEncode(value);
     try {
@@ -134,6 +157,7 @@ class LocalStore {
   }
 
   static Future<void> remove(String key) async {
+    if (key == 'organizer::u$_owner') _dropViews();
     await _p.remove(key);
     await _p.remove(_syncKey(key));
   }
@@ -155,9 +179,14 @@ class LocalStore {
 
   /// Стереть все настройки и кэш.
   static Future<void> clear() {
+    _dropViews();
     _owner=null;
     return _p.clear();
   }
+
+  static List<String> tripBudgetCaches(int owner) => _p.getKeys().where((key) =>
+      (key.startsWith('cache::budget::trips::') || key.startsWith('cache::budget::events::')) &&
+      key.endsWith('::u$owner')).toList();
 
   static Map<String,dynamic> budgetPlans(int user) => {
     for(final key in _p.getKeys())
@@ -168,7 +197,8 @@ class LocalStore {
   /// Курсы, словарь и месячные лимиты хранятся на устройстве. Выход
   /// сбрасывает сессию и кэш, но оставляет эти данные для следующего входа.
   static Future<void> clearSession() async {
-    final personal = RegExp(r'^(?:episode-(?:parallel|twin)|localPostcard--?[0-9]+|diaryHidden|reading|practice|organizer|academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
+    _dropViews();
+    final personal = RegExp(r'^(?:episode-(?:parallel|twin)|localPostcard--?[0-9]+|tripAliases|tripMemories|tripWallet|diaryDrafts|diaryHidden|reading|practice|organizer|academy|study::(?:en|es)|budgetPlans::\d{4}-\d{2}|sync::outbox|games::(?:stars|best|word-day)|app::theme|progressBase|accountChanges)::u[0-9]+$');
     final keys = _p.getKeys();
     if (!keys.any(personal.hasMatch)) return clear();
     await Future.wait(keys.where((k) => !personal.hasMatch(k)).map(_p.remove));

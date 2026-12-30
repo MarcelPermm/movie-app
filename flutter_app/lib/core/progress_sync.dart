@@ -57,10 +57,30 @@ ProgressMap mergeProgress(
           // An explicit edit concurrent with deletion remains recoverable.
           result[id] = l ?? r;
         } else {
-          result[id] = r;
-          final change = _map(l)['revisionId'];
+          // A visibility change on one device must also cover a concurrent
+          // revision on another device. Never surface a conflicting hidden
+          // version as a new public entry in the weekly review.
+          final hide = _map(l)['hidden'] == true || _map(r)['hidden'] == true;
+          final localRow = _map(l), remoteRow = _map(r);
+          if (hide) {
+            localRow['hidden'] = true;
+            remoteRow['hidden'] = true;
+          }
+          result[id] = remoteRow;
+          ProgressMap content(dynamic row) => _map(row)
+            ..remove('hidden')
+            ..remove('revisionId');
+          if (sameProgress(content(localRow), content(remoteRow)) ||
+              sameProgress(content(localRow), content(b))) {
+            continue;
+          }
+          if (sameProgress(content(remoteRow), content(b))) {
+            result[id] = localRow;
+            continue;
+          }
+          final change = localRow['revisionId'];
           final fork = '${id}_${change ?? 'copy'}';
-          result[fork] = l;
+          result[fork] = localRow;
         }
       }
       return result;

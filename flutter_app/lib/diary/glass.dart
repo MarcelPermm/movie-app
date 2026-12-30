@@ -26,9 +26,9 @@ class _Glass extends StatefulWidget {
 
 class _GlassState extends State<_Glass> with SingleTickerProviderStateMixin {
   final _focus = FocusNode();
-  late final _motion = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300), value: 1);
+  late final _motion = AnimationController(vsync: this, duration: const Duration(milliseconds: 410), value: 1);
   bool _focused = false;
-  int get value => widget.level ?? 5;
+  int get value => widget.level ?? 0;
 
   @override
   void didUpdateWidget(_Glass oldWidget) {
@@ -46,44 +46,50 @@ class _GlassState extends State<_Glass> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
-  void change(int n) => widget.onChange(n.clamp(0, 10));
+  void change(int n) {
+    final next = n.clamp(0, 10);
+    if (widget.level != next) widget.onChange(next);
+  }
+
   @override
   Widget build(BuildContext context) {
     const white = Colors.white;
     final reduced = MediaQuery.disableAnimationsOf(context);
     final emotion = _feelings[widget.active];
-    final palette = widget.mood < 0 ? const Color(0xffbc6c91) : _colors[widget.mood];
+    final palette = _tints[widget.active];
+    final theme = AppTheme.spec.id;
+    final ink = switch (theme) {
+      AppThemeId.paper => const Color(0xff15342f),
+      AppThemeId.bento => const Color(0xff101531),
+      _ => const Color(0xff231e3e),
+    };
     final level = widget.level;
     final hint = level == null
-        ? 'Пример · потяни'
+        ? 'Нажми или потяни'
         : level == 0
         ? 'Отметка снята'
-        : 'Потяни уровень';
+        : '0 снимает отметку';
     Widget step(int d, IconData i) => IconButton(
       tooltip: d < 0 ? 'Слабее' : 'Сильнее',
       style: IconButton.styleFrom(
         backgroundColor: Colors.white12,
         foregroundColor: white,
-        minimumSize: const Size(42, 42),
+        minimumSize: const Size(48, 48),
       ),
-      onPressed: () => change(value + d),
+      onPressed: value + d < 0 || value + d > 10 ? null : () => change(value + d),
       icon: Icon(i, size: 19),
     );
     return AnimatedContainer(
-      duration: Duration(milliseconds: reduced ? 0 : 380),
+      duration: Duration(milliseconds: reduced ? 0 : 210),
       decoration: BoxDecoration(
         gradient: RadialGradient(
-          center: const Alignment(.6, .22),
+          center: const Alignment(.49, .12),
           radius: .87,
-          colors: [
-            Color.lerp(palette, Colors.white, .2)!,
-            Color.lerp(palette, const Color(0xff271e41), .68)!,
-            const Color(0xff231e3e),
-          ],
+          colors: [Color.lerp(palette, ink, .5)!, Color.lerp(palette, ink, .83)!, ink],
         ),
       ),
       child: CustomPaint(
-        painter: _Sky(widget.mood),
+        painter: _Coaster(widget.mood, theme),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Row(
@@ -93,12 +99,17 @@ class _GlassState extends State<_Glass> with SingleTickerProviderStateMixin {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    const Text(
+                      'Сила чувства',
+                      style: TextStyle(color: white, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
                     OutlinedButton(
                       onPressed: widget.pick,
                       style: OutlinedButton.styleFrom(
-                        backgroundColor: Colors.black12,
+                        backgroundColor: Colors.white12,
                         foregroundColor: white,
-                        side: const BorderSide(color: Colors.white38),
+                        side: BorderSide.none,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         minimumSize: const Size(0, 48),
                         shape: const StadiumBorder(),
@@ -112,23 +123,15 @@ class _GlassState extends State<_Glass> with SingleTickerProviderStateMixin {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        step(-1, Icons.remove),
-                        Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text.rich(
-                              TextSpan(
-                                style: const TextStyle(color: white, fontWeight: FontWeight.bold, fontSize: 26),
-                                text: '$value',
-                                children: const [TextSpan(text: ' / 10', style: TextStyle(fontSize: 12))],
-                              ),
-                            ),
-                          ),
-                        ),
-                        step(1, Icons.add),
-                      ],
+                    Text(
+                      level == null ? '— / 10' : '$value / 10',
+                      textAlign: TextAlign.center,
+                      style: AppText.number(26, color: white),
+                    ),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 4,
+                      children: [step(-1, Icons.remove), step(1, Icons.add)],
                     ),
                     const SizedBox(height: 6),
                     Row(
@@ -163,15 +166,17 @@ class _GlassState extends State<_Glass> with SingleTickerProviderStateMixin {
                           return Semantics(
                             label: '$emotion · сила чувства',
                             slider: true,
-                            value: level == null ? 'Пример' : '$level из 10',
+                            value: level == null ? 'Не выбрано' : '$level из 10',
                             increasedValue: '${math.min(value + 1, 10)} из 10',
                             decreasedValue: '${math.max(value - 1, 0)} из 10',
-                            onIncrease: () => change(value + 1),
-                            onDecrease: () => change(value - 1),
+                            onIncrease: value == 10 ? null : () => change(value + 1),
+                            onDecrease: value == 0 ? null : () => change(value - 1),
                             child: CallbackShortcuts(
                               bindings: {
                                 const SingleActivator(LogicalKeyboardKey.arrowUp): () => change(value + 1),
                                 const SingleActivator(LogicalKeyboardKey.arrowDown): () => change(value - 1),
+                                const SingleActivator(LogicalKeyboardKey.arrowRight): () => change(value + 1),
+                                const SingleActivator(LogicalKeyboardKey.arrowLeft): () => change(value - 1),
                                 const SingleActivator(LogicalKeyboardKey.home): () => change(0),
                                 const SingleActivator(LogicalKeyboardKey.end): () => change(10),
                                 const SingleActivator(LogicalKeyboardKey.enter): () => change(value),
@@ -196,7 +201,7 @@ class _GlassState extends State<_Glass> with SingleTickerProviderStateMixin {
                                       child: RepaintBoundary(
                                         child: TweenAnimationBuilder<double>(
                                           tween: Tween(end: value.toDouble()),
-                                          duration: Duration(milliseconds: reduced ? 0 : 245),
+                                          duration: Duration(milliseconds: reduced ? 0 : 160),
                                           curve: Curves.easeOutCubic,
                                           builder: (_, height, _) => CustomPaint(
                                             painter: _Drink(
@@ -227,69 +232,48 @@ class _GlassState extends State<_Glass> with SingleTickerProviderStateMixin {
   }
 }
 
-class _Sky extends CustomPainter {
+class _Coaster extends CustomPainter {
+  const _Coaster(this.mood, this.theme);
   final int mood;
-  _Sky(this.mood);
+  final AppThemeId theme;
+
   @override
   void paint(Canvas c, Size size) {
-    c.scale(size.width / 600, size.height / 190);
-    final sun = Offset(379 + 24.0 * (mood + 1), 130 - 16.0 * (mood + 1));
-    for (final r in [68.0, 46.0, 29.0]) {
-      c.drawCircle(sun, r, Paint()..color = const Color(0xffffdf9b).withValues(alpha: r == 29 ? 0.7 : 0.16));
+    final right = Offset(size.width * .76, size.height * .5);
+    final h = math.min(197.4, size.width * 10 / 21 * 1.05 - 10);
+    final floor = right.dy + h * .37;
+    final warm = mood < 0 ? const Color(0xffee9c68) : _colors[mood];
+    final tint = Color.lerp(warm, const Color(0xff20192d), .62)!;
+    c.save();
+    c.clipRect(Rect.fromLTRB(size.width * .46, 0, size.width, size.height));
+    final back = Rect.fromLTRB(size.width * .46, floor, size.width, size.height);
+    c.drawRect(back, Paint()..shader = LinearGradient(colors: [tint.withValues(alpha: 0), tint]).createShader(back));
+    final base = Rect.fromCenter(center: Offset(right.dx, floor + h * .028), width: h * .91, height: h * .15);
+    c.drawOval(base.translate(2, 5), Paint()..color = Colors.black45);
+    c.drawOval(base, Paint()..color = tint);
+    final line = Paint()
+      ..color = warm
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke;
+    c.drawOval(base, line);
+    c.drawOval(base.deflate(4), line..color = Colors.white24);
+    final random = math.Random(8);
+    for (var i = 0; i < 16; i++) {
+      final p = Offset(size.width * (.51 + random.nextDouble() * .48), random.nextDouble() * floor);
+      if ((right.dx - p.dx).abs() < h * .27) continue;
+      final r = 2.0 + i % 3;
+      if (theme == AppThemeId.bento) {
+        c.drawCircle(p, r, line);
+      } else {
+        c.drawLine(p.translate(0, -r), p.translate(0, r), line);
+        c.drawLine(p.translate(-r, 0), p.translate(r, 0), line);
+      }
     }
-    c.drawPath(
-      Path()
-        ..moveTo(0, 100)
-        ..quadraticBezierTo(130, 36, 235, 123)
-        ..quadraticBezierTo(400, 171, 600, 84)
-        ..lineTo(600, 190)
-        ..lineTo(0, 190)
-        ..close(),
-      Paint()..color = const Color(0x9255396a),
-    );
-    c.drawPath(
-      Path()
-        ..moveTo(0, 85)
-        ..quadraticBezierTo(340, 191, 600, 134)
-        ..lineTo(600, 190)
-        ..lineTo(0, 190)
-        ..close(),
-      Paint()..color = const Color(0xaa272547),
-    );
-    c.drawPath(
-      Path()
-        ..moveTo(0, 150)
-        ..quadraticBezierTo(360, 200, 600, 151)
-        ..lineTo(600, 190)
-        ..lineTo(0, 190)
-        ..close(),
-      Paint()..color = const Color(0xff1b1c32),
-    );
-    for (var j = 0; j < 17; j++) {
-      c.drawCircle(
-        Offset(18.0 + 34 * j, 8.0 + j * 31 % 58),
-        j % 3 == 0 ? 1.35 : .8,
-        Paint()..color = Colors.white54,
-      );
-    }
-    for (final p in [const Offset(372, 38), const Offset(402, 25), const Offset(395, 55)]) {
-      c.drawPath(
-        (Path()
-              ..moveTo(0, 0)
-              ..quadraticBezierTo(7, -2, 11, 3)
-              ..quadraticBezierTo(14, -5, 22, -4))
-            .shift(p),
-        Paint()
-          ..color = const Color(0xff282138)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.2
-          ..strokeCap = StrokeCap.round,
-      );
-    }
+    c.restore();
   }
 
   @override
-  bool shouldRepaint(_Sky old) => old.mood != mood;
+  bool shouldRepaint(_Coaster old) => old.theme != theme || old.mood != mood;
 }
 
 class _Drink extends CustomPainter {
@@ -301,7 +285,7 @@ class _Drink extends CustomPainter {
   @override
   void paint(Canvas c, Size size) {
     c.scale(size.width / 200, size.height / 210);
-    final w = motion.value, ripple = math.sin(w * math.pi * 6) * (1 - w) * 15, y = 181 - 15.8 * level;
+    final w = motion.value, ripple = math.sin(w * math.pi * 3) * (1 - w) * 12, y = 181 - 15.8 * level;
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -376,8 +360,8 @@ class _Drink extends CustomPainter {
         ..color = Colors.white60
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1;
-      for (var i = 0; i < 25; i++) {
-        c.drawCircle(Offset(58.0 + i * 37 % 84, 181 - (i * 23 + w * 152) % 152), .8 + i % 5 * .62, fizz);
+      for (var i = 0; i < 11; i++) {
+        c.drawCircle(Offset(58.0 + i * 37 % 84, 181 - (i * 23 + w * 36) % 152), .8 + i % 5 * .62, fizz);
       }
       c.restore();
       final top = Path.from(line)
@@ -421,11 +405,21 @@ class _Drink extends CustomPainter {
         final label = TextPainter(
           text: TextSpan(
             text: '$i',
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+            style: TextStyle(
+              fontFamily: AppTheme.spec.bodyFont,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        label.paint(c, start.translate(-8 - label.width, -7));
+        final position = start.translate(-8 - label.width, -7);
+        c.drawRRect(
+          RRect.fromRectAndRadius((position & label.size).inflate(2), const Radius.circular(3)),
+          Paint()..color = const Color(0xe81a2330),
+        );
+        label.paint(c, position);
         label.dispose();
       }
     }
@@ -444,64 +438,4 @@ class _Drink extends CustomPainter {
 
   @override
   bool shouldRepaint(_Drink old) => old.level != level || old.tint != tint || old.motion != motion;
-}
-
-class _Face extends CustomPainter {
-  final int mood;
-  _Face(this.mood);
-  @override
-  void paint(Canvas c, Size size) {
-    c.scale(size.width / 52, size.height / 52);
-    c.drawCircle(const Offset(26, 26), 24, Paint()..color = _colors[mood]);
-    final stroke = Paint()
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke
-      ..color = Colors.white38;
-    c.drawPath(
-      Path()
-        ..moveTo(7, 29)
-        ..quadraticBezierTo(6, 10, 24, 6),
-      stroke,
-    );
-    stroke.color = const Color(0xff322836);
-    for (final x in [17.0, 35.0]) {
-      if (mood < 2) c.drawLine(Offset(x - 3, x < 26 ? 22 : 19), Offset(x + 3, x < 26 ? 19 : 22), stroke);
-      if (mood == 2) {
-        c.drawLine(Offset(x - 3, 24), Offset(x + 3, 24), stroke);
-      } else if (mood == 1 || mood == 3) {
-        c.drawCircle(Offset(x, mood == 1 ? 27 : 23), 1.45, stroke);
-      } else {
-        c.drawPath(
-          Path()
-            ..moveTo(x - 4, mood == 0 ? 28 : 23)
-            ..quadraticBezierTo(x, mood == 0 ? 32 : 14, x + 4, mood == 0 ? 28 : 23),
-          stroke,
-        );
-      }
-    }
-    final mouth = Path()
-      ..moveTo(mood < 3 ? 21 : 18, mood < 3 ? 35 : 31)
-      ..quadraticBezierTo(
-        26,
-        switch (mood) {
-          0 => 26,
-          1 => 30,
-          2 => 35,
-          _ => 41,
-        },
-        mood < 3 ? 31 : 34,
-        mood < 3 ? 35 : 31,
-      );
-    if (mood == 4) {
-      mouth
-        ..quadraticBezierTo(26, 33, 18, 31)
-        ..close();
-    }
-    c.drawPath(mouth, stroke);
-    if (mood == 4) c.drawPath(mouth, stroke..style = PaintingStyle.fill);
-  }
-
-  @override
-  bool shouldRepaint(_Face old) => old.mood != mood;
 }

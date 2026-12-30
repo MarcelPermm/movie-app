@@ -6,6 +6,7 @@ import 'package:movie_app/core/local_ledger.dart';
 import 'package:movie_app/core/local_store.dart';
 import 'package:movie_app/core/session.dart';
 import 'package:movie_app/core/sync_queue.dart';
+import 'package:movie_app/core/trip_aliases.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Api extends ApiClient {
@@ -26,6 +27,8 @@ class _Api extends ApiClient {
     if (!started.isCompleted) started.complete();
     await resume.future;
     if (failure != null) throw ApiException('retry', statusCode: failure);
+    if (method == 'POST' && path == '/trips') return {'id': 42};
+    if (method == 'POST' && path == '/trips/42/expenses') return {'id': 71};
     return {};
   }
 }
@@ -49,6 +52,42 @@ void main() {
     await session.signIn({'id': 7});
     api = _Api(session);
     addTearDown(api.dispose);
+  });
+
+  test('Delayed trip and payment retries precede an already queued edit', () async {
+    const trip = -21000001234;
+    const expense = -21000001235;
+    await SyncQueue.enqueue(
+      PendingOp(method: 'PATCH', path: '/trip-expenses/$expense', body: {'amount': 150}),
+      user: 7,
+    );
+    await save('/next');
+    await SyncQueue.enqueue(
+      PendingOp(method: 'POST', path: '/trips/$trip/expenses', body: {'client_ref': '$expense:payment'}),
+      user: 7,
+    );
+    await SyncQueue.enqueue(
+      PendingOp(method: 'POST', path: '/trips', body: {'client_ref': '$trip:trip'}),
+      user: 7,
+    );
+    api.resume.complete();
+    await SyncQueue.flush(api);
+    expect(api.sent, ['/trips', '/trips/42/expenses', '/trip-expenses/71', '/next']);
+    expect(SyncQueue.pendingFor(7), 0);
+  });
+
+  test('An unresolved ID waits without blocking unrelated work', () async {
+    const temp = -21000000001;
+    await SyncQueue.enqueue(PendingOp(method: 'DELETE', path: '/trips/$temp'), user: 7);
+    await save('/other');
+    api.resume.complete();
+    await SyncQueue.flush(api);
+    expect(api.sent, ['/other']);
+    expect(SyncQueue.pendingFor(7), 1);
+    await TripAliases.record(7, '/trips', '$temp:created', 91);
+    await SyncQueue.flush(api);
+    expect(api.sent, ['/other', '/trips/91']);
+    expect(SyncQueue.pendingFor(7), 0);
   });
 
   test(

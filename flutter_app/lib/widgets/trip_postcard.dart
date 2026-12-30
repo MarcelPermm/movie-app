@@ -1,11 +1,12 @@
-import 'trip_cover.dart';
 import 'package:flutter/material.dart';
 
 import '../models/json.dart';
 import '../models/trip.dart';
 import '../theme.dart';
-import 'common.dart';
 import 'city_postcard.dart';
+import 'common.dart';
+import 'northern_postcard.dart';
+import 'trip_cover.dart';
 import 'trip_landscape.dart';
 
 /// Отображаем стандартные значки тем же шрифтом, что и элементы навигации.
@@ -98,6 +99,11 @@ class TripSchedule {
     }
   }
 
+  String get marker {
+    if (phase != TripPhase.active || start == null || end == null || start == end) return status;
+    return 'День ${_days(start!, today) + 1} из ${_days(start!, end!) + 1}';
+  }
+
   String get dates {
     final from = start ?? end;
     final to = end ?? start;
@@ -115,10 +121,63 @@ class TripSchedule {
       const ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'][d.month - 1];
 }
 
+CustomPainter _scene(String name, String? cover, TripPhase? phase, AppThemeId edition) {
+  final dawn = cover == 'Рассвет' || (cover == null && phase == TripPhase.future);
+  final dusk = cover == 'Вечер' || (cover == null && phase == TripPhase.past);
+  if (cover == null) {
+    final city =
+        CityPostcard.forName(name, edition: edition) ?? NorthernPostcard.forName(name, dusk: dusk, edition: edition);
+    if (city != null) return city;
+  }
+  return TripLandscape(light: dawn, cable: !dawn && !dusk, edition: edition);
+}
+
+/// Панорама принимает размер родителя. Фотография показывается в исходных цветах.
+class TripArt extends StatelessWidget {
+  const TripArt({super.key, required this.destination, this.tripId, this.phase, this.cover});
+
+  final String destination;
+  final int? tripId;
+  final TripPhase? phase;
+  final String? cover;
+
+  @override
+  Widget build(BuildContext context) {
+    final photo = tripPhoto(tripId);
+    Widget drawing() => ValueListenableBuilder(
+      valueListenable: AppTheme.notifier,
+      builder: (_, edition, _) =>
+          CustomPaint(painter: _scene(destination, cover ?? coverType(tripId), phase, edition), isComplex: true),
+    );
+    return RepaintBoundary(
+      child: SizedBox.expand(
+        child: photo == null
+            ? drawing()
+            : Image(image: photo, fit: BoxFit.cover, excludeFromSemantics: true, errorBuilder: (_, _, _) => drawing()),
+      ),
+    );
+  }
+}
+
+/// Тот же выбор обложки сохраняется при смене фильтра и уходе в архив.
+class TripMiniature extends StatelessWidget {
+  const TripMiniature({super.key, required this.schedule, this.cover});
+  final TripSchedule schedule;
+  final String? cover;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 78,
+    height: 60,
+    child: TripArt(destination: schedule.trip.name, tripId: schedule.trip.id, phase: schedule.phase, cover: cover),
+  );
+}
+
 /// На телефоне текст под панорамой, на широком экране — на её левом краю.
 class TripPostcard extends StatelessWidget {
   final String destination;
   final int? tripId;
+  final TripPhase? phase;
   final bool compact;
   final Widget child;
   final Widget? menu;
@@ -130,6 +189,7 @@ class TripPostcard extends StatelessWidget {
     required this.child,
     this.destination = '',
     this.tripId,
+    this.phase,
     this.compact = false,
     this.menu,
     this.onTap,
@@ -140,16 +200,10 @@ class TripPostcard extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final width = constraints.maxWidth;
-      final wide = width >= 680;
+      final wide = width >= 680 && width >= MediaQuery.textScalerOf(context).scale(570);
       final dark = AppTheme.spec.isDark;
       final cover = coverType(tripId);
-      final photo = tripPhoto(tripId);
       final art = cover == null ? CityPostcard.forName(destination) : null;
-      final tint = cover == 'Вечер'
-          ? const Color(0x602030a8)
-          : cover == 'Рассвет'
-          ? const Color(0x60e15a1d)
-          : null;
       final base = dark
           ? Color.alphaBlend(
               art == null
@@ -161,7 +215,8 @@ class TripPostcard extends StatelessWidget {
             )
           : AppColors.sheet;
       final clear = base.withValues(alpha: 0);
-      final h = compact ? 128.0 : (width * .52).clamp(144.0, 232.0);
+      final tight = width < 340 || MediaQuery.textScalerOf(context).scale(14) > 19;
+      final h = compact ? (tight ? 58.0 : 82.0) : (width * .44).clamp(122.0, 208.0).roundToDouble();
       final radius = BorderRadius.circular(AppRadius.large);
       return DecoratedBox(
         decoration: BoxDecoration(
@@ -182,43 +237,41 @@ class TripPostcard extends StatelessWidget {
                 left: wide ? (width * .18).floorToDouble() : 0,
                 height: wide ? null : h,
                 bottom: wide ? 0 : null,
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: art ?? TripLandscape(light: cover == 'Рассвет' || (!dark && cover != 'Вечер')),
-                    child: DecoratedBox(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    TripArt(destination: destination, tripId: tripId, phase: phase, cover: cover),
+                    DecoratedBox(
                       decoration: BoxDecoration(
-                        color: tint,
-                        image: photo == null ? null : DecorationImage(image: photo, fit: BoxFit.cover),
-                      ),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
-                            end: wide ? Alignment.centerRight : Alignment.topCenter,
-                            colors: [
-                              base,
-                              base.withValues(alpha: wide ? .90 : .55),
-                              clear,
-                            ],
-                            stops: wide ? const [0, .18, .58] : const [0, .12, .38],
-                          ),
+                        gradient: LinearGradient(
+                          begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
+                          end: wide ? Alignment.centerRight : Alignment.topCenter,
+                          colors: [
+                            base,
+                            base.withValues(alpha: wide ? .90 : .55),
+                            clear,
+                          ],
+                          stops: wide ? const [.34, .40, .63] : const [.06, .14, .33],
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
-              InkWell(
-                onTap: onTap,
-                onLongPress: onLongPress,
-                child: Container(
-                  width: double.infinity,
-                  constraints: BoxConstraints(minHeight: wide ? (compact ? 176 : 268) : 0),
-                  alignment: Alignment.centerLeft,
-                  padding: wide
-                      ? EdgeInsets.fromLTRB(32, 30, width * .55, 30)
-                      : EdgeInsets.fromLTRB(20, h - 22, 20, 22),
-                  child: child,
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: onTap,
+                  onLongPress: onLongPress,
+                  child: Container(
+                    width: double.infinity,
+                    constraints: BoxConstraints(minHeight: wide ? (compact ? 160 : 268) : 0),
+                    alignment: Alignment.centerLeft,
+                    padding: wide
+                        ? EdgeInsets.fromLTRB(32, compact ? 18 : 30, width * .55, compact ? 18 : 30)
+                        : EdgeInsets.fromLTRB(18, h, 18, compact ? 12 : 18),
+                    child: child,
+                  ),
                 ),
               ),
               if (menu != null) Positioned(right: 10, top: 10, child: menu!),
@@ -237,6 +290,7 @@ class TripOverview extends StatelessWidget {
   final int planned;
   final bool openable;
   final bool hideMoney;
+  final String? upcoming;
 
   const TripOverview({
     super.key,
@@ -246,6 +300,7 @@ class TripOverview extends StatelessWidget {
     required this.planned,
     this.openable = false,
     this.hideMoney = false,
+    this.upcoming,
   });
 
   @override
@@ -257,22 +312,18 @@ class TripOverview extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppColors.goldWash(.13),
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TripSymbol(trip.emoji, size: 18),
-              const SizedBox(width: 9),
-              Flexible(
-                child: Text(schedule.status.toUpperCase(), style: kEyebrowStyle.copyWith(color: AppColors.gold)),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TripSymbol(trip.emoji, size: 18),
+            const SizedBox(width: 9),
+            Flexible(
+              child: Text(
+                (openable ? schedule.marker : schedule.status).toUpperCase(),
+                style: kEyebrowStyle.copyWith(color: AppColors.gold),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
         const SizedBox(height: 10),
         Text(trip.name, style: AppText.display(wide ? 46 : 32, height: 1.12)),
@@ -307,7 +358,23 @@ class TripOverview extends StatelessWidget {
             ],
           ),
         ],
-        const SizedBox(height: 24),
+        if (upcoming != null) ...[
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.schedule_rounded, size: 20, color: AppColors.gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  upcoming!,
+                  style: TextStyle(color: AppColors.gold, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 18),
         Row(
           children: [
             Expanded(

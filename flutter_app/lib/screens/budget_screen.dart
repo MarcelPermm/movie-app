@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:provider/provider.dart';
 
 import '../data/budget_repository.dart';
@@ -227,7 +228,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 final chart = _DistributionPanel(
                   slices: slices,
                   count: repo.expenses.length + repo.tripSpending.length,
-                  total: repo.totalCents,
+                  total: _sliceTotal(slices),
                   selected: selected,
                   onSelect: select,
                   wide: wide,
@@ -1582,11 +1583,14 @@ class _ExpenseSheet extends StatefulWidget {
 }
 
 class _ExpenseSheetState extends State<_ExpenseSheet> {
+  bool get _refund => widget.initialTrip?.expense.isRefund ?? false;
+  bool _invalidRefund = false;
+
   late final _amount = TextEditingController(
     text: widget.initial != null
         ? editableMoney(widget.initial!.cents)
         : widget.initialTrip != null
-        ? editableMoney(widget.initialTrip!.expense.cents)
+        ? editableMoney(widget.initialTrip!.expense.cents.abs())
         : '',
   );
   late final _merchant = TextEditingController(text: widget.initial?.merchant ?? widget.presetMerchant ?? '');
@@ -1638,8 +1642,13 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
   }
 
   void _submit() {
-    final cents = parseMoneyCents(_amount.text);
-    if (cents == null || cents <= 0) return;
+    // Знак возврата задаёт исходная операция.
+    final value = parseMoneyCents(_amount.text);
+    if (value == null || value <= 0) {
+      if (_refund) setState(() => _invalidRefund = true);
+      return;
+    }
+    final cents = _refund ? -value : value;
     if (!_local && cents % 100 != 0) {
       ScaffoldMessenger.of(
         context,
@@ -1745,7 +1754,11 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.initial == null && widget.initialTrip == null ? 'Новая трата' : 'Изменить трату',
+              _refund
+                  ? 'Изменить возврат'
+                  : widget.initial == null && widget.initialTrip == null
+                  ? 'Новая трата'
+                  : 'Изменить трату',
               style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 18),
@@ -1755,16 +1768,27 @@ class _ExpenseSheetState extends State<_ExpenseSheet> {
               controller: _amount,
               autofocus: true,
               keyboardType: TextInputType.numberWithOptions(decimal: _local),
+              inputFormatters: _refund ? [FilteringTextInputFormatter.deny(RegExp(r'^\s*[-−]'))] : null,
               decoration: InputDecoration(
                 hintText: '0',
+                prefixText: _refund ? '−' : null,
+                errorText: _invalidRefund ? 'Укажи сумму возврата больше нуля' : null,
                 suffixText: '₽',
                 suffixStyle: TextStyle(color: AppColors.textDim, fontSize: 20),
               ),
               style: TextStyle(color: AppColors.gold, fontSize: 30, fontWeight: FontWeight.w800),
+              onChanged: (_) {
+                if (_invalidRefund) setState(() => _invalidRefund = false);
+              },
               onSubmitted: (_) => _submit(),
             ),
 
-            if (widget.tripTargets.isNotEmpty) _buildTripPicker(),
+            // Обычный бюджет принимает только расходы. Перенос в него
+            // удалил бы исходный возврат до отказа в создании новой строки.
+            if (_refund)
+              Text('Поездка · ${widget.initialTrip!.tripName}', style: TextStyle(color: AppColors.textDim))
+            else if (widget.tripTargets.isNotEmpty)
+              _buildTripPicker(),
             if (_local)
               Text('Из выписки · бюджет аккаунта', style: TextStyle(color: AppColors.textDim, fontSize: 12)),
 

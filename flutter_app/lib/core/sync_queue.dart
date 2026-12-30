@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
 import 'local_store.dart';
+import 'trip_aliases.dart';
 
 /// Одна отложенная запись на сервер.
 class PendingOp {
@@ -79,23 +80,61 @@ class SyncQueue {
     );
   }
 
+  // A slow create may time out *after* a user has already edited the
+  // optimistic row. Resolve that edit's exact parent first, even through
+  // expense -> trip. Never send a temporary ID or guess by title or amount.
+  static int _nextIndex(List<PendingOp> ops, int? user) {
+    for (var start = 0; start < ops.length; start++) {
+      var index = start;
+      for (var depth = 0; depth <= 2; depth++) {
+        final path = TripAliases.resolve(user, ops[index].path);
+        if (!TripAliases.isTemporary(path)) return index;
+        final parts = path.split('/');
+        final prefix = '${parts[2]}:';
+        index = ops.indexWhere((candidate) {
+          if (candidate.method != 'POST') return false;
+          final ref = candidate.body?['client_ref'];
+          if (ref is! String || !ref.startsWith(prefix)) return false;
+          return parts[1] == 'trips'
+              ? candidate.path == '/trips'
+              : RegExp(r'^/trips/-?\d+/expenses$').hasMatch(candidate.path);
+        });
+        if (index < 0) break;
+      }
+      // The create may still be in flight. Keep this edit queued, but let
+      // unrelated writes through until the ID is known.
+    }
+    return -1;
+  }
+
   static Future<void> _flush(ApiClient api, int? user) async {
     // До разделения очередей старые операции жили только до выхода из аккаунта.
     for (final key in [if (user != null) _legacy, _key(user)]) {
       while (user == api.session.userId) {
         final ops = _read(key);
         if (ops.isEmpty) break;
-        final op = ops.first;
+        final index = _nextIndex(ops, user);
+        if (index < 0) break;
+        final op = ops[index];
         final owner = op.body?['user_id'];
         if (owner != null && owner.toString() != user.toString()) return;
         try {
-          await api.send(
+          final path = TripAliases.resolve(user, op.path);
+          final result = await api.send(
             op.method,
-            op.path,
+            path,
             body: op.body,
             query: op.query,
             queueOnFailure: false,
           );
+          if (op.method == 'POST' && result is Map && result['id'] is int && user != null) {
+            final ref = op.body?['client_ref'];
+            if (ref is String && await TripAliases.record(user,path,ref,result['id']) &&
+                user == api.session.userId) {
+              api.session.tripIdsChanged.value++;
+              api.session.tripPaymentsChanged.value++;
+            }
+          }
         } on ApiException catch (e) {
           final status = e.statusCode;
           if (status == null ||
@@ -112,14 +151,15 @@ class SyncQueue {
         }
         // За время запроса могли дописать новую операцию или сменить аккаунт.
         final current = _read(key);
-        if (current.isEmpty ||
-            current.first.createdAt != op.createdAt ||
-            current.first.method != op.method ||
-            current.first.path != op.path) {
+        if (current.length <= index ||
+            current[index].createdAt != op.createdAt ||
+            current[index].method != op.method ||
+            current[index].path != op.path) {
           return;
         }
         if (key == _legacy && user != api.session.userId) return;
-        await _write(key, current.sublist(1));
+        current.removeAt(index);
+        await _write(key, current);
       }
     }
   }

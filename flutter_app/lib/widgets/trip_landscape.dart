@@ -2,294 +2,273 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// Плакат в духе старых альпийских открыток. Иллюстрация не привязана к
-/// конкретному маршруту и видна сразу, даже если устройство без сети.
-class TripLandscape extends CustomPainter {
+import '../theme.dart';
+import 'postcard_press.dart';
+
+/// Три точки обзора в одной долине. Ручной выбор «Горы» всегда показывает
+/// канатную дорогу, «Рассвет» — аэростаты, «Вечер» — поезд на виадуке.
+class TripLandscape extends PostcardPainter {
   final bool light;
-  const TripLandscape({required this.light});
+  final bool cable;
+  const TripLandscape({required this.light, this.cable = false, AppThemeId edition = AppThemeId.classic})
+    : super(edition);
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final sx = size.width / 700;
-    final sy = size.height / 300;
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.scale(sx, sy);
-    const scene = Rect.fromLTWH(0, 0, 700, 300);
-    final paint = Paint();
-    void shape(int color, List<Offset> points) {
-      canvas.drawPath(Path()..addPolygon(points, true), paint..color = Color(color));
+  void illustrate(PostcardPress p) {
+    final sky = cable
+        ? p.turquoise
+        : light
+        ? p.red
+        : p.ink(0x302855, 0x344341, 0x271584);
+    final horizon = light || cable ? p.pale : p.ink(0xff835b, 0xc98859, 0xff417d);
+    final glacier = cable
+        ? p.ink(0x7dd4db, 0x9ab4a1, 0x3fdced)
+        : light
+        ? p.ink(0xe18b63, 0xf2aa51, 0xff9fa5)
+        : p.ink(0x995a72, 0x71655e, 0x683dc7);
+    final granite = light ? p.ink(0x994558, 0x995c44, 0x67229f) : p.blue;
+    p.wash(0, 245, [
+      sky,
+      cable
+          ? glacier
+          : light
+          ? p.gold
+          : glacier,
+      horizon,
+    ]);
+    if (!light && !cable) {
+      for (double x = p.left; x < p.right; x += 10) {
+        p.disk(p.pale.withAlpha(201), x, p.random.nextDouble() * 75, 1);
+      }
+      p.stroke(p.pale, Path()..addArc(const Rect.fromLTWH(278, 26, 26, 26), .25, 3.78), 5);
     }
-
-    void sky(Rect bounds, List<Color> colors) {
-      final gradient = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: colors,
-      );
-      canvas.drawRect(bounds, Paint()..shader = gradient.createShader(bounds));
+    if (light && !cable) {
+      p.disk(p.pale, 331, 139, 62);
     }
-
-    void disc(double radius, int color) {
-      canvas.save();
-      canvas.translate(455, 112);
-      canvas.scale(math.min(sx, sy) / sx, math.min(sx, sy) / sy);
-      canvas.drawCircle(Offset.zero, radius, paint..color = Color(color));
-      canvas.restore();
+    p.poly(horizon.withAlpha(132), [p.left, 82, 109, 70, 62, 85, 303, 89, p.left, 100]);
+    p.poly(horizon.withAlpha(172), [466, 64, p.right, 26, p.right, 52]);
+    p.poly(horizon.withAlpha(111), [92, 49, 296, 40, 209, 49, 344, 51]);
+    for (double x = p.left - 100; x < p.right; x += 115) {
+      final y = 80 + p.random.nextDouble() * 67;
+      p.poly(glacier, [x, 200, x + 78, y + 12, x + 93, y + 17, x + 113, y, x + 275, 202]);
     }
-
-    sky(
-      scene,
-      light
-          ? const [Color(0xff9bbadf), Color(0xffffc8ae), Color(0xffffe4ba)]
-          : const [Color(0xff423a84), Color(0xffda809f), Color(0xffffb179)],
+    void peak(double x, double y, double s) => p.group(x, y, s, () {
+      p.poly(granite, [
+        -221,
+        172,
+        -148,
+        95,
+        -126,
+        90,
+        -83,
+        60,
+        -72,
+        64,
+        -42,
+        28,
+        -31,
+        31,
+        0,
+        0,
+        22,
+        9,
+        44,
+        43,
+        53,
+        45,
+        64,
+        69,
+        104,
+        88,
+        125,
+        107,
+        233,
+        164,
+      ]);
+      p.poly(horizon, [
+        -221,
+        172,
+        -148,
+        95,
+        -126,
+        90,
+        -83,
+        60,
+        -72,
+        64,
+        -42,
+        28,
+        -31,
+        31,
+        0,
+        0,
+        22,
+        9,
+        44,
+        43,
+        22,
+        26,
+        27,
+        46,
+        12,
+        33,
+        13,
+        56,
+        -3,
+        77,
+        5,
+        54,
+        -12,
+        62,
+        -20,
+        95,
+        -27,
+        73,
+        -78,
+        110,
+        -67,
+        87,
+        -109,
+        115,
+        -88,
+        83,
+        -130,
+        124,
+        -115,
+        102,
+      ]);
+      p.poly(glacier, [-101, 137, -54, 81, -43, 74, -32, 45, 0, 0, -21, 47, -15, 43, -35, 81]);
+      p.poly(glacier, [20, 32, 64, 84, 42, 73, 57, 100, 35, 80, 16, 53]);
+      p.poly(p.blue.withAlpha(170), [-65, 151, 3, 78, -10, 119, 22, 70, 45, 96, 59, 102, 66, 122, 118, 138]);
+      p.poly(glacier, [52, 45, 74, 77, 93, 84, 112, 106, 69, 81]);
+    });
+    peak(494, 74, .99);
+    peak(197, light ? 71 : 34, 1.24);
+    if (p.left < -60) peak(-68, 61, 1.1);
+    if (p.right > 715) peak(752, 24, 1.36);
+    final ridge = Path()..moveTo(p.left, 305);
+    for (double x = p.left; x < p.right + 8; x += 6) {
+      ridge.lineTo(x, 164 + 34 * math.sin((x - 150) / 81) + p.random.nextDouble() * 13);
+    }
+    p.fill(p.blue, ridge..lineTo(p.right + 8, 305));
+    p.fill(
+      p.dark.withAlpha(120),
+      Path()
+        ..moveTo(p.left, 109)
+        ..quadraticBezierTo(234, 235, 382, 237)
+        ..lineTo(p.right, 144)
+        ..lineTo(p.right, 304)
+        ..lineTo(p.left, 304),
     );
-    final random = math.Random(79);
-    if (!light) {
-      for (var i = 0; i < 65; i++) {
-        canvas.drawCircle(
-          Offset(random.nextDouble() * 700, random.nextDouble() * 97),
-          0.3 + random.nextDouble() * 0.75,
-          paint..color = const Color(0x9ffff5dd),
+    if (cable) {
+      _tram(p);
+    } else if (light) {
+      _balloon(p, 362, 92, 1.2);
+      _balloon(p, 277, 120, .62);
+      _balloon(p, 422, 48, .37);
+    } else {
+      _train(p);
+    }
+    p.poly(p.dark, [p.left, 168, 192, 229, 343, 295, 416, 258, p.right, 145, p.right, 300, p.left, 300]);
+    for (double x = p.left; x < p.right + 33; x += p.detail ? 18 : 31) {
+      final edge = (x - 340).abs();
+      final h = math.min(edge * .46, 154) + p.random.nextDouble() * 35;
+      p.pine(x, 301 - math.min(edge * .26, 96), h, p.dark);
+    }
+  }
+
+  void _tram(PostcardPress p) {
+    for (final y in [39.0, 46.0]) {
+      p.line(p.dark, p.left, y + .24 * (p.left - 350), p.right, y + .24 * (p.right - 350), 2.6);
+    }
+    p.group(350, 41, 1, () {
+      p.line(p.dark, -18, -4, 16, 4, 9);
+      p.line(p.dark, -4, 0, -11, 25, 7);
+      p.line(p.dark, -11, 24, 1, 44, 7);
+      p.poly(p.red, [-53, 46, 11, 40, 49, 51, 55, 115, 48, 134, 7, 150, -49, 139, -58, 118]);
+      p.poly(p.dark, [11, 40, 49, 51, 55, 115, 48, 134, 7, 150, 14, 116]);
+      p.poly(p.red, [13, 111, 55, 105, 48, 130, 9, 143]);
+      p.poly(p.pale, [-51, 49, 8, 44, 14, 104, -56, 102]);
+      p.poly(p.blue, [-45, 54, 4, 50, 9, 98, -50, 97]);
+      p.poly(p.turquoise, [-45, 54, -15, 52, -50, 97]);
+      p.line(p.pale, -17, 51, -19, 100, 4);
+      p.poly(p.turquoise, [17, 51, 44, 58, 47, 97, 21, 101]);
+      p.line(p.dark, 29, 54, 34, 102, 4);
+      p.line(p.pale, -57, 110, 13, 114, 4);
+      p.disk(p.pale, -20, 124, 6);
+      p.poly(p.dark, [-58, 46, -48, 37, 10, 32, 54, 46, 49, 51, 11, 40]);
+    });
+  }
+
+  void _balloon(PostcardPress p, double x, double y, double s) => p.group(x, y, s, () {
+    for (final (w, c) in [(41.0, p.dark), (37.0, p.red), (22.0, p.pale), (10.0, p.red)]) {
+      p.fill(
+        c,
+        Path()
+          ..moveTo(-w * .21, 44)
+          ..cubicTo(-w * .3, 34, -w, 15, -w, -6)
+          ..cubicTo(-w, -57, w, -57, w, -6)
+          ..cubicTo(w, 15, w * .3, 34, w * .21, 44),
+      );
+    }
+    p.line(p.dark, -7, 44, -4, 57, 1.5);
+    p.line(p.dark, 7, 44, 4, 57, 1.5);
+    p.rect(p.dark, -6, 54, 12, 9);
+  });
+
+  void _train(PostcardPress p) {
+    p.group(350, 167, 1, () {
+      p.canvas.rotate(-.087);
+      for (double x = -245; x < 240; x += 69) {
+        p.fill(
+          p.dark,
+          Path()
+            ..moveTo(x, 140)
+            ..lineTo(x, -2)
+            ..lineTo(x + 70, -2)
+            ..lineTo(x + 70, 140)
+            ..lineTo(x + 60, 140)
+            ..lineTo(x + 60, 57)
+            ..cubicTo(x + 60, -3, x + 7, -3, x + 7, 57)
+            ..lineTo(x + 7, 140),
+        );
+        p.stroke(
+          p.gold.withAlpha(120),
+          Path()
+            ..moveTo(x + 62, 100)
+            ..lineTo(x + 62, 57)
+            ..cubicTo(x + 62, -6, x + 5, -6, x + 5, 57),
+          2,
         );
       }
-    }
-    disc(98, 0x10ffe6ab);
-    disc(75, 0x23ffe6ab);
-    disc(56, 0xffffe8ac);
-    // Перистые облака, освещённые снизу.
-    for (final (x, y, w) in [
-      (275.0, 86.0, 118.0),
-      (518.0, 70.0, 132.0),
-      (485.0, 96.0, 68.0),
-      (305.0, 110.0, 45.0),
-    ]) {
-      canvas.drawPath(
-        Path()
-          ..moveTo(x, y)
-          ..relativeLineTo(w * .46, -3)
-          ..relativeQuadraticBezierTo(12, -9, 32, -3)
-          ..lineTo(x + w, y)
-          ..close(),
-        paint..color = const Color(0x67ffdcbe),
-      );
-    }
-    // Дальний хребет и грани снежных вершин.
-    shape(0xffbc749a, const [
-      Offset(0, 109),
-      Offset(188, 68),
-      Offset(318, 144),
-      Offset(369, 123),
-      Offset(387, 129),
-      Offset(408, 109),
-      Offset(430, 126),
-      Offset(460, 141),
-      Offset(538, 99),
-      Offset(700, 159),
-      Offset(700, 222),
-      Offset(0, 222),
-    ]);
-    shape(0xff795e9c, const [
-      Offset(0, 181),
-      Offset(184, 52),
-      Offset(265, 92),
-      Offset(295, 84),
-      Offset(332, 124),
-      Offset(363, 149),
-      Offset(406, 166),
-      Offset(487, 127),
-      Offset(531, 102),
-      Offset(558, 76),
-      Offset(570, 82),
-      Offset(619, 38),
-      Offset(700, 107),
-      Offset(700, 217),
-      Offset(0, 217),
-    ]);
-    shape(0xffffbfad, const [
-      Offset(465, 155),
-      Offset(558, 76),
-      Offset(570, 82),
-      Offset(619, 38),
-      Offset(579, 97),
-      Offset(567, 96),
-      Offset(568, 106),
-      Offset(541, 131),
-      Offset(554, 102),
-      Offset(536, 109),
-      Offset(502, 140),
-    ]);
-    shape(0xfff9a6ab, const [
-      Offset(202, 62),
-      Offset(265, 92),
-      Offset(295, 84),
-      Offset(332, 124),
-      Offset(363, 149),
-      Offset(316, 122),
-      Offset(288, 106),
-      Offset(295, 118),
-      Offset(246, 96),
-    ]);
-    shape(0xff514982, const [
-      Offset(0, 42),
-      Offset(161, 110),
-      Offset(217, 106),
-      Offset(309, 147),
-      Offset(352, 154),
-      Offset(416, 181),
-      Offset(498, 163),
-      Offset(596, 102),
-      Offset(660, 80),
-      Offset(700, 59),
-      Offset(700, 216),
-      Offset(0, 216),
-    ]);
-    // Фьорд с отражением солнца и рябью.
-    sky(const Rect.fromLTWH(0, 184, 700, 116), const [
-      Color(0xffffbe9b),
-      Color(0xffa17ab1),
-      Color(0xff4b4c88),
-    ]);
-    for (var i = 0; i < 125; i++) {
-      final y = random.nextDouble() * 112;
-      final x = 445 + (random.nextDouble() - .5) * (70 + 1.4 * y);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, 184 + y, 4 + random.nextDouble() * 38, 0.8 + random.nextDouble() * 1.6),
-          const Radius.circular(1),
-        ),
-        paint..color = Color(i.isEven ? 0x71ffd395 : 0x44fff1c4),
-      );
-    }
-    shape(0xff3a376b, const [
-      Offset(0, 87),
-      Offset(235, 143),
-      Offset(280, 146),
-      Offset(427, 188),
-      Offset(345, 190),
-      Offset(412, 198),
-      Offset(0, 222),
-    ]);
-    shape(0xff363563, const [
-      Offset(474, 196),
-      Offset(537, 171),
-      Offset(579, 166),
-      Offset(700, 91),
-      Offset(700, 209),
-    ]);
-    void pine(double x, double y, double h, int color) {
-      final path = Path()..moveTo(x, y - h);
-      for (final side in [-1, 1]) {
-        path.moveTo(x, y - h);
-        for (var i = 1; i <= 4; i++) {
-          final bottom = y - h * (1 - i * .24);
-          path.lineTo(x + side * h * (.07 + i * .032), bottom);
-          path.lineTo(x + side * h * (.018 * i), bottom - h * .055);
+      p.line(p.red, -225, -6, 240, -6, 4);
+      for (double x = 64; x >= -147; x -= 69) {
+        p.rect(p.dark, x, -37, 66, 30);
+        p.rect(p.red, x, -34, 66, 20);
+        for (double u = x + 5; u < x + 62; u += 10) {
+          p.rect(p.gold, u, -31, 7, 10);
         }
-        path.lineTo(x, y);
-        path.close();
       }
-      canvas.drawPath(path, paint..color = Color(color));
-    }
-
-    for (var i = 0; i < 110; i++) {
-      final x = 493 + random.nextDouble() * 210;
-      pine(x, 197 - (x - 493) * .23, random.nextDouble() * 25 + 6, 0xff363563);
-    }
-    // Домики с тёплым светом на берегу.
-    for (final (x, y, k) in [
-      (524.0, 192.0, .64),
-      (550.0, 188.0, 1.0),
-      (582.0, 184.0, .78),
-      (631.0, 180.0, .59),
-    ]) {
-      canvas.save();
-      canvas.translate(x, y);
-      canvas.scale(k);
-      shape(0xffe48989, const [
-        Offset(-9, 0),
-        Offset(-9, -14),
-        Offset(0, -21),
-        Offset(9, -14),
-        Offset(9, 0),
-      ]);
-      canvas.drawRect(const Rect.fromLTWH(9, -14, 18, 14), paint..color = const Color(0xff703e70));
-      shape(0xff221f46, const [
-        Offset(-13, -12),
-        Offset(0, -24),
-        Offset(20, -24),
-        Offset(32, -12),
-        Offset(9, -12),
-        Offset(0, -20),
-      ]);
-      for (final x in [-5.0, 1.0, 14.0, 20.0]) {
-        canvas.drawRect(Rect.fromLTWH(x, -10, 3, 5), paint..color = const Color(0xffffde86));
-      }
-      canvas.restore();
-    }
-    // Первый план.
-    shape(0xff211f48, const [
-      Offset(0, 125),
-      Offset(191, 170),
-      Offset(305, 228),
-      Offset(387, 245),
-      Offset(286, 250),
-      Offset(345, 260),
-      Offset(431, 300),
-      Offset(0, 300),
-    ]);
-    shape(0xff1e2048, const [
-      Offset(700, 178),
-      Offset(649, 231),
-      Offset(593, 246),
-      Offset(546, 265),
-      Offset(599, 268),
-      Offset(506, 300),
-      Offset(700, 300),
-    ]);
-    for (var i = 0; i < 100; i++) {
-      final d = random.nextDouble() * 142;
-      pine(548 + d, 266 - d * .27, (6 + random.nextDouble() * d * .8), 0xff1e2048);
-      pine(357 - d, 240 - d * .36, (10 + random.nextDouble() * d * .75), 0xff211f48);
-    }
-    // Дуга полёта.
-    final path = Path()
-      ..moveTo(118, 148)
-      ..quadraticBezierTo(235, 18, 361, 48);
-    final arc = path.computeMetrics().first;
-    final dash = Paint()
-      ..color = const Color(0xbbfff3da)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
-      ..strokeCap = StrokeCap.round;
-    for (double d = 0; d < arc.length; d += 9) {
-      canvas.drawPath(arc.extractPath(d, d + 4), dash);
-    }
-    canvas.translate(383, 51);
-    canvas.rotate(.16);
-    shape(0xfffff3df, const [
-      Offset(-16, -8),
-      Offset(-9, -3),
-      Offset(-3, -3),
-      Offset(-10, -17),
-      Offset(-5, -17),
-      Offset(7, -3),
-      Offset(16, -3),
-      Offset(21, 0),
-      Offset(16, 3),
-      Offset(7, 3),
-      Offset(-5, 17),
-      Offset(-10, 17),
-      Offset(-3, 3),
-      Offset(-9, 3),
-      Offset(-16, 8),
-      Offset(-19, 8),
-      Offset(-16, 0),
-      Offset(-19, -8),
-    ]);
-    canvas.restore();
+      p.rect(p.dark, 131, -28, 56, 23);
+      p.rect(p.dark, 160, -46, 14, 27);
+      p.disk(p.pale, 185, -21, 5);
+      p.rect(p.dark, 134, -43, 21, 17);
+      p.rect(p.gold, 138, -40, 11, 12);
+      p.fill(
+        p.pale.withAlpha(214),
+        Path()
+          ..moveTo(173, -46)
+          ..quadraticBezierTo(175, -70, 133, -72)
+          ..quadraticBezierTo(98, -98, 60, -85)
+          ..quadraticBezierTo(40, -101, -71, -91)
+          ..lineTo(4, -85)
+          ..quadraticBezierTo(35, -74, 80, -72)
+          ..quadraticBezierTo(104, -57, 140, -58)
+          ..quadraticBezierTo(159, -55, 161, -46),
+      );
+    });
   }
 
   @override
-  bool shouldRepaint(TripLandscape oldDelegate) => oldDelegate.light != light;
+  bool shouldRepaint(TripLandscape old) => old.light != light || old.cable != cable || old.edition != edition;
 }

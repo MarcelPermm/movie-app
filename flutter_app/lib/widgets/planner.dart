@@ -7,8 +7,10 @@ import '../theme.dart';
 class PlannerPage extends StatelessWidget {
   final String title;
   final String? subtitle;
+  final TextStyle? subtitleStyle;
   final String actionLabel;
   final VoidCallback onAdd;
+  final bool showAdd;
   final List<Widget> tools;
   final Widget child;
 
@@ -16,8 +18,10 @@ class PlannerPage extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.subtitleStyle,
     required this.actionLabel,
     required this.onAdd,
+    this.showAdd = true,
     this.tools = const [],
     required this.child,
   });
@@ -52,7 +56,7 @@ class PlannerPage extends StatelessWidget {
                     subtitle!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppColors.textDim, fontSize: wide ? 14 : 13),
+                    style: TextStyle(color: AppColors.textDim, fontSize: wide ? 14 : 13).merge(subtitleStyle),
                   ),
                 ],
               ],
@@ -79,36 +83,37 @@ class PlannerPage extends StatelessWidget {
                           ),
                           const SizedBox(width: 14),
                         ],
-                        Tooltip(
-                          message: actionLabel,
-                          child: FilledButton(
-                            onPressed: onAdd,
-                            style: FilledButton.styleFrom(
-                              minimumSize: Size.square(wide ? 46 : 44),
-                              padding: EdgeInsets.symmetric(horizontal: tiny ? 10 : (wide ? 20 : 14)),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(AppRadius.pill),
+                        if (showAdd)
+                          Tooltip(
+                            message: actionLabel,
+                            child: FilledButton(
+                              onPressed: onAdd,
+                              style: FilledButton.styleFrom(
+                                minimumSize: Size.square(wide ? 46 : 44),
+                                padding: EdgeInsets.symmetric(horizontal: tiny ? 10 : (wide ? 20 : 14)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.add_rounded, size: 22, semanticLabel: tiny ? actionLabel : null),
+                                  if (!tiny) ...[
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      actionLabel,
+                                      style: TextStyle(
+                                        fontFamily: AppTheme.spec.bodyFont,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.add_rounded, size: 22),
-                                if (!tiny) ...[
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    actionLabel,
-                                    style: TextStyle(
-                                      fontFamily: AppTheme.spec.bodyFont,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
                           ),
-                        ),
                       ],
                     ),
                     if (!inline && tools.isNotEmpty && box.maxHeight >= 185) ...[

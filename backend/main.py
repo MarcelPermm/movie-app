@@ -7,7 +7,7 @@ import string
 from fastapi import FastAPI, HTTPException, UploadFile, Body, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 from dotenv import load_dotenv
 from passlib.context import CryptContext
@@ -2439,6 +2439,7 @@ def import_expenses(req: dict, user_id: int = 1):
 # ─── Тетрадь: Поездки ─────────────────────────────────────────────────────────
 
 class TripCreate(BaseModel):
+    client_ref: Optional[str] = Field(None, max_length=96)
     name: str
     emoji: str = "✈️"
     start_date: Optional[str] = None
@@ -2448,6 +2449,7 @@ class TripCreate(BaseModel):
     subtitle: str = ""
 
 class TripExpenseCreate(BaseModel):
+    client_ref: Optional[str] = Field(None, max_length=96)
     date: str
     amount: int = 0
     planned_amount: Optional[int] = None
@@ -2476,7 +2478,7 @@ def get_budget_events(year: int, month: int, user_id: int = 1, with_payments: bo
 def create_trip(req: TripCreate, user_id: int = 1):
     return database.add_trip(
         user_id, req.name, req.emoji, req.start_date, req.end_date,
-        req.planned_total, req.event_type, req.subtitle
+        req.planned_total, req.event_type, req.subtitle, req.client_ref
     )
 
 @app.get("/trips/{trip_id}/day-notes")
@@ -2552,7 +2554,7 @@ def add_trip_expense(trip_id: int, req: TripExpenseCreate, user_id: int = 1):
     return database.add_trip_expense(
         trip_id, user_id, req.date, req.amount,
         req.planned_amount, req.category, req.note, req.emoji, req.city,
-        req.planned_max, req.subcategory, req.day
+        req.planned_max, req.subcategory, req.day, req.client_ref
     )
 
 @app.patch("/trip-expenses/{exp_id}/amount")

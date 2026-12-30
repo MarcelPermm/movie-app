@@ -164,7 +164,7 @@ void main() {
     });
     testWidgets('В поездке отдельно аванс, пустой день и оплата после возвращения $id', (t) async {
       await render(t, id, width, trip: true);
-      await tap(t, find.text(width > 800 ? 'По дням' : 'Расходы'));
+      await tap(t, find.text('Расходы'));
       expect(find.text('4 600 ₽'), findsOneWidget);
       expect(find.text('1 100 ₽'), findsOneWidget);
       expect(find.text('600 ₽'), findsOneWidget);

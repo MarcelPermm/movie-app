@@ -9,6 +9,8 @@ import 'local_ledger.dart';
 /// Билет хранится отдельно от общих настроек.
 class Session extends ChangeNotifier {
   final LocalLedger ledger;
+  final tripIdsChanged = ValueNotifier<int>(0);
+  final tripPaymentsChanged = ValueNotifier<int>(0);
   final budgetStatus = ValueNotifier<String>('Обновить бюджет');
   final syncProblems = ValueNotifier<Set<String>>({});
   String? budgetTicket;
